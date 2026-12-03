@@ -25,3 +25,6 @@ jscpd-report
 *.njsproj
 *.sln
 *.sw?
+
+# Compound Engineering machine-local config
+.compound-engineering/config.local.yaml
