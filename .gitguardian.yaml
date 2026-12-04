@@ -1,0 +1,10 @@
+version: 2
+
+secret:
+  # Fake credentials in tests copied from the Not3 Code fork (clone URLs, git
+  # credential helper output, a base64 "opencode:secret", a hash fingerprint).
+  ignored_paths:
+    - packages/client-runtime/src/operations/projects.test.ts
+    - packages/source-control-gitcafe/src/server/GitCafeCredentials.test.ts
+    - packages/provider-opencode/src/server/driver.test.ts
+    - packages/provider-opencode/src/server/status.test.ts
