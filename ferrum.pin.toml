@@ -1,6 +1,6 @@
-# Our fork, branch rust-1.100: upstream main + the Windows build fix (ttulttul/Ferrum#486)
-# + the move to Rust 1.100.1 (must match this repo's rust-toolchain.toml).
-# Return to ttulttul/Ferrum once upstream has both the Windows fix and Rust 1.100.
+# Ferrum is pinned to our fork (branch rust-1.100): upstream main plus the Windows build fix
+# (also offered upstream as ttulttul/Ferrum#486) and Rust 1.100.1, which must match this repo's
+# rust-toolchain.toml. Move the pin by merging upstream into the fork, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
 commit = "01d8d361ef46e98a9a573e1f73b2dcf0ff715180"
 contract = "0.1.13"
