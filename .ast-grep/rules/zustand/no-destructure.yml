@@ -8,6 +8,8 @@ message: |
   For multiple values, use multiple selectors or useShallow.
 severity: error
 language: Tsx
+files:
+  - 'packages/tauri-bridge/**/*.tsx'
 rule:
   pattern: const { $$$PROPS } = useUIStore($$$ARGS)
 note: |

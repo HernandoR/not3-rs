@@ -1,6 +1,9 @@
 {
   "threshold": 0,
-  "reporters": ["json", "console"],
+  "reporters": [
+    "json",
+    "console"
+  ],
   "output": "jscpd-report",
   "pattern": "**/*.{ts,tsx,rs}",
   "ignore": [
@@ -10,7 +13,11 @@
     "**/*.test.{ts,tsx}",
     "**/*.spec.{ts,tsx}",
     "**/test/**",
-    "src/components/ui/**"
+    "apps/**",
+    "oxlint-plugin-t3code/**",
+    "scripts/lib/**",
+    "packages/!(tauri-bridge)/**",
+    "packages/tauri-bridge/src/bindings.ts"
   ],
   "minLines": 10,
   "minTokens": 50,

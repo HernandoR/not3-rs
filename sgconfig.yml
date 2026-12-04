@@ -3,8 +3,8 @@ ruleDirs:
 
 languageGlobs:
   typescript:
-    - 'src/**/*.ts'
-    - 'src/**/*.tsx'
+    - 'packages/tauri-bridge/**/*.ts'
+    - 'packages/tauri-bridge/**/*.tsx'
 
 testConfigs:
   - testDir: ./.ast-grep/test
