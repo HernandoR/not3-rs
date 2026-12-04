@@ -3,7 +3,7 @@
 
 /// The newest Electron release whose migration ledger equals each level's, id for id and
 /// name for name.
-const ELECTRON_RELEASES: &[(u32, &str)] = &[(119, "v0.1.0")];
+const ELECTRON_RELEASES: &[(u32, &str)] = &[(119, "v0.1.0"), (121, "v0.1.0-rc.4")];
 
 pub(crate) fn electron_release_for(migration: u32) -> Option<&'static str> {
     ELECTRON_RELEASES

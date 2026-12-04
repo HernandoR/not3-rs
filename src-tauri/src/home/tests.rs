@@ -167,7 +167,7 @@ fn lock_holder_process() {
 #[test]
 fn an_older_ledger_is_refused_unchanged() {
     let fixture = Fixture::new();
-    fixture.write_database(&ledger_up_to(118));
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION - 1));
     let before = std::fs::read(fixture.database()).unwrap();
 
     let outcome = fixture.preflight();
@@ -175,9 +175,9 @@ fn an_older_ledger_is_refused_unchanged() {
     assert_eq!(
         outcome,
         PreflightOutcome::MigrationMismatch {
-            found: 118,
-            pinned: 119,
-            electron_release: release_map::electron_release_for(119),
+            found: PINNED_MIGRATION - 1,
+            pinned: PINNED_MIGRATION,
+            electron_release: release_map::electron_release_for(PINNED_MIGRATION),
         }
     );
     assert_eq!(std::fs::read(fixture.database()).unwrap(), before);
@@ -187,22 +187,24 @@ fn an_older_ledger_is_refused_unchanged() {
 #[test]
 fn a_newer_ledger_is_refused() {
     let fixture = Fixture::new();
-    fixture.write_database(&ledger_up_to(120));
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION + 1));
 
-    assert!(matches!(
+    // The release named is the one that wrote the newer ledger, not the one at the pin: that
+    // one cannot open it either.
+    assert_eq!(
         fixture.preflight(),
         PreflightOutcome::MigrationMismatch {
-            found: 120,
-            pinned: 119,
-            ..
+            found: PINNED_MIGRATION + 1,
+            pinned: PINNED_MIGRATION,
+            electron_release: release_map::electron_release_for(PINNED_MIGRATION + 1),
         }
-    ));
+    );
 }
 
 #[test]
 fn a_ledger_with_a_different_name_is_refused_unchanged() {
     let fixture = Fixture::new();
-    let mut ledger = ledger_up_to(119);
+    let mut ledger = ledger_up_to(PINNED_MIGRATION);
     ledger[59].1 = "SomeOtherMigration";
     fixture.write_database(&ledger);
     let before = std::fs::read(fixture.database()).unwrap();
@@ -210,8 +212,8 @@ fn a_ledger_with_a_different_name_is_refused_unchanged() {
     assert!(matches!(
         fixture.preflight(),
         PreflightOutcome::MigrationMismatch {
-            found: 119,
-            pinned: 119,
+            found: PINNED_MIGRATION,
+            pinned: PINNED_MIGRATION,
             ..
         }
     ));
@@ -236,7 +238,7 @@ fn a_home_owned_by_another_process_is_refused() {
 #[test]
 fn our_orphaned_sidecar_is_killed() {
     let fixture = Fixture::new();
-    fixture.write_database(&ledger_up_to(119));
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION));
     let mut holder = LockHolder::spawn(&fixture.userdata());
     holder.publish_runtime_record(&fixture.userdata());
     SidecarRecord::new(holder.pid())
@@ -255,7 +257,7 @@ fn our_orphaned_sidecar_is_killed() {
 #[test]
 fn a_matching_ledger_is_backed_up_once_per_level() {
     let fixture = Fixture::new();
-    fixture.write_database(&ledger_up_to(119));
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION));
 
     let PreflightOutcome::Ready {
         backup: Some(backup),
@@ -271,7 +273,10 @@ fn a_matching_ledger_is_backed_up_once_per_level() {
         "{name}"
     );
     assert_eq!(thread_count(&backup), thread_count(&fixture.database()));
-    assert!(fixture.userdata().join("tauri-backup-119.done").exists());
+    assert!(fixture
+        .userdata()
+        .join(format!("tauri-backup-{PINNED_MIGRATION}.done"))
+        .exists());
 
     assert_eq!(
         fixture.preflight(),
@@ -296,14 +301,17 @@ fn a_v1_only_home_is_refused() {
 #[test]
 fn a_failed_backup_blocks_the_launch() {
     let fixture = Fixture::new();
-    fixture.write_database(&ledger_up_to(119));
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION));
     std::fs::write(fixture.userdata().join("backups"), b"").unwrap();
 
     assert!(matches!(
         fixture.preflight(),
         PreflightOutcome::BackupFailed { .. }
     ));
-    assert!(!fixture.userdata().join("tauri-backup-119.done").exists());
+    assert!(!fixture
+        .userdata()
+        .join(format!("tauri-backup-{PINNED_MIGRATION}.done"))
+        .exists());
 }
 
 #[test]

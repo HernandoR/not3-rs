@@ -101,10 +101,13 @@ impl Preflight {
             }
         };
         if let Some(found) = ledger::mismatched_head(&recorded, PINNED_LEDGER) {
+            // An older ledger is upgraded by the release at the pin; a newer one is opened only
+            // by the release that wrote it.
+            let opener = found.max(PINNED_MIGRATION);
             return PreflightOutcome::MigrationMismatch {
                 found,
                 pinned: PINNED_MIGRATION,
-                electron_release: release_map::electron_release_for(PINNED_MIGRATION),
+                electron_release: release_map::electron_release_for(opener),
             };
         }
         match backup::ensure(&userdata, &database, PINNED_MIGRATION) {
