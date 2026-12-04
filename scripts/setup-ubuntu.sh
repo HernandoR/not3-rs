@@ -54,6 +54,12 @@ writable_dir() {
   [[ -w $dir ]]
 }
 
+# True when the command exists and starts. A rustup found on PATH can be a stale wrapper whose
+# target was removed (seen on the self-hosted runner: /usr/local/bin/rustup -> /usr/local/cargo).
+runs() {
+  [[ -n $1 && -x $1 ]] && "$1" --help >/dev/null 2>&1
+}
+
 # A shared Rust install this user cannot write (for example a root-owned /usr/local/rustup on a
 # CI image) is left alone; the user gets a private one under ~/.rustup and ~/.cargo instead.
 rust_home_overridden=0
@@ -66,9 +72,9 @@ install_rust() {
     rust_home_overridden=1
   fi
   local rustup
-  if [[ -x "$cargo_bin/rustup" ]]; then
+  if runs "$cargo_bin/rustup"; then
     rustup="$cargo_bin/rustup"
-  elif [[ $rust_home_overridden -eq 0 ]] && command -v rustup >/dev/null; then
+  elif [[ $rust_home_overridden -eq 0 ]] && runs "$(command -v rustup)"; then
     rustup="$(command -v rustup)"
   else
     log "Rust: installing rustup"
