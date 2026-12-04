@@ -42,6 +42,13 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
+      # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
+      - name: Ferrum build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/not3-ferrum/builds
+          key: ferrum-${{ runner.os }}-${{ runner.arch }}-host-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
+
       # The shell crate needs the sidecar binary (externalBin) and regenerates the pinned ledger.
       - name: Build Ferrum sidecar
         run: pnpm run ferrum:build
