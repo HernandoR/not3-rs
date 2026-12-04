@@ -20,11 +20,7 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
-    "noImplicitOverride": true,
-    "paths": {
-      "@/*": ["./src/*"]
-    }
+    "noImplicitOverride": true
   },
-  "include": ["src"],
-  "references": [{ "path": "./tsconfig.node.json" }]
+  "include": ["packages/tauri-bridge/src", "packages/tauri-bridge/vite.config.ts"]
 }

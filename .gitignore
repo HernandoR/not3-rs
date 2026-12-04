@@ -1,6 +1,8 @@
 # Logs
 logs
 *.log
+# LevelDB keeps its write-ahead log in .log files; the Electron import fixture needs it.
+!src-tauri/tests/fixtures/**/*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -13,6 +15,7 @@ dist-ssr
 *.local
 *.local.*
 jscpd-report
+*.tsbuildinfo
 
 # Editor directories and files
 .vscode/*
@@ -25,3 +28,9 @@ jscpd-report
 *.njsproj
 *.sln
 *.sw?
+
+# Compound Engineering machine-local config
+.compound-engineering/config.local.yaml
+
+# Built Ferrum sidecar binaries
+src-tauri/binaries/

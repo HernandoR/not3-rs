@@ -1,23 +1,8 @@
-# Dependencies
+# The template's Prettier gate covers only packages/tauri-bridge (see package.json
+# bridge:format scripts). The copied UI is formatted by `vp fmt`.
 node_modules/
-
-# Build outputs
 dist/
-build/
-
-# Tauri build artifacts
 src-tauri/target/
 src-tauri/gen/
-
-# Config files that should keep their formatting
-*.config.js
-*.config.ts
-vite.config.ts
-
-# Generated files
-package-lock.json
-.git/
-src/lib/bindings.ts
-
-# Logs
-*.log
+pnpm-lock.yaml
+packages/tauri-bridge/src/bindings.ts

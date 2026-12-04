@@ -1,11 +1,5 @@
-//! Native notification commands.
-//!
-//! Provides cross-platform native notification support using the Tauri notification plugin.
-
 use tauri::AppHandle;
 
-/// Sends a native system notification.
-/// On mobile platforms, returns an error as notifications are not yet supported.
 #[tauri::command]
 #[specta::specta]
 pub async fn send_native_notification(

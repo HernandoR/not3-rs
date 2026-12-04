@@ -1,181 +1,147 @@
 # Releases
 
-Release process, version management, and auto-update system.
+How Not3 Code releases are built, signed and published, and how installed apps update
+themselves.
 
 ## Overview
 
-The release system provides:
+- `.github/workflows/release.yml` builds a release when a `v*` tag is pushed (or by hand, with
+  a version). It builds the pinned Ferrum per target, then the app with `tauri-action`, into a
+  draft GitHub release of this repository.
+- `.github/workflows/ci.yml` runs every code check (typecheck, lint, JS, script and Rust tests,
+  clippy, format, pinned-ledger drift) on one `ubuntu-latest` runner for pull requests and pushes
+  to `main`.
 
-- Automated GitHub Actions workflow for building releases
-- Version management script for updating all version files
-- Auto-updater for seamless user updates
-- Cross-platform builds (macOS, Windows, Linux)
+## Runners
 
-## Initial Setup
+Use GitHub-hosted Linux runners and cross toolchains wherever they work; use macOS only where
+Apple's tools are required.
 
-### 1. Generate Signing Keys
+| Build | Runner | Why |
+| --- | --- | --- |
+| macOS arm64 dmg, macOS x64 dmg | `macos-26` (one job each; x64 cross-built) | dmg, codesign and notarization need macOS |
+| Windows NSIS | `ubuntu-latest`, `cargo-xwin` (`tauri build --runner cargo-xwin`, `ferrum:build --runner xwin`) | Linux cross build; NSIS only, experimental in Tauri |
+| Linux x64 / arm64 AppImage and deb | `ubuntu-22.04` / `ubuntu-22.04-arm` | oldest glibc, so the AppImage runs on more distributions |
+| Remote Ferrum (musl x64 / arm64) | `ubuntu-latest` / `ubuntu-24.04-arm` | static binaries, glibc version does not matter |
+| `latest.json` feed, CI checks | `ubuntu-latest` | |
 
-```bash
-npm install -g @tauri-apps/cli
-tauri signer generate -w ~/.tauri/myapp.key
-# Outputs private key (saved) and public key (displayed)
-```
+Rust toolchain: one channel for everything, `1.100.1`, set in the root `rust-toolchain.toml`.
+Ferrum's own `rust-toolchain.toml` (our fork, `rust-1.100` branch) pins the same channel, and
+`scripts/build-ferrum.ts` refuses to build when the two differ. It also installs that channel with
+rustup and sets `RUSTUP_TOOLCHAIN` for the Ferrum build, so a mise or system `cargo` first on PATH
+cannot swap the version. Workflows install Rust with `rustup toolchain install`, which reads the
+file, so bumping Rust means changing both files (and moving the Ferrum pin) and nothing else.
 
-### 2. Configure GitHub Repository
+Windows code signing, when added, must use a Linux signer (for example `osslsigncode` or
+`relic`), not `signtool`.
+- Installed apps check `https://github.com/HernandoR/not3-rs/releases/latest/download/latest.json`
+  (`plugins.updater.endpoints` in `src-tauri/tauri.conf.json`). The bridge's `updates` group
+  (`src-tauri/src/commands/updates.rs`) wraps the updater plugin.
+- Builds without the signing key work and produce installers; they only lack the updater
+  artifacts, and an app built without the public key reports updates as unavailable.
 
-Add these secrets (Settings → Secrets and variables → Actions):
+## Signing key: what the repository owner sets up
 
-- `TAURI_PRIVATE_KEY`: Content of `~/.tauri/myapp.key`
-- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: Password you set (if any)
+The updater verifies every download against a minisign public key compiled into the app. The
+key pair is the owner's; it is never committed.
 
-### 3. Update Configuration
+1. Generate the pair once, with a password:
 
-**`src-tauri/tauri.conf.json`:**
+   ```bash
+   pnpm tauri signer generate -w ~/.tauri/not3code.key
+   ```
 
-```json
-{
-  "plugins": {
-    "updater": {
-      "active": true,
-      "endpoints": [
-        "https://github.com/YOUR_USERNAME/YOUR_REPO/releases/latest/download/latest.json"
-      ],
-      "dialog": false,
-      "pubkey": "YOUR_PUBLIC_KEY_FROM_STEP_1"
-    }
-  }
-}
-```
+   This writes the private key to `~/.tauri/not3code.key` and the public key to
+   `~/.tauri/not3code.key.pub`. Keep both: losing the private key means installed apps can never
+   verify another update and users must reinstall.
 
-**Bundle info in `tauri.conf.json`:**
+2. In the GitHub repository settings (Settings → Secrets and variables → Actions), add:
 
-- Update `publisher`, `shortDescription`, `longDescription`
-- Update `productName` and `identifier`
+   | Name                                 | Kind     | Value                                            |
+   | ------------------------------------ | -------- | ------------------------------------------------ |
+   | `TAURI_SIGNING_PRIVATE_KEY`          | Secret   | The contents of `~/.tauri/not3code.key`          |
+   | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Secret   | The password from step 1                         |
+   | `TAURI_UPDATER_PUBKEY`               | Variable | The contents of `~/.tauri/not3code.key.pub`      |
 
-## Release Process
+   The public key is a variable, not a secret: it is public, and it ends up in every app.
 
-### Simple Method
+3. Nothing else changes. `tauri.conf.json` keeps `"pubkey": ""` and
+   `"createUpdaterArtifacts": false`, so a local `pnpm tauri build` needs no key. When the
+   secret and the variable are both set, the release workflow writes a config overlay that sets
+   the public key and turns updater artifacts on, and passes it to `tauri build --config`. When
+   either is missing, the workflow warns and the release has no updater artifacts.
 
-```bash
-npm run release:prepare v1.0.0
-```
-
-This will:
-
-1. Check git status is clean
-2. Run all quality checks (`npm run check:all`)
-3. Update versions in `package.json`, `Cargo.toml`, `tauri.conf.json`
-4. Ask if you want to commit and push
-
-Then GitHub Actions will:
-
-1. Build the app for all platforms
-2. Create a draft release
-3. Generate `latest.json` for auto-updates
-4. Upload all installers and signatures
-
-Finally, manually publish the draft release on GitHub.
-
-### Manual Method
+To build a signed, updatable app locally, export the private key and pass the same overlay:
 
 ```bash
-# Update versions in package.json, Cargo.toml, tauri.conf.json
-npm run check:all
-git add .
-git commit -m "chore: release v1.0.0"
-git tag v1.0.0
-git push origin main --tags
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/not3code.key)"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD='...'
+pnpm tauri build --config "{\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"$(cat ~/.tauri/not3code.key.pub)\"}}}"
 ```
 
-## Version Strategy
+## The update feed and the database migration
 
-Semantic versioning (`v1.0.0`):
+`tauri-action` merges each platform's entry into the release's `latest.json`. A last job,
+`updater-feed`, then adds `ferrumMigration`: the `database_migration` of `ferrum.pin.toml` that
+the release bundles.
 
-- **Major** (1.x.x): Breaking changes
-- **Minor** (x.1.x): New features, backwards compatible
-- **Patch** (x.x.1): Bug fixes
+The app offers an update only when `ferrumMigration` is present and not above the migration the
+running build is pinned to (`PINNED_MIGRATION`). Otherwise the check ends in an error that names
+the update and both migration levels. Installing such an update would migrate `~/.not3` past
+what this build, and the Electron Not3 release that matches its pin, can open.
 
-All three files must have matching versions:
+So a release that bumps the Ferrum pin to a higher migration is not delivered by the updater to
+builds pinned lower. Lifting that guard is part of the bump that raises the migration level, and
+is decided with that bump.
 
-- `package.json` → `"version": "1.0.0"`
-- `src-tauri/Cargo.toml` → `version = "1.0.0"`
-- `src-tauri/tauri.conf.json` → `"version": "1.0.0"`
+## Version rule
 
-## Auto-Update System
+Every release bumps the version, also a release that only changes the bundled Ferrum: the
+Windows NSIS installer does not replace the sidecar binary on a same-version reinstall
+(tauri-apps/tauri#15134).
 
-### Behavior
+Semantic versioning (`v1.0.0`); `package.json`, `src-tauri/Cargo.toml` and
+`src-tauri/tauri.conf.json` carry the same version. `pnpm run release:prepare v1.0.0` checks
+the tree, runs `pnpm run check:all` and writes the three versions.
 
-- Checks for updates 5 seconds after app launch
-- Shows confirmation dialog when update is available
-- Downloads and installs in background
-- Offers to restart when complete
-- Fails silently on network issues
+## Release process
 
-### Update Flow
-
-```
-App Launch → (5s delay) → Check GitHub → Show Dialog → Download → Install → Restart
-```
-
-### Implementation
-
-```typescript
-// src/App.tsx
-import { check } from '@tauri-apps/plugin-updater'
-import { relaunch } from '@tauri-apps/plugin-process'
-
-useEffect(() => {
-  const checkForUpdates = async () => {
-    try {
-      const update = await check()
-      if (update) {
-        const shouldUpdate = confirm(`Update available: ${update.version}...`)
-        if (shouldUpdate) {
-          await update.downloadAndInstall()
-          if (confirm('Restart to apply update?')) {
-            await relaunch()
-          }
-        }
-      }
-    } catch {
-      // Silent fail - don't bother user with network issues
-    }
-  }
-
-  const timer = setTimeout(checkForUpdates, 5000)
-  return () => clearTimeout(timer)
-}, [])
+```bash
+pnpm run release:prepare v0.2.0
+# commit, tag v0.2.0, push the tag
 ```
 
-### Manual Update Check
+The workflow then:
 
-Users can manually check via:
+1. builds Ferrum and the app for macOS (Apple silicon and Intel, one dmg each), Windows (NSIS,
+   per-user install, cross-built on Linux) and Linux x64 and arm64 (AppImage and deb);
+2. first builds and uploads the static musl Ferrum binaries (`ferrum-x86_64-unknown-linux-musl`,
+   `ferrum-aarch64-unknown-linux-musl`) that SSH and WSL installs push to remote hosts. Every app
+   build waits for them and writes their sha256 into the `[sha256]` table of `ferrum.pin.toml`
+   before compiling, because the app refuses to install a remote binary whose digest it does
+   not carry;
+3. adds `ferrumMigration` to `latest.json`.
 
-- **Menu**: App → Check for Updates
-- **Command Palette**: Cmd+K → "Check for Updates"
+Check the draft release, then publish it. `releases/latest` only follows published releases.
 
-## Release Artifacts
+## How the app updates
 
-Each release creates:
-
-- **macOS**: `.dmg` installer
-- **Windows**: `.msi` installer (when configured)
-- **Linux**: `.deb` and `.AppImage` (when configured)
-- **Auto-updater**: `latest.json` manifest and `.sig` signature files
-
-## Security
-
-All updates are cryptographically signed:
-
-1. Private key signs releases during build
-2. Public key in config verifies downloads
-3. Invalid signatures are automatically rejected
+- **Check** (`checkForUpdate`): reads `latest.json`, compares the version, and applies the
+  migration rule above.
+- **Download** (`downloadUpdate`): fetches the platform's artifact and verifies its signature;
+  progress reaches the UI through the `update-state` event.
+- **Install** (`installUpdate`): the UI asks the user first, because running turns are
+  interrupted. The shell then stops the local Ferrum, installs the update and relaunches. On
+  Windows the installer takes over and the app exits. If the install fails, the local server
+  starts again.
+- Development builds and builds without the public key report `status: "disabled"`.
+- Only the `latest` channel exists; `nightly` is refused.
 
 ## Troubleshooting
 
-| Issue                    | Solution                                              |
-| ------------------------ | ----------------------------------------------------- |
-| Workflow doesn't trigger | Ensure tag starts with `v` and is pushed              |
-| Build fails              | Check GitHub secrets, run `npm run check:all` locally |
-| Updates not detected     | Verify endpoint URL and public key match              |
-| Download fails           | Check signatures, file permissions, disk space        |
+| Issue                                 | Cause                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| Workflow warns "no updater artifacts" | `TAURI_SIGNING_PRIVATE_KEY` secret or `TAURI_UPDATER_PUBKEY` variable    |
+| Updates "unavailable" in the app      | The app was built without the public key, or is a development build     |
+| "does not state its database migration" | `latest.json` lacks `ferrumMigration`: the `updater-feed` job failed    |
+| Signature error on download           | The public key in the app does not match the key that signed the release |

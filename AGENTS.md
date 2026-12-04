@@ -4,6 +4,11 @@
 
 This repository is a template with sensible defaults for building Tauri React apps.
 
+## Workspace Layout
+
+- `apps/web` and `packages/*` are the UI and client packages copied from the Not3 Code Electron fork. They keep their own conventions (Effect, gt-react i18n with catalogs in `apps/web/src/i18n/translations`, `vp lint`/`vp test`). Read `docs/developer/copied-ui.md` before changing them, including the brand rules.
+- `src-tauri` and `packages/tauri-bridge` are this repo's Tauri shell. The template patterns below (eslint, ast-grep, knip, Prettier) apply to them.
+
 ## Core Rules
 
 ### New Sessions
@@ -17,14 +22,14 @@ This repository is a template with sensible defaults for building Tauri React ap
 
 **CRITICAL:** Follow these strictly:
 
-0. **Use npm only**: This project uses `npm`, NOT `pnpm`. Always use `npm install`, `npm run`, etc.
+0. **Use pnpm only**: This project uses `pnpm`, NOT `npm`. Always use `pnpm install`, `pnpm run`, etc.
 1. **Read Before Editing**: Always read files first to understand context
 2. **Follow Established Patterns**: Use patterns from this file and `docs/developer`
 3. **Senior Architect Mindset**: Consider performance, maintainability, testability
 4. **Batch Operations**: Use multiple tool calls in single responses
 5. **Match Code Style**: Follow existing formatting and patterns
 6. **Test Coverage**: Write comprehensive tests for business logic
-7. **Quality Gates**: Run `npm run check:all` after significant changes
+7. **Quality Gates**: Run `pnpm run check:all` after significant changes
 8. **No Dev Server**: Ask user to run and report back
 9. **No Unsolicited Commits**: Only when explicitly requested
 10. **Documentation**: Update relevant `docs/developer/` files for new patterns
@@ -131,7 +136,7 @@ These are specific to Claude Code but documented here for context.
 ### Skills
 
 - `/init` - One-time template initialization (includes package manager selection)
-- `/check` - Check work against architecture, run `npm run check:all`, suggest commit message
+- `/check` - Check work against architecture, run `pnpm run check:all`, suggest commit message
 - `/cleanup` - Run static analysis (knip, jscpd, check:all), get structured recommendations
 - `/change-package-manager <bun|pnpm|npm>` - Switch package manager across all config, scripts, docs, CI, and AI instructions
 

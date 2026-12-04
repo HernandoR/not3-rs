@@ -1,0 +1,4 @@
+# mise exports RUSTUP_TOOLCHAIN for its rust tool, which overrides rust-toolchain.toml.
+# Keep this equal to the channel there (scripts/toolchain.test.ts checks it).
+[tools]
+rust = "1.100.1"

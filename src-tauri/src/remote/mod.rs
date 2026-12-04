@@ -1,0 +1,210 @@
+//! Remote environments: the pinned Ferrum installed and started on a Linux host over SSH,
+//! reached through a local port forward, or inside a WSL2 distro.
+
+pub mod artifacts;
+pub mod install;
+pub mod ssh;
+#[cfg(test)]
+mod tests;
+pub mod wsl;
+#[cfg(test)]
+mod wsl_tests;
+
+use crate::utils::random_hex;
+use artifacts::{Artifacts, Download};
+use install::{LaunchHooks, LaunchRequest};
+use serde::Serialize;
+use specta::Type;
+use ssh::{Prompt, Session, SshClient, SshTarget};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// This install's id, which the launcher records beside each server it starts. It has to
+/// outlive restarts and updates, so it is kept in `tauri-ssh-launcher-id`.
+pub fn launcher_id(userdata: &std::path::Path) -> Result<String, String> {
+    let path = userdata.join("tauri-ssh-launcher-id");
+    match std::fs::read_to_string(&path) {
+        Ok(stored) if is_launcher_id(stored.trim()) => return Ok(stored.trim().to_string()),
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("read {}: {error}", path.display()))
+        }
+        _ => {}
+    }
+    let id = random_hex(16);
+    std::fs::create_dir_all(userdata)
+        .and_then(|()| crate::home::write_atomic(&path, format!("{id}\n").as_bytes()))
+        .map_err(|error| format!("write {}: {error}", path.display()))?;
+    Ok(id)
+}
+
+fn is_launcher_id(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// What `ensureSshEnvironment` returns (`DesktopSshEnvironmentBootstrap`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SshBootstrap {
+    pub target: SshTarget,
+    pub http_base_url: String,
+    pub ws_base_url: String,
+    pub pairing_token: Option<String>,
+    pub remote_port: u16,
+    pub remote_server_kind: String,
+}
+
+/// What a connect needs from the app.
+pub struct EnsureHooks<'a> {
+    pub prompt: Prompt<'a>,
+    pub confirm_stop_electron: &'a dyn Fn(&str) -> bool,
+    pub download: Download<'a>,
+    /// Told the host and the path of a database backup the launcher took there.
+    pub backup_taken: &'a dyn Fn(&str, &str),
+}
+
+struct Connected {
+    session: Session,
+    bootstrap: SshBootstrap,
+}
+
+/// The SSH environments this app is connected to, one session and forward per host.
+pub struct SshEnvironments {
+    client: Result<SshClient, String>,
+    userdata: PathBuf,
+    artifacts: Artifacts,
+    connections: Mutex<HashMap<String, Arc<Mutex<Option<Connected>>>>>,
+}
+
+impl SshEnvironments {
+    pub fn new(client: Result<SshClient, String>, userdata: PathBuf, artifacts: Artifacts) -> Self {
+        Self {
+            client,
+            userdata,
+            artifacts,
+            connections: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn client(&self) -> Result<&SshClient, String> {
+        self.client.as_ref().map_err(Clone::clone)
+    }
+
+    /// The target with what `ssh -G` resolves, keeping the user's explicit user and port.
+    fn resolve(&self, target: &SshTarget) -> Result<(SshTarget, Vec<String>), String> {
+        let alias = if target.alias.trim().is_empty() {
+            &target.hostname
+        } else {
+            &target.alias
+        };
+        let resolved = self.client()?.resolve(alias);
+        let mut merged = resolved.target;
+        if target.username.is_some() {
+            merged.username.clone_from(&target.username);
+        }
+        if target.port.is_some() {
+            merged.port = target.port;
+        }
+        Ok((merged, resolved.identity_files))
+    }
+
+    fn slot(&self, key: &str) -> Arc<Mutex<Option<Connected>>> {
+        let mut connections = self.connections.lock().expect("ssh connections lock");
+        Arc::clone(connections.entry(key.to_string()).or_default())
+    }
+
+    /// Installs or reuses the pinned Ferrum on the host and forwards a local port to it. With
+    /// `issue_pairing`, the UI holds no session, so the server must accept a fresh token.
+    pub fn ensure(
+        &self,
+        target: &SshTarget,
+        issue_pairing: bool,
+        hooks: &EnsureHooks<'_>,
+    ) -> Result<SshBootstrap, String> {
+        let (resolved, identity_files) = self.resolve(target)?;
+        let slot = self.slot(&resolved.key());
+        let mut connected = slot.lock().expect("ssh connection lock");
+        if let Some(existing) = connected.as_mut() {
+            if !issue_pairing && existing.session.is_open() {
+                return Ok(SshBootstrap {
+                    target: target_for_ui(&existing.bootstrap.target, target),
+                    ..existing.bootstrap.clone()
+                });
+            }
+        }
+        let secret = connected
+            .take()
+            .and_then(|previous| previous.session.secret.clone());
+        let client = self.client()?;
+        let mut session = client.open(&resolved, identity_files, secret, hooks.prompt)?;
+        let pin = &self.artifacts.pin;
+        let request = LaunchRequest {
+            home: format!("\"$HOME/{}\"", crate::brand::HOME_DIR_NAME),
+            commit: pin.commit.clone(),
+            launcher_id: launcher_id(&self.userdata)?,
+            migration: crate::home::PINNED_MIGRATION,
+            bootstrap_token: random_hex(32),
+            needs_pairing: issue_pairing,
+            stop_electron: false,
+            sha256: None,
+        };
+        let binary_for = |arch: &str| self.artifacts.binary_for(arch, hooks.download);
+        let launched = install::launch(
+            &session,
+            request,
+            &LaunchHooks {
+                binary_for: &binary_for,
+                confirm_stop_electron: hooks.confirm_stop_electron,
+            },
+        )?;
+        if let Some(backup) = &launched.backup {
+            (hooks.backup_taken)(session.host(), backup);
+        }
+        let local_port = session.forward(launched.port)?;
+        let bootstrap = SshBootstrap {
+            target: resolved,
+            http_base_url: format!("http://127.0.0.1:{local_port}/"),
+            ws_base_url: format!("ws://127.0.0.1:{local_port}/"),
+            pairing_token: launched.bootstrap_token.filter(|_| issue_pairing),
+            remote_port: launched.port,
+            remote_server_kind: launched.kind.to_string(),
+        };
+        let answer = SshBootstrap {
+            target: target_for_ui(&bootstrap.target, target),
+            ..bootstrap.clone()
+        };
+        *connected = Some(Connected { session, bootstrap });
+        Ok(answer)
+    }
+
+    /// Closes the forward and the session. The server keeps running on the host.
+    pub fn disconnect(&self, target: &SshTarget) -> Result<(), String> {
+        let (resolved, _) = self.resolve(target)?;
+        self.slot(&resolved.key())
+            .lock()
+            .expect("ssh connection lock")
+            .take();
+        Ok(())
+    }
+
+    pub fn close_all(&self) {
+        let slots: Vec<_> = self
+            .connections
+            .lock()
+            .expect("ssh connections lock")
+            .drain()
+            .map(|(_, slot)| slot)
+            .collect();
+        for slot in slots {
+            slot.lock().expect("ssh connection lock").take();
+        }
+    }
+}
+
+/// The UI saves the returned target; a port `ssh -G` resolved would pin the alias's current one.
+fn target_for_ui(resolved: &SshTarget, requested: &SshTarget) -> SshTarget {
+    SshTarget {
+        port: requested.port,
+        ..resolved.clone()
+    }
+}

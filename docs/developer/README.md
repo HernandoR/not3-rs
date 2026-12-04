@@ -4,23 +4,25 @@ Technical documentation for building and extending this app. These docs describe
 
 ## Architecture & Patterns
 
-| Document                                      | Description                                             |
-| --------------------------------------------- | ------------------------------------------------------- |
-| [Architecture Guide](./architecture-guide.md) | High-level overview, mental models, system architecture |
-| [Rust Architecture](./rust-architecture.md)   | Rust module organization and patterns                   |
-| [State Management](./state-management.md)     | Three-layer state onion, Zustand, TanStack Query        |
-| [Error Handling](./error-handling.md)         | Error propagation, user feedback, retry patterns        |
+| Document                                      | Description                                               |
+| --------------------------------------------- | --------------------------------------------------------- |
+| [Architecture Guide](./architecture-guide.md) | High-level overview, mental models, system architecture   |
+| [Rust Architecture](./rust-architecture.md)   | Rust module organization and patterns                     |
+| [State Management](./state-management.md)     | Three-layer state onion, Zustand, TanStack Query          |
+| [Copied UI](./copied-ui.md)                   | Where `apps/web` came from, the brand rules, what was cut |
+| [Error Handling](./error-handling.md)         | Error propagation, user feedback, retry patterns          |
 
 ## Core Systems
 
-| Document                                      | Description                                     |
-| --------------------------------------------- | ----------------------------------------------- |
-| [Command System](./command-system.md)         | Unified action dispatch, command registration   |
-| [Keyboard Shortcuts](./keyboard-shortcuts.md) | Global shortcut handling, platform modifiers    |
-| [Menus](./menus.md)                           | Native menu building with i18n                  |
-| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                |
-| [Tauri Commands](./tauri-commands.md)         | Type-safe Rust-TypeScript bridge (tauri-specta) |
-| [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                  |
+| Document                                      | Description                                         |
+| --------------------------------------------- | --------------------------------------------------- |
+| [Command System](./command-system.md)         | Unified action dispatch, command registration       |
+| [Keyboard Shortcuts](./keyboard-shortcuts.md) | Global shortcut handling, platform modifiers        |
+| [Menus](./menus.md)                           | Native menu building with i18n                      |
+| [Quick Panes](./quick-panes.md)               | Multi-window quick entry pattern                    |
+| [Tauri Commands](./tauri-commands.md)         | Type-safe Rust-TypeScript bridge (tauri-specta)     |
+| [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                      |
+| [Bridge Parity](./bridge-parity.md)           | `DesktopBridge` method status against Electron Not3 |
 
 ## UI & UX
 
@@ -40,14 +42,16 @@ Technical documentation for building and extending this app. These docs describe
 
 ## Quality & Tooling
 
-| Document                                              | Description                                             |
-| ----------------------------------------------------- | ------------------------------------------------------- |
-| [Static Analysis](./static-analysis.md)               | ESLint, Prettier, ast-grep, knip, jscpd, React Compiler |
-| [Writing ast-grep Rules](./writing-ast-grep-rules.md) | AI reference for creating custom rules                  |
-| [Testing](./testing.md)                               | Test patterns, Tauri mocking                            |
-| [Bundle Optimization](./bundle-optimization.md)       | Bundle size management                                  |
-| [Logging](./logging.md)                               | Rust and TypeScript logging                             |
-| [Writing Docs](./writing-docs.md)                     | Guide for creating and maintaining these docs           |
+| Document                                              | Description                                               |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| [Static Analysis](./static-analysis.md)               | ESLint, Prettier, ast-grep, knip, jscpd, React Compiler   |
+| [Writing ast-grep Rules](./writing-ast-grep-rules.md) | AI reference for creating custom rules                    |
+| [Testing](./testing.md)                               | Test patterns, Tauri mocking                              |
+| [Bundle Optimization](./bundle-optimization.md)       | Bundle size management                                    |
+| [Logging](./logging.md)                               | Rust and TypeScript logging                               |
+| [Writing Docs](./writing-docs.md)                     | Guide for creating and maintaining these docs             |
+| [M0 Gap List](./m0-gap-list.md)                       | Copied UI against Ferrum in a browser: gaps and decisions |
+| [Upstream Dependencies](./upstream-dependencies.md)   | Every reliance on T3 Code / upstream Ferrum, by risk     |
 
 ## Release & Distribution
 

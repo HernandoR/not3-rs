@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "environmentId": "env-devbox",
+      "label": "Devbox",
+      "httpBaseUrl": "http://127.0.0.1:43001/",
+      "wsBaseUrl": "ws://127.0.0.1:43001/",
+      "createdAt": "2026-10-01T09:00:00.000Z",
+      "lastConnectedAt": "2026-11-30T09:00:00.000Z",
+      "desktopSsh": { "alias": "devbox", "hostname": "devbox.lan", "username": "me", "port": null }
+    },
+    {
+      "environmentId": "env-studio",
+      "label": "Studio Mac",
+      "httpBaseUrl": "http://192.168.1.20:3773/",
+      "wsBaseUrl": "ws://192.168.1.20:3773/",
+      "createdAt": "2026-10-02T09:00:00.000Z",
+      "lastConnectedAt": null,
+      "encryptedBearerToken": "djEwZW5jcnlwdGVkLWJlYXJlci10b2tlbg=="
+    }
+  ]
+}

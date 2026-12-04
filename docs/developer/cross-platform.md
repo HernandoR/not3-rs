@@ -74,13 +74,6 @@ fn windows_only() {
 fn linux_only() {
     // Only compiled on Linux
 }
-
-// Runtime checks (for dynamic behavior)
-use crate::utils::platform;
-
-if platform::is_macos() {
-    // macOS runtime behavior
-}
 ```
 
 ## Platform-Specific Strings
@@ -162,28 +155,6 @@ function CustomTitleBar() {
     </div>
   )
 }
-```
-
-## Path Handling
-
-Windows uses backslashes (`\`) in paths, but the frontend expects forward slashes (`/`). Normalize paths when sending from Rust to React:
-
-```rust
-use crate::utils::platform::normalize_path_for_serialization;
-
-#[tauri::command]
-fn get_file_path() -> String {
-    let path = some_path();
-    // Converts "C:\Users\foo\file.txt" to "C:/Users/foo/file.txt"
-    normalize_path_for_serialization(&path)
-}
-```
-
-The frontend can then use paths consistently:
-
-```typescript
-// Works on all platforms
-const parts = filePath.split('/')
 ```
 
 ## Tauri Configuration
@@ -275,7 +246,7 @@ JSON Merge Patch **replaces arrays entirely**, not element-by-element. Each plat
 
 ```bash
 # Runs on current platform
-npm run dev
+pnpm run dev
 ```
 
 ### Production Builds
@@ -284,7 +255,7 @@ Builds are platform-specific. You can only build for your current OS (cross-comp
 
 ```bash
 # Build for current platform
-npm run build
+pnpm run build
 ```
 
 ### CI/CD Builds
@@ -338,10 +309,9 @@ For opacity transitions on Windows title bars, use `transform-gpu` to fix WebKit
 
 1. **Test with `forcePlatform`** - Verify layouts for all platforms during development
 2. **Use platform strings** - Never hardcode platform-specific labels
-3. **Normalize paths** - Always convert Windows paths before sending to frontend
-4. **Prefer conditional compilation** - Use `#[cfg(...)]` over runtime checks in Rust when possible
-5. **Keep Linux simple** - Native decorations work best across desktop environments
-6. **Document platform assumptions** - Note any platform-specific behavior in comments
+3. **Prefer conditional compilation** - Use `#[cfg(...)]` over runtime checks in Rust when possible
+4. **Keep Linux simple** - Native decorations work best across desktop environments
+5. **Document platform assumptions** - Note any platform-specific behavior in comments
 
 ## Files Reference
 
@@ -350,5 +320,4 @@ For opacity transitions on Windows title bars, use `transform-gpu` to fix WebKit
 | `src/hooks/use-platform.ts`            | Platform detection hooks     |
 | `src/lib/platform-strings.ts`          | Platform-specific UI strings |
 | `src/components/titlebar/TitleBar.tsx` | Platform-aware title bar     |
-| `src-tauri/src/utils/platform.rs`      | Rust platform utilities      |
 | `src-tauri/tauri.*.conf.json`          | Platform-specific configs    |

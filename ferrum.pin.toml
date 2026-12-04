@@ -1,0 +1,10 @@
+# Ferrum is pinned to our fork (branch rust-1.100): upstream main plus the Windows build fix
+# (also offered upstream as ttulttul/Ferrum#486) and Rust 1.100.1, which must match this repo's
+# rust-toolchain.toml. Move the pin by merging upstream into the fork, not by switching repos.
+repo = "https://github.com/HernandoR/Ferrum"
+commit = "01d8d361ef46e98a9a573e1f73b2dcf0ff715180"
+contract = "0.1.13"
+database_migration = 119
+
+# Per-target sha256 of the built binary, written by CI at release time.
+[sha256]

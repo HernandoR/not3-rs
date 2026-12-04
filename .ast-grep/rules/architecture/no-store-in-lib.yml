@@ -9,8 +9,8 @@ message: |
 severity: error
 language: TypeScript
 files:
-  - 'src/lib/**/*.ts'
-  - 'src/lib/**/*.tsx'
+  - 'packages/tauri-bridge/src/lib/**/*.ts'
+  - 'packages/tauri-bridge/src/lib/**/*.tsx'
 rule:
   pattern: useUIStore($$$SELECTOR)
 note: |
