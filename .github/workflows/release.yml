@@ -29,21 +29,31 @@ jobs:
           # the x64 one is cross-built on the Apple Silicon runner.
           - platform: 'macos-26'
             target: 'aarch64-apple-darwin'
+            os: 'macos'
+            arch: 'arm64'
             args: '--target aarch64-apple-darwin --bundles app,dmg'
           - platform: 'macos-26'
             target: 'x86_64-apple-darwin'
+            os: 'macos'
+            arch: 'x64'
             args: '--target x86_64-apple-darwin --bundles app,dmg'
           # Windows is cross-built on Linux with cargo-xwin (NSIS only; Tauri marks this experimental).
           - platform: 'ubuntu-latest'
             target: 'x86_64-pc-windows-msvc'
+            os: 'windows'
+            arch: 'x64'
             args: '--runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis'
             ferrum-args: '--runner xwin'
           # AppImages stay on the oldest supported glibc so they run on more distributions.
           - platform: 'ubuntu-22.04'
             target: 'x86_64-unknown-linux-gnu'
+            os: 'linux'
+            arch: 'x64'
             args: '--target x86_64-unknown-linux-gnu --bundles appimage,deb'
           - platform: 'ubuntu-22.04-arm'
             target: 'aarch64-unknown-linux-gnu'
+            os: 'linux'
+            arch: 'arm64'
             args: '--target aarch64-unknown-linux-gnu --bundles appimage,deb'
 
     runs-on: ${{ matrix.platform }}
@@ -136,10 +146,20 @@ jobs:
           releaseBody: |
             ## Not3 Code ${{ env.TAG }}
 
+            ### Download
+
+            | OS | Architecture | Download |
+            | --- | --- | --- |
+            | macOS | Apple Silicon (arm64) | [Not3-Code_macos-arm64.dmg](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_macos-arm64.dmg) |
+            | macOS | Intel (x64) | [Not3-Code_macos-x64.dmg](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_macos-x64.dmg) |
+            | Windows | x64 | [Not3-Code_windows-x64-setup.exe](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_windows-x64-setup.exe) |
+            | Linux | x64 | [AppImage](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_linux-x64.AppImage) · [deb](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_linux-x64.deb) |
+            | Linux | arm64 | [AppImage](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_linux-arm64.AppImage) · [deb](https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/Not3-Code_linux-arm64.deb) |
+
             ### Installation
-            - **macOS**: download the `.dmg` and drag Not3 Code to Applications. It replaces Electron Not3 Code there.
-            - **Windows**: download and run the `-setup.exe` installer.
-            - **Linux** (x64 and arm64): download the `.AppImage`, make it executable (`chmod +x`), and run it; or install the `.deb`.
+            - **macOS**: open the `.dmg` and drag Not3 Code to Applications. It replaces Electron Not3 Code there.
+            - **Windows**: run the `-setup.exe` installer.
+            - **Linux**: make the `.AppImage` executable (`chmod +x`) and run it, or install the `.deb` (`sudo apt install ./Not3-Code_linux-*.deb`).
 
             Installed apps update themselves to this release.
 
@@ -147,6 +167,9 @@ jobs:
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
+          # OS and arch come from the matrix, so every asset name says which system it is for and
+          # stays the same across releases (the README links to releases/latest/download/<name>).
+          releaseAssetNamePattern: 'Not3-Code_${{ matrix.os }}-${{ matrix.arch }}[setup][ext]'
           args: ${{ matrix.args }} ${{ env.UPDATER_ARGS }}
 
   build-ferrum-remote:

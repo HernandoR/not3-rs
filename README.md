@@ -2,6 +2,20 @@
 
 A "batteries-included" template for building production-ready desktop applications with **Tauri v2**, **React**, and **TypeScript**. Designed with opinionated patterns that help both human developers and AI coding agents build well-architected apps from the start.
 
+## Download
+
+Get the latest release of Not3 Code for your system:
+
+| OS      | Architecture          | Download                                                                                                                                                                                                  |
+| ------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS   | Apple Silicon (arm64) | [Not3-Code_macos-arm64.dmg](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_macos-arm64.dmg)                                                                                      |
+| macOS   | Intel (x64)           | [Not3-Code_macos-x64.dmg](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_macos-x64.dmg)                                                                                          |
+| Windows | x64                   | [Not3-Code_windows-x64-setup.exe](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_windows-x64-setup.exe)                                                                          |
+| Linux   | x64                   | [AppImage](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_linux-x64.AppImage) · [deb](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_linux-x64.deb)     |
+| Linux   | arm64                 | [AppImage](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_linux-arm64.AppImage) · [deb](https://github.com/HernandoR/not3-rs/releases/latest/download/Not3-Code_linux-arm64.deb) |
+
+All releases are on the [Releases page](https://github.com/HernandoR/not3-rs/releases). Installed apps update themselves.
+
 ## Why This Template?
 
 Most Tauri starters give you a blank canvas. This template gives you a **working application** with patterns already established:

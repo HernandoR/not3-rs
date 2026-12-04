@@ -8,6 +8,12 @@ themselves.
 - `.github/workflows/release.yml` builds a release when a `v*` tag is pushed (or by hand, with
   a version). It builds the pinned Ferrum per target, then the app with `tauri-action`, into a
   draft GitHub release of this repository.
+- Release assets are named `Not3-Code_<os>-<arch><ext>` (for example `Not3-Code_macos-arm64.dmg`,
+  `Not3-Code_windows-x64-setup.exe`, `Not3-Code_linux-x64.AppImage`), from the `os` and `arch`
+  labels of the `publish-tauri` matrix and tauri-action's `releaseAssetNamePattern`. The names
+  carry no version, so the download table in `README.md` can link to
+  `releases/latest/download/<name>`. The release body has the same table, linked to its own tag.
+  Renaming an asset or adding a target means updating both tables.
 - `.github/workflows/ci.yml` runs every code check (typecheck, lint, JS, script and Rust tests,
   clippy, format, pinned-ledger drift) on one `ubuntu-latest` runner for pull requests and pushes
   to `main`.
