@@ -50,7 +50,16 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
       publicDir: NodeURL.fileURLToPath(new URL("../public", import.meta.url)),
       logLevel: "silent",
       resolve: {
-        alias: { react: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))) },
+        alias: {
+          react: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))),
+          // The copied boot files import workspace modules the temporary root cannot resolve.
+          ...Object.fromEntries(
+            ["@t3tools/shared/brand", "@t3tools/shared/cliRelease"].map((specifier) => [
+              specifier,
+              NodeURL.fileURLToPath(import.meta.resolve(specifier)),
+            ]),
+          ),
+        },
       },
       experimental: { bundledDev: true },
       plugins: [
