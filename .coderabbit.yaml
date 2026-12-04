@@ -6,11 +6,10 @@ reviews:
   sequence_diagrams: false
   path_filters:
     - '!**/*.md'
-    - '!package-lock.json'
+    - '!pnpm-lock.yaml'
     - '!src-tauri/Cargo.lock'
-    - '!src/lib/tauri-bindings.ts'
-    - '!src/lib/bindings.ts'
-    - '!locales/*.json'
+    - '!packages/tauri-bridge/src/bindings.ts'
+    - '!apps/web/src/routeTree.gen.ts'
 
 issue_enrichment:
   auto_enrich:

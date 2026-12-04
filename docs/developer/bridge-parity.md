@@ -1,0 +1,386 @@
+# Desktop bridge parity
+
+The copied UI calls `window.desktopBridge`, typed by `DesktopBridge` in
+`packages/contracts/src/ipc.ts`. In Electron Not3 the preload script
+(`apps/desktop/src/preload.ts` in the fork) defined it over IPC handlers grouped in
+`apps/desktop/src/ipc/methods/<group>.ts`. Here `packages/tauri-bridge` defines it over
+tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module per fork group.
+
+## How the bridge is installed
+
+- The shell creates the `main` window itself (`create: false` in `tauri.conf.json`) so it can
+  attach an initialization script. Preview webviews never get the script.
+- The script is the bundled IIFE (`pnpm run bridge:build` writes
+  `packages/tauri-bridge/dist/bridge.iife.js`, which `src-tauri/src/init_script.rs` embeds)
+  followed by `install({ snapshot, allowedOrigins })`.
+- `install` returns without defining `window.desktopBridge` unless the page's origin is one of
+  the app's own (`tauri://localhost`, `http(s)://tauri.localhost`, and the dev server in
+  development).
+- The synchronous getters read a snapshot (`BridgeSnapshot` in `src-tauri/src/snapshot.rs`).
+  The shell emits `snapshot-updated` with the whole snapshot whenever a value changes, and a
+  reloaded page asks for the current one with `get_bridge_snapshot`. A `revision` counter makes
+  the webview drop an older snapshot that arrives late.
+- Rust and TypeScript share event names: `BRIDGE_EVENTS` in `packages/tauri-bridge/src/bridge.ts`.
+
+## Where the shell keeps what the bridge saves
+
+- Client settings and the connection catalog live in `~/.not3/userdata`, in the shell's own
+  `tauri-client-settings.json` and `tauri-connection-catalog.json`. Each is written through a
+  temporary file and a rename. Electron's `client-settings.json`, `saved-environments.json` and
+  `connection-catalog.json` are never written.
+- The catalog file has no secrets. Each `credentials` entry and each `remoteDpopTokens` entry
+  goes to the OS credential store (Keychain, Windows Credential Manager, the Secret Service)
+  under the service `io.github.hernandor.not3code.tauri`, as account
+  `credentials/<connectionId>` or `remoteDpopTokens/<environmentId>`.
+- When the store fails, the entry stays in memory for the session only, and the snapshot's
+  `credentialStoreUnavailable` turns true once. The UI then shows a dismissible notice
+  (`apps/web/src/components/desktop/CredentialStoreNotice.tsx`).
+- `setClientSettings` puts the saved `language` in the snapshot. `getSavedLanguage` hands it to
+  the UI, which renders in it before its own settings load (`apps/web/src/i18n/runtime.ts`).
+- Network access lives in `tauri-desktop-settings.json`: the exposure mode, the port an exposed
+  server keeps, and Tailscale Serve with its port (443 by default). A change restarts the local
+  server with `--host 0.0.0.0`, `--tailscale-serve true` and `--tailscale-serve-port`. Ferrum at
+  the current pin records the Serve flags but does not run `tailscale serve`, so the MagicDNS
+  endpoint is listed with status `unknown`, not probed. Turning Serve on without a `tailscale`
+  command on `PATH` (or the login shell's `PATH`) changes nothing and returns the state.
+
+## Electron import on the first launch
+
+`src-tauri/src/import/` runs once, before the main window opens, unless
+`~/.not3/userdata/tauri-import-v1.done` exists. It only reads Electron's files.
+
+- Electron's `client-settings.json` becomes `tauri-client-settings.json`, if the shell has none.
+- Electron's `saved-environments.json` becomes `tauri-connection-catalog.json` (SSH and bearer
+  entries; relay entries are dropped), if the shell has none. The encrypted bearer tokens are
+  not read: users sign in to those environments again. Electron's `connection-catalog.json`
+  holds only an `encryptedCatalog` and is not read.
+- Electron's web storage is read from its Chromium profile (`<config dir>/not3code/Local
+  Storage/leveldb`, origin `not3code://app`) without LevelDB's lock, so Electron may be running.
+  `t3.backgroundActivity.clientId` and `t3code:snap-shot-setup-resume:v1` are left out. The rest
+  rides the initialization script as `legacyLocalStorage`; the bridge merges it into
+  `localStorage` with the fork's rules (`packages/tauri-bridge/src/legacyLocalStorage.ts`) once
+  per webview session, then calls `complete_legacy_import`.
+- The marker is written when every part succeeded: at once when there is no web storage to
+  merge, otherwise on `complete_legacy_import`. A failed part (an unreadable file, a corrupt
+  LevelDB table or log, a value over the storage quota) leaves it unwritten, and the next launch
+  runs every part again; each part is safe to repeat.
+
+## SSH environments
+
+`src-tauri/src/remote/` starts Ferrum on a remote Linux host and forwards its port to
+`127.0.0.1`. The commands are in `src-tauri/src/commands/ssh_environment.rs`.
+
+- The system `ssh` runs with `BatchMode=yes` first. When the host asks for a password, the
+  shell emits `ssh-password-prompt` and waits up to 3 minutes for `resolve_ssh_password_prompt`;
+  then `ssh` runs again with the app executable as `SSH_ASKPASS`. The secret is kept in memory
+  for that session only. On Linux and macOS one ControlMaster per host carries every command and
+  the port forward; on Windows each command signs in again.
+- `launcher.sh` goes to `sh -s` on stdin, so the bootstrap token never shows in a process list.
+  It runs under a lock in `~/.not3`, probes `uname`, installs the pinned static musl Ferrum in
+  `~/.not3/ferrum/versions/<commit>/` (pushed by the app, checked by sha256), backs up
+  `statev2.sqlite` once before the first start, prunes versions no process runs, and starts
+  Ferrum detached on port 0. It reads the real port from `userdata/server-runtime.json`.
+- The binary comes from the app cache, filled from the release asset `ferrum-<target>` whose
+  sha256 `ferrum.pin.toml` records. A development build uses `src-tauri/binaries/` instead.
+- An already running server is reused when this app started it, and restarted with a new token
+  when the UI needs a pairing credential. A server Electron Not3 started is stopped only after
+  the user agrees in a dialog. A server another computer started cannot issue a pairing token:
+  the connection fails with a message that says so. Any other running server is adopted without
+  a token; the UI then checks its version.
+- `disconnect_ssh_environment` closes the session and the port forward. The server keeps
+  running on the host.
+
+## WSL environment
+
+`src-tauri/src/remote/wsl.rs` runs the same `launcher.sh` inside a WSL2 distro on Windows, with
+`wsl.exe -d <distro> --cd ~ --exec sh -s`. The commands are in `src-tauri/src/commands/wsl.rs`.
+
+- The settings (on or off, and the distro; none follows WSL's default) are kept in
+  `tauri-wsl-settings.json`. A change starts, replaces or stops the server before the command
+  answers, so `preflightError` carries the outcome.
+- `getWslState` lists the distros from `wsl.exe --list --verbose` (UTF-16LE, or UTF-8 when
+  `WSL_UTF8=1` is honoured). WSL counts as available when `System32\wsl.exe` exists and its
+  service is registered. With no distro, the state is empty and `preflightError` says to run
+  `wsl --install`. A WSL 1 distro is refused by name before anything runs in it.
+- The binary is copied through `\\wsl$\<distro>` into the distro's `~/.not3/ferrum/staging/`;
+  the launcher checks its sha256 and installs it. The database backup step runs as over SSH.
+- WSL2 forwards the distro's loopback ports, so the environment is listed in the bridge
+  snapshot as `wsl:default` or `wsl:<distro>` with `http://127.0.0.1:<port>/` and a fresh
+  bootstrap token. Each app run starts the server again, because only this run knows the token.
+- WSL stops a distro soon after its last `wsl.exe` session ends, so a `wsl.exe` child waits on
+  the server's pid while it is wanted. Turning the backend or the local environment off, or
+  quitting, stops the server.
+- `setWslOnly(true)` is refused: the WSL backend runs only alongside the Windows one.
+
+## Provider sign-in and `not3code://` links
+
+`src-tauri/src/commands/provider_auth.rs` receives ChatGPT's OAuth callback on this computer;
+`src-tauri/src/deep_link.rs` routes the links the OS hands the app.
+
+- `receiveProviderAuthCallback` accepts only a ChatGPT PKCE request (`auth.openai.com`, S256, a
+  `http://127.0.0.1:<port>/auth/callback` redirect). It listens on that loopback port, opens the
+  URL in the browser, and answers only the request with this sign-in's state and one code or
+  one error; anything else gets a 400 and the sign-in keeps waiting. It ends after 5 minutes,
+  or on `cancelProviderAuthCallback` with the same URL. The callback goes back to the UI, which
+  hands it to the environment that holds the PKCE verifier and stores the tokens. The shell
+  neither logs nor keeps it.
+- Links are routed by host: `open` to the folder-open queue, `new`, `threads` and `pair` to the
+  webview's link queue (both wait until the webview says it listens, so cold-start links from
+  `get_current()` arrive after it loads), `auth/codex` to a hosted web sign-in handoff, and
+  `app/settings…` or `app/welcome…` to the main window. A link with another scheme or host, or
+  over 8 KB, is dropped and logged by its reason only.
+- A handoff (`auth/codex?request=…`) runs the same listener; the browser is then sent with a
+  303 to the hosted web app's return address, with the callback in the fragment.
+- An `app/…` link opens the page on the webview's own origin (`tauri://localhost`, or
+  `http://tauri.localhost` on Windows). The UI's return check accepts those origins.
+
+## Preview browser
+
+`src-tauri/src/preview/` hosts the user's own preview tabs as child webviews of the main
+window; `src-tauri/src/commands/preview.rs` exposes them. Agent automation never comes here:
+Ferrum opens and drives those tabs in its headless Chromium (`runtime: "server"`), and the UI
+streams them. A tab the user opens for the primary environment loads in a desktop webview; a
+tab for another machine's environment uses that environment's server browser, because the
+shell has no preview tunnel to reach its localhost.
+
+### What a preview page can reach
+
+Preview pages are untrusted. The shell keeps them away from the app:
+
+- **No bridge, no app script.** Only `main` gets the bridge's initialization script. A preview
+  webview gets `src-tauri/src/preview/page.js` only, which talks to nothing but the pick channel.
+- **No commands.** The invoke handler is wrapped by `preview::only_main_webview`, which rejects
+  every app command from a webview whose label is not `main`. Tauri skips its ACL check for app
+  commands from a local origin (`tauri://localhost`, a registered scheme, the dev server), so
+  without the wrapper a preview page on such an origin could call any of them. Plugin commands
+  stay behind the capabilities, which grant only `webviews: ["main"]`. Both are tested with the
+  mock runtime.
+- **http(s) only.** `on_navigation` allows `http` and `https` (except the app's own
+  `*.localhost` protocol hosts) and `about:blank`/`about:srcdoc`; `navigate` refuses other
+  URLs. `file:`, `smb:`, custom schemes and the like are blocked.
+- **No windows.** `window.open` and `target=_blank` never make a window: a web URL becomes a new
+  preview tab through `onOpenLink`, and anything else is dropped.
+- **Pick channel.** The page posts one message to `not3-preview://localhost/pick`
+  (`http://not3-preview.localhost/pick` on Windows). The handler answers only a `preview-<n>`
+  webview whose tab has a pending `pickElement`, refuses unknown fields and oversized values,
+  and builds the annotation from the URL and title the shell loaded, not from the page.
+- **Separate data.** Preview cookies and storage live in their own store (a `preview-browser`
+  folder under the app's local data directory; a `WKWebsiteDataStore` identifier on macOS),
+  apart from the main UI's. The incognito profile uses an ephemeral store.
+
+### Gaps against Electron
+
+Rows marked partial parity above fall short in these ways. They are the closest safe behaviour
+the system webview allows; whether to close the capture gaps through Ferrum is an open decision.
+
+| Feature | Electron | Here |
+| --- | --- | --- |
+| Profiles and partitions | A session partition per environment and profile | One shared preview store, plus an ephemeral store for incognito |
+| `clearCache` | Clears the HTTP cache | The system webview has no cache-only clear: clears all preview browsing data, cookies and storage included |
+| `setColorScheme` | Sets `prefers-color-scheme` per page | Records the choice in the tab state; pages follow the system scheme |
+| `openDevTools` | Always available | Debug builds only; release builds leave the inspector out |
+| `hardReload` | Reloads bypassing the cache | A normal reload |
+| `goBack` / `goForward` | Chromium's navigation history | A shell-side history of committed loads; `pushState` steps of a single-page app are not counted |
+| Load failures | `navStatus` reports `LoadFailed` | Never reported; a failed load ends as loaded |
+| `findInPage` | Chromium's find bar matches and highlights | `window.find` highlights; the count comes from the page text and can differ from what is visible |
+| `setForwardedShortcuts` | App shortcuts work while a preview has focus | Not forwarded: shortcuts work once the UI has focus |
+| `setBounds` | The `<webview>` element is part of the DOM | A native webview drawn over the UI: DOM popovers and menus above the panel are hidden under it, device-viewport scaling is clipped to the panel, and a click in the preview does not dismiss UI popovers |
+| `pickElement` | Annotation overlay with comments, voice, regions, strokes and a screenshot | Picks one element; source location and stack are empty. A page CSP that blocks the pick request makes the pick never resolve until it is cancelled |
+| Annotation theme, send state, voice | Drive the overlay | Accepted and ignored |
+| Preview tunnel and port forwards | Reach a remote environment's localhost | None: remote environments use their server browser; `forwardPort` and `sharesLoopback` are refused and no forward events come |
+| Cookie import | Imports cookies from an installed browser | Lists no source; `importBrowserCookies` is refused |
+| Screenshots, recording, picture-in-picture, artifact actions | Captured from the webview | Capture reports `capture-unavailable`; the other actions are refused. The UI still shows these controls |
+| `onPointerEvent` | Pointer input from the page | Not sent |
+
+Tauri's window-state plugin saves the main window as it closes; while a preview webview is
+attached, `main` is no longer a single-webview window, so that last save is skipped and the
+state saved before it is kept.
+
+## Status values
+
+- **Implemented: synchronous, from the bridge snapshot**: a getter Electron's preload answered
+  with `sendSync`, or a listener for a snapshot field.
+- **Implemented in the webview, no command**: a preload-only method with a webview answer.
+- **Implemented: Rust command**: calls the command in `src-tauri/src/commands/<group>.rs`.
+- **Implemented: event the shell emits**: a listener whose event the shell sends.
+- **Subscribes; the shell does not emit this event yet**: the listener is wired and stays
+  silent until its group lands. Listeners never throw, so a screen that subscribes on mount
+  keeps working.
+- **Reports unavailable (not in v1)**: returns the state the UI already renders as unavailable.
+  Screenshot capture reports `mode: "unavailable"`; dictation lists no supported locale.
+- **Refused: rejects with a message the UI shows**: the shell cannot do this, and the UI's
+  error path for the action names the missing feature.
+- **Not implemented**: the promise rejects with `BridgeMethodNotImplementedError` (its `group`
+  and `method` name the row below). No method has this status now; the parity test keeps it
+  tied to the code if one comes back.
+- **partial parity** after a status: the method works, short of what Electron did. The
+  [Preview browser](#preview-browser) gaps say how.
+
+## Summary
+
+- Implemented: synchronous, from the bridge snapshot: 16
+- Implemented in the webview, no command: 16
+- Implemented: Rust command: 74
+- Implemented: event the shell emits: 10
+- Subscribes; the shell does not emit this event yet: 8
+- Reports unavailable (not in v1): 19
+- Refused: rejects with a message the UI shows: 7
+- Not implemented: rejects with `BridgeMethodNotImplementedError`: 0
+
+## Methods
+
+`preload` marks methods the fork's preload answered without an IPC group. `shell` marks
+methods this shell adds to the contract: the local server state behind the blocking screen.
+
+| Method | Group | Status |
+| --- | --- | --- |
+| `getAppBranding` | window | Implemented: synchronous, from the bridge snapshot |
+| `getRelayTelemetryEnabled` | window | Implemented: synchronous, from the bridge snapshot |
+| `getSystemLocale` | window | Implemented: synchronous, from the bridge snapshot |
+| `getPreferredSystemLanguages` | window | Implemented: synchronous, from the bridge snapshot |
+| `getPrimaryPasteEnabled` | window | Implemented: synchronous, from the bridge snapshot |
+| `getWindowFullscreenState` | window | Implemented: synchronous, from the bridge snapshot |
+| `getLocalEnvironmentBootstraps` | window | Implemented: synchronous, from the bridge snapshot |
+| `getDatabaseMigrationProgress` | window | Implemented in the webview, no command |
+| `getLocalEnvironmentBearerToken` | window | Implemented: Rust command |
+| `restartAudioService` | window | Implemented in the webview, no command |
+| `revealWindow` | window | Implemented: Rust command |
+| `pickFolder` | window | Implemented: Rust command |
+| `toLocalBackendPath` | window | Implemented: Rust command |
+| `pickProjectFavicon` | window | Implemented: Rust command |
+| `pickThemeFiles` | window | Implemented: Rust command |
+| `setTheme` | window | Implemented: Rust command |
+| `showContextMenu` | window | Implemented: Rust command |
+| `openExternal` | window | Implemented: Rust command |
+| `readMedia` | window | Implemented: Rust command |
+| `openSystemSettings` | window | Implemented: Rust command |
+| `checkSystemPermission` | window | Implemented: Rust command |
+| `probeRemoteEditors` | window | Implemented: Rust command |
+| `pasteAsText` | window | Implemented: Rust command |
+| `getLocalEnvironmentEnabled` | localEnvironment | Implemented: synchronous, from the bridge snapshot |
+| `setLocalEnvironmentEnabled` | localEnvironment | Implemented: Rust command |
+| `getHostEnvironmentId` | localEnvironment | Implemented: Rust command |
+| `setNotificationBadge` | notificationBadge | Implemented: Rust command |
+| `onNotificationBadgeClear` | notificationBadge | Implemented: event the shell emits |
+| `startFileDrag` | fileDrag | Implemented: Rust command |
+| `cliCommand.getState` | cliCommand | Implemented: Rust command |
+| `cliCommand.install` | cliCommand | Implemented: Rust command |
+| `cliCommand.uninstall` | cliCommand | Implemented: Rust command |
+| `cliCommand.addToPath` | cliCommand | Implemented: Rust command |
+| `webLinks.setReady` | webLinks | Implemented: Rust command |
+| `webLinks.onOpen` | webLinks | Implemented: event the shell emits |
+| `appActivation.setReady` | appActivation | Implemented: Rust command |
+| `appActivation.complete` | appActivation | Implemented: Rust command |
+| `appActivation.onRequest` | appActivation | Implemented: event the shell emits |
+| `getClientSettings` | clientSettings | Implemented: Rust command |
+| `setClientSettings` | clientSettings | Implemented: Rust command |
+| `getConnectionCatalog` | connectionCatalog | Implemented: Rust command |
+| `setConnectionCatalog` | connectionCatalog | Implemented: Rust command |
+| `discoverSshHosts` | sshEnvironment | Implemented: Rust command |
+| `resolveSshHost` | sshEnvironment | Implemented: Rust command |
+| `ensureSshEnvironment` | sshEnvironment | Implemented: Rust command |
+| `disconnectSshEnvironment` | sshEnvironment | Implemented: Rust command |
+| `fetchSshEnvironmentDescriptor` | sshEnvironment | Implemented: Rust command |
+| `bootstrapSshBearerSession` | sshEnvironment | Implemented: Rust command |
+| `fetchSshSessionState` | sshEnvironment | Implemented: Rust command |
+| `resolveSshPasswordPrompt` | sshEnvironment | Implemented: Rust command |
+| `onSshPasswordPrompt` | sshEnvironment | Implemented: event the shell emits |
+| `onSshPasswordPromptSettled` | sshEnvironment | Implemented: event the shell emits |
+| `getServerExposureState` | serverExposure | Implemented: Rust command |
+| `setServerExposureMode` | serverExposure | Implemented: Rust command |
+| `setTailscaleServeEnabled` | serverExposure | Implemented: Rust command |
+| `getAdvertisedEndpoints` | serverExposure | Implemented: Rust command |
+| `getWslState` | wsl | Implemented: Rust command |
+| `setWslBackendEnabled` | wsl | Implemented: Rust command |
+| `setWslDistro` | wsl | Implemented: Rust command |
+| `setWslOnly` | wsl | Implemented: Rust command |
+| `getUpdateState` | updates | Implemented: Rust command |
+| `setUpdateChannel` | updates | Implemented: Rust command |
+| `checkForUpdate` | updates | Implemented: Rust command |
+| `downloadUpdate` | updates | Implemented: Rust command |
+| `installUpdate` | updates | Implemented: Rust command |
+| `onUpdateState` | updates | Implemented: event the shell emits |
+| `receiveProviderAuthCallback` | providerAuth | Implemented: Rust command |
+| `cancelProviderAuthCallback` | providerAuth | Implemented: Rust command |
+| `preview.setForwardedShortcuts` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.createTab` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.closeTab` | preview | Implemented: Rust command |
+| `preview.registerWebview` | preview | Implemented in the webview, no command |
+| `preview.setBounds` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.navigate` | preview | Implemented: Rust command |
+| `preview.goBack` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.goForward` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.refresh` | preview | Implemented: Rust command |
+| `preview.stopLoading` | preview | Implemented: Rust command |
+| `preview.zoomIn` | preview | Implemented: Rust command |
+| `preview.zoomOut` | preview | Implemented: Rust command |
+| `preview.resetZoom` | preview | Implemented: Rust command |
+| `preview.setZoomFactor` | preview | Implemented: Rust command |
+| `preview.hardReload` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.setColorScheme` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.setAudioMuted` | preview | Implemented: Rust command |
+| `preview.findInPage` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.stopFindInPage` | preview | Implemented: Rust command |
+| `preview.setShown` | preview | Implemented in the webview, no command |
+| `preview.setCaptureDrawn` | preview | Implemented in the webview, no command |
+| `preview.openDevTools` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.clearCookies` | preview | Implemented: Rust command |
+| `preview.clearCache` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.getPreviewConfig` | preview | Implemented in the webview, no command |
+| `preview.resolveTunnelAccess` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.forwardPort` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.stopPortForward` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.listPortForwards` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.sharesLoopback` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.listBrowserImportSources` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
+| `preview.importBrowserCookies` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.setAnnotationTheme` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.setAnnotationSendEnabled` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.annotationVoice.update` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.pickElement` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.cancelPickElement` | preview | Implemented: Rust command |
+| `preview.captureScreenshot` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
+| `preview.revealArtifact` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.copyArtifactToClipboard` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.pictureInPicture.open` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.pictureInPicture.close` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.recording.startScreencast` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
+| `preview.recording.stopScreencast` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.recording.save` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onTunnelAccessRequest` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onPortForwards` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.annotationVoice.onEvent` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.recording.onInput` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onStateChange` | preview | Implemented: event the shell emits; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onPointerEvent` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onOpenLink` | preview | Implemented: event the shell emits |
+| `preview.onFindResult` | preview | Implemented: event the shell emits |
+| `requestSnapShotPermissions` | snapShot | Reports unavailable (not in v1) |
+| `getSnapShotState` | snapShot | Reports unavailable (not in v1) |
+| `setupSnapShot` | snapShot | Reports unavailable (not in v1) |
+| `previewSnapShotConfig` | snapShot | Reports unavailable (not in v1) |
+| `applySnapShotConfig` | snapShot | Reports unavailable (not in v1) |
+| `checkSnapShotShortcut` | snapShot | Reports unavailable (not in v1) |
+| `setSnapShotShortcutSuppressed` | snapShot | Reports unavailable (not in v1) |
+| `listPendingSnapShots` | snapShot | Reports unavailable (not in v1) |
+| `readSnapShot` | snapShot | Reports unavailable (not in v1) |
+| `setSnapShotAnimationDestination` | snapShot | Reports unavailable (not in v1) |
+| `dismissSnapShotAnimation` | snapShot | Reports unavailable (not in v1) |
+| `acknowledgeSnapShot` | snapShot | Reports unavailable (not in v1) |
+| `onSnapShotEvent` | snapShot | Reports unavailable (not in v1) |
+| `appleSpeech.supportedLocales` | appleSpeech | Reports unavailable (not in v1) |
+| `appleSpeech.prepare` | appleSpeech | Reports unavailable (not in v1) |
+| `appleSpeech.transcribe` | appleSpeech | Reports unavailable (not in v1) |
+| `getClientPlatform` | preload | Implemented: synchronous, from the bridge snapshot |
+| `onWindowFullscreenStateChange` | preload | Implemented: synchronous, from the bridge snapshot |
+| `getPathForFile` | preload | Implemented in the webview, no command |
+| `getWindowZoomFactor` | preload | Implemented: synchronous, from the bridge snapshot |
+| `onMenuAction` | preload | Implemented: event the shell emits |
+| `onQuitShortcut` | preload | Subscribes; the shell does not emit this event yet |
+| `onTrackpadScrollBegin` | preload | Subscribes; the shell does not emit this event yet |
+| `onTrackpadScrollEnd` | preload | Subscribes; the shell does not emit this event yet |
+| `getLocalServerState` | shell | Implemented: synchronous, from the bridge snapshot |
+| `onLocalServerStateChange` | shell | Implemented: synchronous, from the bridge snapshot |
+| `getSavedLanguage` | shell | Implemented: synchronous, from the bridge snapshot |
+| `getCredentialStoreUnavailable` | shell | Implemented: synchronous, from the bridge snapshot |
+| `onCredentialStoreUnavailableChange` | shell | Implemented: synchronous, from the bridge snapshot |

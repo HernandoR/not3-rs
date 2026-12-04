@@ -16,9 +16,8 @@ src-tauri/src/
 │   ├── notifications.rs
 │   ├── quick_pane.rs
 │   └── recovery.rs
-└── utils/           # Utility modules
-    ├── mod.rs
-    └── platform.rs  # Platform-specific helpers
+└── utils/           # Small shared helpers
+    └── mod.rs       # hex, random_hex, sh_quote, now
 ```
 
 ## Adding New Commands
@@ -60,7 +59,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
 ### 4. Regenerate TypeScript bindings
 
 ```bash
-npm run rust:bindings
+pnpm run rust:bindings
 ```
 
 ## Type Patterns
@@ -131,8 +130,6 @@ fn desktop_only() { /* ... */ }
 fn non_linux() { /* ... */ }
 ```
 
-Platform utilities live in `utils/platform.rs`.
-
 ## Plugin Registration (lib.rs)
 
 Plugins are registered in `lib.rs` during app setup:
@@ -168,5 +165,5 @@ When adding new features:
 
 1. **New command domain?** Create new file in `commands/`
 2. **New shared types?** Add to `types.rs`
-3. **Platform-specific utils?** Add to `utils/platform.rs`
+3. **Small shared helper?** Add to `utils/mod.rs`
 4. **New plugin?** Register in `lib.rs` setup
