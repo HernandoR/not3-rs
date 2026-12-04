@@ -37,12 +37,12 @@ function hostTriple(): string {
   return NodeChildProcess.execFileSync("rustc", ["--print", "host-tuple"], { encoding: "utf8" }).trim();
 }
 
+const cacheRoot = process.env.FERRUM_CACHE_DIR ?? NodePath.join(NodeOS.homedir(), ".cache", "not3-ferrum");
+
 function checkoutAtPin(pin: Pin): string {
   const override = process.env.FERRUM_SOURCE_DIR;
   if (override) return override;
 
-  const cacheRoot =
-    process.env.FERRUM_CACHE_DIR ?? NodePath.join(NodeOS.homedir(), ".cache", "not3-ferrum");
   const dir = NodePath.join(cacheRoot, pin.commit);
   if (!NodeFS.existsSync(NodePath.join(dir, ".git"))) {
     NodeFS.mkdirSync(dir, { recursive: true });
@@ -130,17 +130,33 @@ function main() {
     if (install.status !== 0) fail(`rustup could not install Ferrum's toolchain ${toolchain}`);
     env.RUSTUP_TOOLCHAIN = toolchain;
   }
-  // `--runner xwin` cross-builds a Windows (MSVC) binary from Linux through cargo-xwin.
-  const subcommand = values.runner ? [values.runner, "build"] : ["build"];
-  const build = NodeChildProcess.spawnSync("cargo", [...subcommand, "--release", "--locked", "--target", triple], {
-    cwd: source,
-    env,
-    stdio: "inherit",
-  });
-  if (build.status !== 0) fail(`cargo build failed (${build.status ?? build.signal})`);
-
   const exe = triple.includes("windows") ? ".exe" : "";
-  const built = NodePath.join(source, "target", triple, "release", `${FERRUM_BINARY}${exe}`);
+  // A binary built from the pinned commit is kept per toolchain and target, so CI (which caches
+  // `<cacheRoot>/builds`) and repeat local runs skip the cargo build. A FERRUM_SOURCE_DIR checkout
+  // may carry local edits, so it is always rebuilt.
+  const reusable = process.env.FERRUM_SOURCE_DIR
+    ? undefined
+    : NodePath.join(cacheRoot, "builds", pin.commit, toolchain ?? "default", triple, `${FERRUM_BINARY}${exe}`);
+  let built: string;
+  if (reusable && NodeFS.existsSync(reusable)) {
+    console.log(`build-ferrum: reusing ${reusable}`);
+    built = reusable;
+  } else {
+    // `--runner xwin` cross-builds a Windows (MSVC) binary from Linux through cargo-xwin.
+    const subcommand = values.runner ? [values.runner, "build"] : ["build"];
+    const build = NodeChildProcess.spawnSync("cargo", [...subcommand, "--release", "--locked", "--target", triple], {
+      cwd: source,
+      env,
+      stdio: "inherit",
+    });
+    if (build.status !== 0) fail(`cargo build failed (${build.status ?? build.signal})`);
+    built = NodePath.join(source, "target", triple, "release", `${FERRUM_BINARY}${exe}`);
+    if (reusable) {
+      NodeFS.mkdirSync(NodePath.dirname(reusable), { recursive: true });
+      NodeFS.copyFileSync(built, reusable);
+    }
+  }
+
   const dest = NodePath.join(repoRoot, "src-tauri", "binaries", `ferrum-${triple}${exe}`);
   NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
   NodeFS.copyFileSync(built, dest);
