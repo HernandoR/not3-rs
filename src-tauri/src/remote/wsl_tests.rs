@@ -99,8 +99,12 @@ done
         for name in ["Ubuntu-22.04", "docker-desktop"] {
             std::os::unix::fs::symlink("/", share.join(name)).unwrap();
         }
+        // The fake wsl.exe runs here, so the install reads this machine's `uname -m`.
         write_executable(
-            &root.join("build/ferrum-x86_64-unknown-linux-musl"),
+            &root.join(format!(
+                "build/ferrum-{}-unknown-linux-musl",
+                std::env::consts::ARCH
+            )),
             FAKE_FERRUM,
         );
         Self { dir }
