@@ -96,6 +96,13 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
+      - name: Ferrum build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/not3-ferrum/builds
+          key: ferrum-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
+
       - name: Build Ferrum sidecar
         run: pnpm run ferrum:build --target ${{ matrix.target }} ${{ matrix.ferrum-args }}
 
@@ -207,6 +214,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools
+
+      # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
+      - name: Ferrum build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/not3-ferrum/builds
+          key: ferrum-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
 
       - name: Build Ferrum
         run: pnpm run ferrum:build --target ${{ matrix.target }}
