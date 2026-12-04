@@ -47,14 +47,35 @@ install_system_packages() {
   as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
 }
 
+# True when the directory exists and is writable, or can be created by this user.
+writable_dir() {
+  local dir="$1"
+  while [[ ! -e $dir ]]; do dir="$(dirname "$dir")"; done
+  [[ -w $dir ]]
+}
+
+# A shared Rust install this user cannot write (for example a root-owned /usr/local/rustup on a
+# CI image) is left alone; the user gets a private one under ~/.rustup and ~/.cargo instead.
+rust_home_overridden=0
+
 install_rust() {
-  if [[ ! -x "$cargo_bin/rustup" ]] && ! command -v rustup >/dev/null; then
+  if ! writable_dir "${RUSTUP_HOME:-$HOME/.rustup}" || ! writable_dir "${CARGO_HOME:-$HOME/.cargo}"; then
+    log "Rust: ${RUSTUP_HOME:-$HOME/.rustup} is not writable, using a per-user install"
+    export RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo"
+    cargo_bin="$CARGO_HOME/bin"
+    rust_home_overridden=1
+  fi
+  local rustup
+  if [[ -x "$cargo_bin/rustup" ]]; then
+    rustup="$cargo_bin/rustup"
+  elif [[ $rust_home_overridden -eq 0 ]] && command -v rustup >/dev/null; then
+    rustup="$(command -v rustup)"
+  else
     log "Rust: installing rustup"
     curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs |
       sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+    rustup="$cargo_bin/rustup"
   fi
-  local rustup
-  rustup="$(command -v rustup || echo "$cargo_bin/rustup")"
   log "Rust: installing the toolchain from rust-toolchain.toml"
   "$rustup" toolchain install
 }
@@ -110,6 +131,9 @@ export_path() {
   # On GitHub Actions, later steps get the same PATH.
   if [[ -n ${GITHUB_PATH:-} ]]; then
     printf '%s\n' "$cargo_bin" "$bin_dir" >>"$GITHUB_PATH"
+    if [[ $rust_home_overridden -eq 1 ]]; then
+      printf 'RUSTUP_HOME=%s\nCARGO_HOME=%s\n' "$RUSTUP_HOME" "$CARGO_HOME" >>"$GITHUB_ENV"
+    fi
   fi
 }
 
@@ -126,4 +150,7 @@ case ":$original_path:" in
   *":$bin_dir:"*) ;;
   *) log "Add $bin_dir and $cargo_bin to your PATH to use node, pnpm and cargo in new shells." ;;
 esac
+if [[ $rust_home_overridden -eq 1 && -z ${GITHUB_ENV:-} ]]; then
+  log "Rust is installed per user. Set RUSTUP_HOME=$RUSTUP_HOME and CARGO_HOME=$CARGO_HOME in your shell."
+fi
 log "Setup complete."
