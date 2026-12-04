@@ -1,0 +1,551 @@
+use super::scheme::{self, PickStatus};
+use super::*;
+use std::sync::{Arc, Mutex as StdMutex};
+
+/// A host that records what the preview asked of its webviews.
+#[derive(Default)]
+struct FakeHost {
+    webviews: StdMutex<BTreeMap<String, Option<Bounds>>>,
+    scripts: StdMutex<Vec<(String, String)>>,
+    events: StdMutex<Vec<(String, serde_json::Value)>>,
+}
+
+impl FakeHost {
+    fn has_webview(&self, label: &str) -> bool {
+        self.webviews.lock().unwrap().contains_key(label)
+    }
+
+    fn bounds(&self, label: &str) -> Option<Bounds> {
+        self.webviews.lock().unwrap().get(label).cloned().flatten()
+    }
+
+    fn events(&self, name: &str) -> Vec<serde_json::Value> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(event, _)| event == name)
+            .map(|(_, payload)| payload.clone())
+            .collect()
+    }
+}
+
+impl Host for FakeHost {
+    fn create(&self, label: &str, _incognito: bool) -> Result<(), String> {
+        self.webviews
+            .lock()
+            .unwrap()
+            .insert(label.to_string(), None);
+        Ok(())
+    }
+
+    fn close(&self, label: &str) {
+        self.webviews.lock().unwrap().remove(label);
+    }
+
+    fn set_bounds(&self, label: &str, bounds: Option<Bounds>) -> Result<(), String> {
+        self.webviews
+            .lock()
+            .unwrap()
+            .insert(label.to_string(), bounds);
+        Ok(())
+    }
+
+    fn navigate(&self, _label: &str, _url: Url) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn reload(&self, _label: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn eval(&self, label: &str, script: &str) -> Result<(), String> {
+        self.scripts
+            .lock()
+            .unwrap()
+            .push((label.to_string(), script.to_string()));
+        Ok(())
+    }
+
+    fn eval_with_result(
+        &self,
+        label: &str,
+        script: &str,
+        done: Box<dyn FnOnce(String) + Send>,
+    ) -> Result<(), String> {
+        self.eval(label, script)?;
+        done("3".to_string());
+        Ok(())
+    }
+
+    fn set_zoom(&self, _label: &str, _factor: f64) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn open_devtools(&self, _label: &str) {}
+
+    fn clear_data(&self, _data: ClearData) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        self.events
+            .lock()
+            .unwrap()
+            .push((event.to_string(), payload));
+    }
+}
+
+fn preview() -> Arc<Preview<FakeHost>> {
+    Arc::new(Preview::new(FakeHost::default()))
+}
+
+fn url(value: &str) -> Url {
+    Url::parse(value).unwrap()
+}
+
+#[test]
+fn navigation_is_limited_to_http_and_https() {
+    assert!(allows_navigation(&url("http://localhost:5173")));
+    assert!(allows_navigation(&url("https://example.com/a?b")));
+    assert!(!allows_navigation(&url("file:///etc/passwd")));
+    assert!(!allows_navigation(&url("not3code://x")));
+    // On Windows the app's own protocols are served as http://<scheme>.localhost.
+    assert!(!allows_navigation(&url(
+        "http://tauri.localhost/index.html"
+    )));
+    assert!(!allows_navigation(&url(
+        "http://not3-preview.localhost/pick"
+    )));
+}
+
+#[test]
+fn window_open_makes_a_tab_only_for_web_urls() {
+    for target in ["smb://host/x", "file:///etc/passwd", "ms-msdt:foo"] {
+        assert_eq!(window_open(&url(target)), WindowOpen::Drop, "{target}");
+    }
+    assert_eq!(
+        window_open(&url("https://example.com")),
+        WindowOpen::NewTab(url("https://example.com"))
+    );
+}
+
+#[test]
+fn window_open_from_a_page_opens_a_preview_tab_and_never_a_window() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+
+    preview.window_opened(&label, url("smb://host/x"));
+    preview.window_opened(&label, url("ms-msdt:foo"));
+    assert!(preview.host().events(OPEN_LINK_EVENT).is_empty());
+
+    preview.window_opened(&label, url("https://example.com"));
+    assert_eq!(
+        preview.host().events(OPEN_LINK_EVENT),
+        vec![serde_json::json!({
+            "tabId": "tab-a",
+            "url": "https://example.com/",
+            "background": false,
+        })]
+    );
+}
+
+#[test]
+fn closing_a_tab_leaves_no_webview_with_its_label() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    assert!(label.starts_with(LABEL_PREFIX));
+    assert!(preview.host().has_webview(&label));
+
+    preview.close_tab("tab-a");
+    assert!(!preview.host().has_webview(&label));
+    assert_eq!(preview.label_of("tab-a"), None);
+}
+
+#[test]
+fn geometry_follows_the_ui_rect_in_window_points() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    let rect = Bounds {
+        x: 10.0,
+        y: 20.0,
+        width: 300.0,
+        height: 200.0,
+    };
+
+    preview
+        .set_bounds("tab-a", Some(rect.clone()), 1.0)
+        .unwrap();
+    assert_eq!(preview.host().bounds(&label), Some(rect));
+
+    preview
+        .set_bounds(
+            "tab-a",
+            Some(Bounds {
+                x: 10.0,
+                y: 20.0,
+                width: 300.0,
+                height: 200.0,
+            }),
+            1.5,
+        )
+        .unwrap();
+    assert_eq!(
+        preview.host().bounds(&label),
+        Some(Bounds {
+            x: 15.0,
+            y: 30.0,
+            width: 450.0,
+            height: 300.0,
+        })
+    );
+
+    preview.set_bounds("tab-a", None, 1.0).unwrap();
+    assert_eq!(preview.host().bounds(&label), None);
+}
+
+#[test]
+fn back_and_forward_follow_the_pages_the_tab_loaded() {
+    let mut history = History::default();
+    assert!(!history.can_go_back());
+    history.committed("http://a/");
+    history.committed("http://b/");
+    history.committed("http://b/");
+    assert!(history.can_go_back());
+    assert!(!history.can_go_forward());
+
+    assert!(history.go_back());
+    history.committed("http://a/");
+    assert!(!history.can_go_back());
+    assert!(history.can_go_forward());
+
+    history.committed("http://c/");
+    assert!(history.can_go_back());
+    assert!(!history.can_go_forward());
+}
+
+#[test]
+fn page_loads_report_the_tab_state_to_the_main_webview() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+
+    preview.page_load(&label, &url("http://localhost:5173/"), true);
+    preview.title_changed(&label, "Home".to_string());
+    preview.page_load(&label, &url("http://localhost:5173/"), false);
+
+    let states = preview.host().events(STATE_EVENT);
+    let last = states.last().unwrap();
+    assert_eq!(last["tabId"], "tab-a");
+    assert_eq!(last["state"]["tabId"], "tab-a");
+    assert_eq!(
+        last["state"]["navStatus"],
+        serde_json::json!({"kind": "Success", "url": "http://localhost:5173/", "title": "Home"})
+    );
+    assert_eq!(last["state"]["canGoBack"], false);
+    assert_eq!(last["state"]["controller"], "human");
+}
+
+#[test]
+fn zoom_steps_through_the_fork_levels() {
+    assert_eq!(next_zoom_level(1.0, ZoomDirection::In), 1.1);
+    assert_eq!(next_zoom_level(1.0, ZoomDirection::Out), 0.9);
+    assert_eq!(next_zoom_level(5.0, ZoomDirection::In), 5.0);
+    assert_eq!(next_zoom_level(1.05, ZoomDirection::In), 1.1);
+}
+
+#[test]
+fn find_in_page_reports_the_match_count_and_active_match() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+
+    preview.find_in_page("tab-a", "needle", true, true).unwrap();
+    preview
+        .find_in_page("tab-a", "needle", true, false)
+        .unwrap();
+    preview
+        .find_in_page("tab-a", "needle", false, false)
+        .unwrap();
+    preview
+        .find_in_page("tab-a", "needle", false, false)
+        .unwrap();
+
+    let ordinals: Vec<_> = preview
+        .host()
+        .events(FIND_RESULT_EVENT)
+        .iter()
+        .map(|event| {
+            assert_eq!(event["matches"], 3);
+            event["activeMatchOrdinal"].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(ordinals, vec![1, 2, 1, 3]);
+}
+
+const PICK: &str = r#"{"type":"picked","element":{"tagName":"button","selector":"main > button","htmlPreview":"<button>Go</button>","componentName":"Toolbar","styles":"color: red;"},"rect":{"x":1,"y":2,"width":30,"height":40}}"#;
+
+/// Waits on another thread until the tab has asked its page for a pick.
+fn wait_until_picking(preview: &Preview<FakeHost>, tab_id: &str) {
+    while !preview.is_picking(tab_id) {
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn the_pick_channel_answers_only_a_preview_webview_that_is_picking() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    preview.page_load(&label, &url("http://localhost:5173/"), false);
+
+    assert_eq!(
+        scheme::receive(&preview, &label, "POST", "/pick", PICK.as_bytes()),
+        PickStatus::NotPicking
+    );
+
+    let picking = {
+        let preview = Arc::clone(&preview);
+        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
+    };
+    wait_until_picking(&preview, "tab-a");
+
+    assert_eq!(
+        scheme::receive(&preview, "main", "POST", "/pick", PICK.as_bytes()),
+        PickStatus::Forbidden
+    );
+    assert_eq!(
+        scheme::receive(&preview, &label, "POST", "/pick", b"{not json"),
+        PickStatus::Malformed
+    );
+    assert_eq!(
+        scheme::receive(&preview, &label, "POST", "/pick", PICK.as_bytes()),
+        PickStatus::Accepted
+    );
+
+    let picked = tauri::async_runtime::block_on(picking)
+        .unwrap()
+        .unwrap()
+        .expect("a picked element");
+    assert_eq!(picked["submission"], "attach");
+    let annotation = &picked["annotation"];
+    assert_eq!(annotation["pageUrl"], "http://localhost:5173/");
+    assert_eq!(annotation["elements"][0]["element"]["tagName"], "button");
+    assert_eq!(
+        annotation["elements"][0]["element"]["componentName"],
+        "Toolbar"
+    );
+    assert_eq!(annotation["elements"][0]["rect"]["width"], 30.0);
+    assert_eq!(annotation["regions"], serde_json::json!([]));
+}
+
+#[test]
+fn a_cancelled_pick_resolves_to_nothing() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let picking = {
+        let preview = Arc::clone(&preview);
+        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
+    };
+    wait_until_picking(&preview, "tab-a");
+    preview.cancel_pick("tab-a");
+    assert_eq!(
+        tauri::async_runtime::block_on(picking).unwrap().unwrap(),
+        None
+    );
+}
+
+fn pick_with(html_preview: &str, styles: &str) -> String {
+    serde_json::json!({
+        "type": "picked",
+        "element": {
+            "tagName": "button",
+            "selector": null,
+            "htmlPreview": html_preview,
+            "componentName": null,
+            "styles": styles,
+        },
+        "rect": {"x": 1, "y": 2, "width": 30, "height": 40},
+    })
+    .to_string()
+}
+
+type Picking = tauri::async_runtime::JoinHandle<Result<Option<serde_json::Value>, String>>;
+
+/// A loaded tab with a pick in progress.
+fn picking_tab() -> (Arc<Preview<FakeHost>>, String, Picking) {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    preview.page_load(&label, &url("http://localhost:5173/"), false);
+    let picking = {
+        let preview = Arc::clone(&preview);
+        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
+    };
+    wait_until_picking(&preview, "tab-a");
+    (preview, label, picking)
+}
+
+#[test]
+fn the_pick_channel_rejects_a_body_over_the_size_cap_and_accepts_one_at_it() {
+    let (preview, label, picking) = picking_tab();
+    let padded = |len: usize| format!("{PICK}{}", " ".repeat(len - PICK.len()));
+
+    let too_big = padded(scheme::MAX_BODY_BYTES + 1);
+    assert_eq!(
+        scheme::receive(&preview, &label, "POST", "/pick", too_big.as_bytes()),
+        PickStatus::Malformed
+    );
+    assert!(preview.is_picking("tab-a"));
+
+    let at_cap = padded(scheme::MAX_BODY_BYTES);
+    assert_eq!(
+        scheme::receive(&preview, &label, "POST", "/pick", at_cap.as_bytes()),
+        PickStatus::Accepted
+    );
+    assert!(tauri::async_runtime::block_on(picking)
+        .unwrap()
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn the_pick_channel_rejects_fields_over_their_caps_and_accepts_them_at_the_cap() {
+    let (preview, label, picking) = picking_tab();
+    let receive =
+        |body: String| scheme::receive(&preview, &label, "POST", "/pick", body.as_bytes());
+
+    assert_eq!(
+        receive(pick_with(&"a".repeat(4096 + 1), "")),
+        PickStatus::Malformed
+    );
+    assert_eq!(
+        receive(pick_with("", &"a".repeat(16 * 1024 + 1))),
+        PickStatus::Malformed
+    );
+    assert!(preview.is_picking("tab-a"));
+
+    assert_eq!(
+        receive(pick_with(&"a".repeat(4096), &"a".repeat(16 * 1024))),
+        PickStatus::Accepted
+    );
+    assert!(tauri::async_runtime::block_on(picking)
+        .unwrap()
+        .unwrap()
+        .is_some());
+}
+
+#[test]
+fn the_pick_channel_rejects_the_wrong_method_and_path() {
+    let (preview, label, picking) = picking_tab();
+
+    assert_eq!(
+        scheme::receive(&preview, &label, "GET", "/pick", PICK.as_bytes()),
+        PickStatus::Malformed
+    );
+    assert_eq!(
+        scheme::receive(&preview, &label, "POST", "/other", PICK.as_bytes()),
+        PickStatus::Malformed
+    );
+    assert!(preview.is_picking("tab-a"));
+
+    preview.cancel_pick("tab-a");
+    tauri::async_runtime::block_on(picking).unwrap().unwrap();
+}
+
+#[test]
+fn a_page_sent_cancel_resolves_the_pending_pick_to_nothing() {
+    let (preview, label, picking) = picking_tab();
+
+    assert_eq!(
+        scheme::receive(
+            &preview,
+            &label,
+            "POST",
+            "/pick",
+            br#"{"type":"cancelled"}"#
+        ),
+        PickStatus::Accepted
+    );
+    assert_eq!(
+        tauri::async_runtime::block_on(picking).unwrap().unwrap(),
+        None
+    );
+}
+
+mod ipc_scope {
+    use super::super::only_main_webview;
+    use tauri::ipc::{CallbackFn, InvokeBody, InvokeError, InvokeResponse};
+    use tauri::test::{mock_builder, MockRuntime, INVOKE_KEY};
+    use tauri::webview::{InvokeRequest, WebviewBuilder};
+    use tauri::{LogicalPosition, LogicalSize, WebviewUrl, WebviewWindowBuilder};
+
+    #[tauri::command]
+    fn ping() -> &'static str {
+        "pong"
+    }
+
+    /// A call from the app's own origin, which Tauri counts as local.
+    fn invoke(webview: &tauri::Webview<MockRuntime>, cmd: &str) -> Result<(), String> {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        webview.clone().on_message(
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: InvokeBody::default(),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_string(),
+            },
+            Box::new(move |_webview, _cmd, response, _callback, _error| {
+                sender.send(response).unwrap();
+            }),
+        );
+        match receiver.recv().unwrap() {
+            InvokeResponse::Ok(_) => Ok(()),
+            InvokeResponse::Err(InvokeError(error)) => Err(error.to_string()),
+        }
+    }
+
+    #[test]
+    fn a_preview_webview_reaches_no_command() {
+        let app = mock_builder()
+            .invoke_handler(only_main_webview(tauri::generate_handler![ping]))
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+            .build()
+            .unwrap();
+        let preview = main
+            .as_ref()
+            .window()
+            .add_child(
+                WebviewBuilder::new("preview-1", WebviewUrl::default()),
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(1.0, 1.0),
+            )
+            .unwrap();
+
+        let main = main.as_ref();
+        assert_eq!(invoke(main, "ping"), Ok(()));
+        let refused = invoke(&preview, "ping").unwrap_err();
+        assert!(refused.contains("not allowed"), "{refused}");
+
+        // Plugin commands meet the capabilities, which grant the main webview only.
+        let refused = invoke(&preview, "plugin:event|listen").unwrap_err();
+        assert!(refused.contains("not allowed"), "{refused}");
+        let main_listen = invoke(main, "plugin:event|listen");
+        assert!(
+            !main_listen.is_err_and(|error| error.contains("not allowed")),
+            "the main webview passes the capability check"
+        );
+    }
+}

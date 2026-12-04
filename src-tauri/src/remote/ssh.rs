@@ -1,0 +1,740 @@
+//! The system `ssh`: host discovery, `ssh -G` resolution, and one authenticated session per
+//! host. A session signs in once; on Unix it keeps a ControlMaster that later commands and the
+//! port forward reuse, so a one-time code is asked for only once. A password or code the user
+//! types reaches `ssh` through `SSH_ASKPASS`, which points at this app (see [`askpass_reply`]).
+
+use super::install::Transport;
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use std::collections::BTreeMap;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
+
+/// Set in the environment of an `ssh` this app starts, so the app answers as its askpass helper.
+const ASKPASS_MARKER: &str = "NOT3_SSH_ASKPASS";
+const ASKPASS_SECRET: &str = "NOT3_SSH_AUTH_SECRET";
+const MAX_PASSWORD_PROMPTS: usize = 2;
+const CONNECT_WAIT: Duration = Duration::from_secs(90);
+
+/// An SSH host as the UI saves it (`DesktopSshEnvironmentTarget`).
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+pub struct SshTarget {
+    pub alias: String,
+    pub hostname: String,
+    pub username: Option<String>,
+    pub port: Option<u16>,
+}
+
+impl SshTarget {
+    pub fn key(&self) -> String {
+        format!(
+            "{}\0{}\0{}\0{}",
+            self.alias,
+            self.hostname,
+            self.username.as_deref().unwrap_or_default(),
+            self.port.map(|port| port.to_string()).unwrap_or_default()
+        )
+    }
+
+    fn destination(&self) -> &str {
+        let alias = self.alias.trim();
+        if alias.is_empty() {
+            self.hostname.trim()
+        } else {
+            alias
+        }
+    }
+
+    /// `user@host` as `ssh` takes it.
+    pub fn host_spec(&self) -> Result<String, String> {
+        let destination = self.destination();
+        if destination.is_empty() {
+            return Err("The SSH host has no alias or hostname.".to_string());
+        }
+        Ok(match &self.username {
+            Some(user) => format!("{user}@{destination}"),
+            None => destination.to_string(),
+        })
+    }
+}
+
+/// A host the UI offers (`DesktopDiscoveredSshHost`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct DiscoveredHost {
+    pub alias: String,
+    pub hostname: String,
+    pub username: Option<String>,
+    pub port: Option<u16>,
+    pub source: String,
+}
+
+/// What `ssh -G <alias>` resolves for a host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedHost {
+    pub target: SshTarget,
+    pub identity_files: Vec<String>,
+}
+
+/// Reads `ssh -G` output: one lower-case keyword and its value per line, first value wins,
+/// except `identityfile`, which may repeat.
+pub fn parse_ssh_g(alias: &str, stdout: &str) -> ResolvedHost {
+    let mut values = BTreeMap::new();
+    let mut identity_files = Vec::new();
+    for line in stdout.lines() {
+        let Some((key, value)) = line.trim().split_once(char::is_whitespace) else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        if key == "identityfile" {
+            identity_files.push(value);
+        } else {
+            values.entry(key.to_string()).or_insert(value);
+        }
+    }
+    let non_empty = |key: &str| values.get(key).filter(|value| !value.is_empty()).cloned();
+    ResolvedHost {
+        target: SshTarget {
+            alias: alias.to_string(),
+            hostname: non_empty("hostname").unwrap_or_else(|| alias.to_string()),
+            username: non_empty("user"),
+            port: non_empty("port").and_then(|port| port.parse().ok()),
+        },
+        identity_files,
+    }
+}
+
+/// The `Host` aliases in an OpenSSH config file and the files it includes, without patterns.
+pub fn config_aliases(home: &Path) -> Vec<String> {
+    let mut aliases = Vec::new();
+    let mut visited = Vec::new();
+    collect_aliases(&home.join(".ssh/config"), home, &mut visited, &mut aliases);
+    aliases.dedup();
+    aliases
+}
+
+fn collect_aliases(
+    file: &Path,
+    home: &Path,
+    visited: &mut Vec<PathBuf>,
+    aliases: &mut Vec<String>,
+) {
+    if visited.iter().any(|seen| seen == file) {
+        return;
+    }
+    visited.push(file.to_path_buf());
+    let Ok(contents) = std::fs::read_to_string(file) else {
+        return;
+    };
+    for line in contents.lines() {
+        let line = line.trim();
+        let Some((keyword, rest)) = line.split_once(|c: char| c.is_whitespace() || c == '=') else {
+            continue;
+        };
+        let arguments = rest.trim().trim_start_matches('=').split_whitespace();
+        match keyword.to_ascii_lowercase().as_str() {
+            "host" => {
+                for alias in arguments.map(|alias| alias.trim_matches('"')) {
+                    let pattern = alias.contains(['*', '?']) || alias.starts_with('!');
+                    if !pattern && !alias.is_empty() && !aliases.iter().any(|seen| seen == alias) {
+                        aliases.push(alias.to_string());
+                    }
+                }
+            }
+            "include" => {
+                for pattern in arguments.map(|pattern| pattern.trim_matches('"')) {
+                    for included in expand_include(pattern, home) {
+                        collect_aliases(&included, home, visited, aliases);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// An `Include` path: `~` is the home, a relative path is under `~/.ssh`, and `*` may appear in
+/// the last component.
+fn expand_include(pattern: &str, home: &Path) -> Vec<PathBuf> {
+    let path = match pattern.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if Path::new(pattern).is_absolute() => PathBuf::from(pattern),
+        None => home.join(".ssh").join(pattern),
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if !name.contains('*') {
+        return vec![path];
+    }
+    let (prefix, suffix) = name.split_once('*').unwrap_or((&name, ""));
+    let Some(directory) = path.parent() else {
+        return Vec::new();
+    };
+    let mut matches: Vec<PathBuf> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|candidate| {
+            let file = candidate
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string());
+            file.is_some_and(|file| {
+                !file.starts_with('.') && file.starts_with(prefix) && file.ends_with(suffix)
+            })
+        })
+        .collect();
+    matches.sort();
+    matches
+}
+
+/// Hosts in `known_hosts`, skipping hashed entries and patterns.
+pub fn known_hosts(contents: &str) -> Vec<(String, Option<u16>)> {
+    let mut hosts: Vec<(String, Option<u16>)> = Vec::new();
+    for line in contents.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let mut field = fields.next().unwrap_or_default();
+        if field.starts_with('@') {
+            field = fields.next().unwrap_or_default();
+        }
+        if field.starts_with('|') {
+            continue;
+        }
+        for raw in field.split(',') {
+            let host = match raw.strip_prefix('[').and_then(|rest| rest.split_once("]:")) {
+                Some((name, port)) => (name.to_string(), port.parse().ok()),
+                None => (raw.to_string(), None),
+            };
+            if host.0.is_empty() || host.0.contains(['*', '?']) || host.0.starts_with('!') {
+                continue;
+            }
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+    }
+    hosts.sort();
+    hosts
+}
+
+/// `Permission denied (publickey,password)` and the like: the host refused every method tried.
+pub fn is_auth_failure(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("permission denied (")
+        || lower.contains("authentication failed")
+        || lower.contains("too many authentication failures")
+}
+
+/// A local agent that could not sign; a password would not help.
+fn is_agent_signing_failure(stderr: &str) -> bool {
+    stderr.contains("sign_and_send_pubkey: signing failed")
+}
+
+fn failure_message(host: &str, stderr: &str, identity_files: &[String]) -> String {
+    let stderr = stderr.trim();
+    if stderr.contains("Host key verification failed") {
+        return format!(
+            "SSH could not verify the host key for {host}. Run `ssh {host}` in a terminal, check \
+             that the fingerprint is the one you expect, then try again.\n\n{stderr}"
+        );
+    }
+    if is_auth_failure(stderr) && !identity_files.is_empty() {
+        return format!(
+            "SSH authentication failed for {host} (keys tried: {}).\n\n{stderr}",
+            identity_files.join(", ")
+        );
+    }
+    if stderr.is_empty() {
+        format!("SSH to {host} failed.")
+    } else {
+        stderr.to_string()
+    }
+}
+
+/// The answer this app gives when `ssh` runs it as `SSH_ASKPASS`: the secret the session put in
+/// the environment. `None` when the app was started for anything else.
+pub fn askpass_reply(env: impl Fn(&str) -> Option<String>) -> Option<String> {
+    env(ASKPASS_MARKER)?;
+    Some(env(ASKPASS_SECRET).unwrap_or_default())
+}
+
+/// What the UI is asked when `ssh` needs a password or one-time code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordRequest {
+    pub destination: String,
+    pub username: Option<String>,
+    pub prompt: String,
+}
+
+/// Asks the user; `None` when they cancel.
+pub type Prompt<'a> = &'a dyn Fn(PasswordRequest) -> Option<String>;
+
+#[cfg(windows)]
+pub(super) fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+pub(super) fn hide_console(_command: &mut Command) {}
+
+/// How this app runs `ssh`.
+#[derive(Clone, Debug)]
+pub struct SshClient {
+    pub program: PathBuf,
+    /// The program `SSH_ASKPASS` names: this app's executable.
+    pub askpass: PathBuf,
+    /// Where ControlMaster sockets go; `None` where ssh has no ControlMaster (Windows).
+    pub control_dir: Option<PathBuf>,
+}
+
+impl SshClient {
+    pub fn system() -> Result<Self, String> {
+        let askpass = std::env::current_exe()
+            .map_err(|error| format!("Could not find this app's executable: {error}"))?;
+        Ok(Self {
+            program: PathBuf::from(if cfg!(windows) { "ssh.exe" } else { "ssh" }),
+            askpass,
+            control_dir: if cfg!(windows) {
+                None
+            } else {
+                Some(control_dir()?)
+            },
+        })
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        hide_console(&mut command);
+        command
+    }
+
+    /// Resolves an alias through the user's config; a host ssh cannot resolve stays as typed.
+    pub fn resolve(&self, alias: &str) -> ResolvedHost {
+        let alias = alias.trim();
+        let output = self
+            .command()
+            .args(["-G", "--", alias])
+            .stdin(Stdio::null())
+            .output();
+        match output {
+            Ok(output) if output.status.success() => {
+                parse_ssh_g(alias, &String::from_utf8_lossy(&output.stdout))
+            }
+            _ => parse_ssh_g(alias, ""),
+        }
+    }
+
+    /// Hosts from `~/.ssh/config` and `~/.ssh/known_hosts`. A known host that a config alias
+    /// already reaches is left out.
+    pub fn discover(&self, home: &Path) -> Vec<DiscoveredHost> {
+        let mut hosts = Vec::new();
+        let mut reached = Vec::new();
+        for alias in config_aliases(home) {
+            let resolved = self.resolve(&alias);
+            reached.push((alias.to_ascii_lowercase(), resolved.target.port));
+            reached.push((
+                resolved.target.hostname.to_ascii_lowercase(),
+                resolved.target.port,
+            ));
+            hosts.push(DiscoveredHost {
+                alias: alias.clone(),
+                hostname: resolved.target.hostname,
+                username: None,
+                port: None,
+                source: "ssh-config".to_string(),
+            });
+        }
+        let known = std::fs::read_to_string(home.join(".ssh/known_hosts")).unwrap_or_default();
+        for (hostname, port) in known_hosts(&known) {
+            let name = hostname.to_ascii_lowercase();
+            let covered = reached.iter().any(|(reached, reached_port)| {
+                *reached == name && (port.is_none() || port == *reached_port)
+            });
+            if !covered {
+                hosts.push(DiscoveredHost {
+                    alias: hostname.clone(),
+                    hostname,
+                    username: None,
+                    port,
+                    source: "known-hosts".to_string(),
+                });
+            }
+        }
+        hosts.sort_by(|left, right| left.alias.cmp(&right.alias));
+        hosts
+    }
+
+    /// Signs in to `target`, asking for a password when keys and the agent are refused.
+    pub fn open(
+        &self,
+        target: &SshTarget,
+        identity_files: Vec<String>,
+        secret: Option<String>,
+        prompt: Prompt<'_>,
+    ) -> Result<Session, String> {
+        let mut session = Session {
+            client: self.clone(),
+            host: target.host_spec()?,
+            target: target.clone(),
+            identity_files,
+            secret,
+            master: None,
+            forward: None,
+        };
+        let mut prompts = 0;
+        loop {
+            let stderr = match session.sign_in() {
+                Ok(()) => return Ok(session),
+                Err(stderr) => stderr,
+            };
+            if !is_auth_failure(&stderr)
+                || is_agent_signing_failure(&stderr)
+                || prompts >= MAX_PASSWORD_PROMPTS
+            {
+                return Err(failure_message(
+                    &session.host,
+                    &stderr,
+                    &session.identity_files,
+                ));
+            }
+            prompts += 1;
+            let answer = prompt(PasswordRequest {
+                destination: target.destination().to_string(),
+                username: target.username.clone(),
+                prompt: format!(
+                    "Enter the SSH password or verification code for {}.",
+                    session.host
+                ),
+            });
+            match answer {
+                Some(secret) => session.secret = Some(secret),
+                None => {
+                    return Err(format!(
+                        "SSH authentication cancelled for {}.",
+                        session.host
+                    ))
+                }
+            }
+        }
+    }
+}
+
+/// A short private directory for ControlMaster sockets; a socket path may not exceed ~100 bytes.
+fn control_dir() -> Result<PathBuf, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let uid = unsafe { libc::getuid() };
+        let directory = std::env::temp_dir().join(format!("not3-ssh-{uid}"));
+        let _ = std::fs::DirBuilder::new().mode(0o700).create(&directory);
+        let metadata = std::fs::symlink_metadata(&directory)
+            .map_err(|error| format!("create {}: {error}", directory.display()))?;
+        if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+            return Err(format!(
+                "{} is not a private directory of this user.",
+                directory.display()
+            ));
+        }
+        Ok(directory)
+    }
+    #[cfg(not(unix))]
+    Err("ControlMaster sockets need Unix.".to_string())
+}
+
+/// A signed-in connection to one host. Dropping it closes the master and the forward.
+pub struct Session {
+    client: SshClient,
+    host: String,
+    target: SshTarget,
+    identity_files: Vec<String>,
+    /// The password or code the user typed; kept in memory for this session only.
+    pub secret: Option<String>,
+    master: Option<(Child, PathBuf)>,
+    forward: Option<Child>,
+}
+
+impl Session {
+    fn base_args(&self, batch: bool) -> Vec<String> {
+        let mut args: Vec<String> = [
+            "-o",
+            if batch {
+                "BatchMode=yes"
+            } else {
+                "BatchMode=no"
+            },
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "RemoteCommand=none",
+            "-o",
+            "RequestTTY=no",
+            "-o",
+            "ServerAliveInterval=15",
+            "-o",
+            "ServerAliveCountMax=3",
+        ]
+        .map(String::from)
+        .to_vec();
+        if let Some(port) = self.target.port {
+            args.extend(["-p".to_string(), port.to_string()]);
+        }
+        args
+    }
+
+    /// An `ssh` that signs in itself: with keys and the agent only, or with the typed secret.
+    fn authenticating_command(&self) -> Command {
+        let mut command = self.client.command();
+        command.args(self.base_args(self.secret.is_none()));
+        if let Some(secret) = &self.secret {
+            command
+                .env("SSH_ASKPASS", &self.client.askpass)
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env(ASKPASS_MARKER, "1")
+                .env(ASKPASS_SECRET, secret);
+            if std::env::var_os("DISPLAY").is_none() {
+                command.env("DISPLAY", crate::brand::URL_SCHEME);
+            }
+        }
+        command
+    }
+
+    /// An `ssh` for one command: through the master when there is one.
+    fn command(&self) -> Command {
+        match &self.master {
+            Some((_, socket)) => {
+                let mut command = self.client.command();
+                command.args(self.base_args(true)).args([
+                    "-o".to_string(),
+                    "ControlMaster=no".to_string(),
+                    "-o".to_string(),
+                    format!("ControlPath={}", socket.display()),
+                ]);
+                command
+            }
+            None => self.authenticating_command(),
+        }
+    }
+
+    /// Signs in once; `Err` carries ssh's stderr.
+    fn sign_in(&mut self) -> Result<(), String> {
+        let Some(control_dir) = self.client.control_dir.clone() else {
+            let output = self
+                .command()
+                .args(["--", &self.host, "exit", "0"])
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| format!("Could not run ssh: {error}"))?;
+            return if output.status.success() {
+                Ok(())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).to_string())
+            };
+        };
+        let socket = control_dir.join(socket_name(&self.target.key()));
+        let _ = std::fs::remove_file(&socket);
+        let mut master = self
+            .authenticating_command()
+            .args(["-M", "-N", "-o", "ControlPersist=no", "-o"])
+            .arg(format!("ControlPath={}", socket.display()))
+            .args(["--", &self.host])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("Could not run ssh: {error}"))?;
+        let deadline = Instant::now() + CONNECT_WAIT;
+        loop {
+            if let Ok(Some(_)) = master.try_wait() {
+                let mut stderr = String::new();
+                if let Some(mut pipe) = master.stderr.take() {
+                    use std::io::Read;
+                    let _ = pipe.read_to_string(&mut stderr);
+                }
+                return Err(stderr);
+            }
+            if socket.exists() && self.check_master(&socket) {
+                self.master = Some((master, socket));
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                let _ = master.kill();
+                let _ = master.wait();
+                return Err(format!("SSH to {} did not connect in time.", self.host));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn check_master(&self, socket: &Path) -> bool {
+        self.client
+            .command()
+            .arg("-o")
+            .arg(format!("ControlPath={}", socket.display()))
+            .args(["-O", "check", "--", &self.host])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    /// Runs `remote` on the host with `stdin` written to it.
+    fn run(&self, remote: &[&str], stdin: &mut dyn std::io::Read) -> Result<Output, String> {
+        let mut child = self
+            .command()
+            .arg("--")
+            .arg(&self.host)
+            .args(remote)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("Could not run ssh: {error}"))?;
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        let written = std::io::copy(stdin, &mut pipe);
+        drop(pipe);
+        let output = child
+            .wait_with_output()
+            .map_err(|error| format!("ssh to {}: {error}", self.host))?;
+        if let Err(error) = written {
+            return Err(format!("Could not send data to {}: {error}", self.host));
+        }
+        if output.status.success() {
+            Ok(output)
+        } else {
+            Err(failure_message(
+                &self.host,
+                &String::from_utf8_lossy(&output.stderr),
+                &self.identity_files,
+            ))
+        }
+    }
+
+    /// Forwards a free loopback port here to `remote_port` on the host's loopback.
+    pub fn forward(&mut self, remote_port: u16) -> Result<u16, String> {
+        let local_port = free_local_port()?;
+        let spec = format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}");
+        if self.master.is_some() {
+            let output = self
+                .command()
+                .args(["-O", "forward", "-L", &spec, "--", &self.host])
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| format!("Could not run ssh: {error}"))?;
+            if !output.status.success() {
+                return Err(failure_message(
+                    &self.host,
+                    &String::from_utf8_lossy(&output.stderr),
+                    &self.identity_files,
+                ));
+            }
+        } else {
+            let child = self
+                .command()
+                .args([
+                    "-N",
+                    "-o",
+                    "ExitOnForwardFailure=yes",
+                    "-L",
+                    &spec,
+                    "--",
+                    &self.host,
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|error| format!("Could not run ssh: {error}"))?;
+            self.forward = Some(child);
+        }
+        let address = SocketAddr::from(([127, 0, 0, 1], local_port));
+        let deadline = Instant::now() + CONNECT_WAIT;
+        while TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err() {
+            if !self.is_open() || Instant::now() > deadline {
+                return Err(format!(
+                    "The port forward to {} did not come up.",
+                    self.host
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Ok(local_port)
+    }
+
+    /// Whether the master (or the forward, without one) still runs.
+    pub fn is_open(&mut self) -> bool {
+        let process = match (&mut self.master, &mut self.forward) {
+            (Some((master, _)), _) => master,
+            (None, Some(forward)) => forward,
+            (None, None) => return true,
+        };
+        matches!(process.try_wait(), Ok(None))
+    }
+
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        for child in [
+            self.forward.as_mut(),
+            self.master.as_mut().map(|(master, _)| master),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some((_, socket)) = &self.master {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+}
+
+impl Transport for Session {
+    fn run_script(&self, script: &str) -> Result<String, String> {
+        let output = self.run(&["sh", "-s"], &mut script.as_bytes())?;
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    }
+
+    fn stage(&self, binary: &Path, relative: &str) -> Result<(), String> {
+        let path = format!("{}/{relative}", crate::brand::HOME_DIR_NAME);
+        let directory = path
+            .rsplit_once('/')
+            .map(|(directory, _)| directory)
+            .unwrap_or(".");
+        let command = format!(
+            "umask 077 && mkdir -p {directory} && cat >{path}.part && mv {path}.part {path}"
+        );
+        let mut file = std::fs::File::open(binary)
+            .map_err(|error| format!("open {}: {error}", binary.display()))?;
+        self.run(&["sh", "-c", &format!("'{command}'")], &mut file)?;
+        Ok(())
+    }
+
+    fn describe(&self) -> String {
+        self.host.clone()
+    }
+}
+
+fn socket_name(key: &str) -> String {
+    use sha2::{Digest, Sha256};
+    crate::utils::hex(&Sha256::digest(key.as_bytes())[..8])
+}
+
+fn free_local_port() -> Result<u16, String> {
+    TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .map_err(|error| format!("Could not reserve a local port: {error}"))
+}
