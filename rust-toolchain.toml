@@ -1,2 +1,6 @@
+# Keep in step with the pinned Ferrum's rust-toolchain.toml: scripts/build-ferrum.ts refuses to
+# build when the two channels differ.
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

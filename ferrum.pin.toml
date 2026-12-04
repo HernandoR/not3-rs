@@ -1,0 +1,10 @@
+# Our fork, branch rust-1.100: upstream main + the Windows build fix (ttulttul/Ferrum#486)
+# + the move to Rust 1.100.1 (must match this repo's rust-toolchain.toml).
+# Return to ttulttul/Ferrum once upstream has both the Windows fix and Rust 1.100.
+repo = "https://github.com/HernandoR/Ferrum"
+commit = "01d8d361ef46e98a9a573e1f73b2dcf0ff715180"
+contract = "0.1.13"
+database_migration = 119
+
+# Per-target sha256 of the built binary, written by CI at release time.
+[sha256]
