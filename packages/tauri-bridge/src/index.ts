@@ -4,6 +4,7 @@ import { commands } from './bindings.ts'
 import { BRIDGE_EVENTS, createDesktopBridge, type Listen } from './bridge.ts'
 import { importLegacyLocalStorage } from './legacyLocalStorage.ts'
 import { SnapshotStore, type BridgeSnapshot } from './snapshot.ts'
+import { installWindowDrag } from './windowDrag.ts'
 
 /** What the shell's initialization script passes to `install`. */
 export interface BridgeBoot {
@@ -76,6 +77,8 @@ export function install(boot: BridgeBoot): void {
       console.warn('Could not refresh the desktop bridge snapshot', error)
   )
   blockPrimaryPaste(snapshot)
+  // Only macOS hides the native title bar (see `create_main_window`); elsewhere the OS drags.
+  if (boot.snapshot.clientPlatform === 'darwin') installWindowDrag()
   Object.defineProperty(window, 'desktopBridge', {
     value: createDesktopBridge({ snapshot, listen }),
     enumerable: true,
