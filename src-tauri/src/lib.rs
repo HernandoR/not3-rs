@@ -141,9 +141,16 @@ fn create_main_window(
         init_script::allowed_origins(dev_url.as_ref()),
         legacy_local_storage,
     );
-    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
-        .initialization_script(script)
-        .build()?;
+    let builder =
+        WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(script);
+    // The web UI draws its own title bar on macOS, as it did under Electron: the sidebar header
+    // leaves room for the traffic lights, which sit centered in its 52px row.
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 18.0));
+    let window = builder.build()?;
     // The menu bar stays hidden; the accelerators stay.
     if !cfg!(target_os = "macos") {
         window.hide_menu()?;
