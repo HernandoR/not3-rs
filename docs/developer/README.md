@@ -51,6 +51,7 @@ Technical documentation for building and extending this app. These docs describe
 | [Logging](./logging.md)                               | Rust and TypeScript logging                               |
 | [Writing Docs](./writing-docs.md)                     | Guide for creating and maintaining these docs             |
 | [M0 Gap List](./m0-gap-list.md)                       | Copied UI against Ferrum in a browser: gaps and decisions |
+| [Upstream Dependencies](./upstream-dependencies.md)   | Every reliance on T3 Code / upstream Ferrum, by risk     |
 
 ## Release & Distribution
 
