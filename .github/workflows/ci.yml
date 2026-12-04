@@ -3,6 +3,7 @@ name: 'CI'
 # Every code check runs on one Linux runner. Platform builds happen only in release.yml.
 # Pushes and PRs from branches of this repo run on the self-hosted OrbStack runner (ARM64).
 # PRs from forks run on a GitHub-hosted runner, so fork code never reaches our machine.
+# `just setup` installs the toolchains, so both runner kinds need only Ubuntu and sudo.
 # The fork PR approval setting (Settings -> Actions) is the real gate: a fork can edit this file.
 on:
   pull_request:
@@ -29,33 +30,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - name: Install just
+        uses: extractions/setup-just@v3
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version-file: package.json
-          cache: 'pnpm'
-
-      # The channel and components come from rust-toolchain.toml.
-      - name: Install Rust
-        run: rustup toolchain install
+      # System packages, Rust, Node.js, pnpm and the JS dependencies. Also used on developer machines.
+      - name: Setup environment
+        run: just setup
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
-
-      # The self-hosted runner has these packages preinstalled.
-      - name: Install Linux dependencies
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
 
       # The shell crate needs the sidecar binary (externalBin) and regenerates the pinned ledger.
       - name: Build Ferrum sidecar

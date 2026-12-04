@@ -108,12 +108,17 @@ See **[Using This Template](docs/USING_THIS_TEMPLATE.md)** for setup instruction
 ### Quick Start
 
 ```bash
-# Prerequisites: Node.js 18+, Rust (latest stable)
-# See https://tauri.app/start/prerequisites/ for platform-specific deps
-
 git clone <your-repo>
 cd your-app
+
+# Ubuntu: installs the Tauri system packages, the pinned Rust, Node.js and pnpm,
+# then the JS dependencies. Needs `just` and sudo.
+just setup
+
+# Other platforms: install Rust, Node.js (package.json "engines") and pnpm yourself.
+# See https://tauri.app/start/prerequisites/ for platform-specific deps.
 pnpm install
+
 pnpm run dev
 ```
 

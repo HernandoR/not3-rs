@@ -272,16 +272,7 @@ See `.github/workflows/release.yml` for the full configuration.
 
 ### Linux Dependencies
 
-Linux builds require additional system libraries:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y \
-  libwebkit2gtk-4.1-dev \
-  libappindicator3-dev \
-  librsvg2-dev \
-  patchelf
-```
+Linux builds require additional system libraries. On Ubuntu, `just setup` installs them together with the pinned Rust, Node.js and pnpm (see `scripts/setup-ubuntu.sh`, which holds the package list). CI runs the same recipe.
 
 ## CSS Considerations
 
