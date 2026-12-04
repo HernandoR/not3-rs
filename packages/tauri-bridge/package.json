@@ -1,0 +1,39 @@
+{
+  "name": "@t3tools/tauri-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./bridge": {
+      "types": "./src/bridge.ts",
+      "import": "./src/bridge.ts"
+    },
+    "./snapshot": {
+      "types": "./src/snapshot.ts",
+      "import": "./src/snapshot.ts"
+    },
+    "./testing": {
+      "types": "./src/testing.ts",
+      "import": "./src/testing.ts"
+    },
+    "./unavailable": {
+      "types": "./src/unavailable.ts",
+      "import": "./src/unavailable.ts"
+    }
+  },
+  "scripts": {
+    "build": "vp build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vp test run"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "@tauri-apps/api": "~2.12.5"
+  },
+  "devDependencies": {
+    "jsdom": "^29.1.1",
+    "typescript": "^6.0.3",
+    "vite-plus": "catalog:"
+  }
+}

@@ -1,0 +1,498 @@
+import type {
+  AuthAccessTokenResult,
+  AuthSessionState,
+  ClientSettings,
+  ContextMenuItem,
+  DesktopBridge,
+  DesktopCliCommandState,
+  DesktopDiscoveredSshHost,
+  DesktopEnvironmentBootstrap,
+  DesktopLocalServerState,
+  DesktopMediaRead,
+  DesktopPreviewBridge,
+  DesktopPreviewWebviewConfig,
+  DesktopSshEnvironmentBootstrap,
+  DesktopWslState,
+  EditorId,
+  ExecutionEnvironmentDescriptor,
+  PreviewAnnotationSubmissionResult,
+  PreviewCaptureFailureEncoded,
+} from '@t3tools/contracts'
+import { PROJECT_FAVICON_EXTENSIONS } from '@t3tools/shared/projectFavicon'
+
+import {
+  type BridgeSnapshot,
+  commands,
+  type ContextMenuItem as NativeContextMenuItem,
+  type JsonValue,
+  type MediaRead,
+  type Result,
+  type TabAction,
+} from './bindings.ts'
+import type { SnapshotStore } from './snapshot.ts'
+import { unavailableAppleSpeech, unavailableSnapShot } from './unavailable.ts'
+
+/** Events the shell sends to the main webview. The Rust side emits the same names. */
+export const BRIDGE_EVENTS = {
+  snapshot: 'snapshot-updated',
+  menuAction: 'menu-action',
+  notificationBadgeClear: 'notification-badge-clear',
+  webLinkOpen: 'web-link-open',
+  appActivationRequest: 'app-activation-request',
+  quitShortcut: 'quit-shortcut',
+  trackpadScrollBegin: 'trackpad-scroll-begin',
+  trackpadScrollEnd: 'trackpad-scroll-end',
+  updateState: 'update-state',
+  sshPasswordPrompt: 'ssh-password-prompt',
+  sshPasswordPromptSettled: 'ssh-password-prompt-settled',
+  previewTunnelAccessRequest: 'preview-tunnel-access-request',
+  previewPortForwards: 'preview-port-forwards',
+  previewAnnotationVoice: 'preview-annotation-voice',
+  previewRecordingInput: 'preview-recording-input',
+  previewStateChange: 'preview-state-change',
+  previewPointerEvent: 'preview-pointer-event',
+  previewOpenLink: 'preview-open-link',
+  previewFindResult: 'preview-find-result',
+  dragEnter: 'tauri://drag-enter',
+  dragDrop: 'tauri://drag-drop',
+} as const
+
+export type Listen = <T>(
+  event: string,
+  handler: (payload: T) => void
+) => () => void
+
+export interface BridgeRuntime {
+  readonly snapshot: SnapshotStore
+  readonly listen: Listen
+}
+
+/** A dropped file's name maps back to the path Tauri's native drag events reported for it. */
+class DroppedPaths {
+  #paths: readonly string[] = []
+
+  remember(paths: readonly string[]): void {
+    this.#paths = paths
+  }
+
+  pathFor(file: File): string {
+    return (
+      this.#paths.find(path => path.split(/[\\/]/).pop() === file.name) ?? ''
+    )
+  }
+}
+
+const isObject = (value: unknown): value is object =>
+  typeof value === 'object' && value !== null
+
+/** A command's error becomes a rejection. */
+async function unwrap<T>(result: Promise<Result<T, string>>): Promise<T> {
+  const settled = await result
+  if (settled.status === 'error') throw new Error(settled.error)
+  return settled.data
+}
+
+const done = async (result: Promise<Result<null, string>>): Promise<void> => {
+  await unwrap(result)
+}
+
+function decodeMedia(read: MediaRead): DesktopMediaRead {
+  const binary = atob(read.dataBase64)
+  const data = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index++) {
+    data[index] = binary.charCodeAt(index)
+  }
+  return { status: read.status, mimeType: read.mimeType, data }
+}
+
+/** The shell leaves out an absent field rather than sending null. */
+const cliState = async (
+  result: Promise<Result<unknown, string>>
+): Promise<DesktopCliCommandState> =>
+  (await unwrap(result)) as DesktopCliCommandState
+
+async function showContextMenu<T extends string>(
+  items: readonly ContextMenuItem<T>[],
+  position?: { x: number; y: number },
+  source?: 'mouse' | 'keyboard'
+): Promise<T | null> {
+  // The shell reads the same fields; the readonly arrays only differ in type.
+  const native = items as unknown as NativeContextMenuItem[]
+  const picked = await unwrap(
+    commands.showContextMenu(native, position ?? null, source ?? null)
+  )
+  return picked as T | null
+}
+
+/** `INCOGNITO_BROWSER_PROFILE_ID` in `@t3tools/contracts`, which this bundle does not load. */
+const INCOGNITO_PROFILE_ID = 'incognito'
+
+/** Electron's `<webview>` options; the shell builds its webviews itself and reads none. */
+const PREVIEW_WEBVIEW_CONFIG: DesktopPreviewWebviewConfig = {
+  partition: 'preview',
+  webPreferences: '',
+  preloadUrl: null,
+}
+
+const unavailableCapture = (
+  stage: 'screenshot' | 'recording-start'
+): PreviewCaptureFailureEncoded => ({
+  _tag: 'PreviewCaptureFailure',
+  reason: 'capture-unavailable',
+  stage,
+})
+
+/** A preview feature the system webview cannot provide; `bridge-parity.md` lists them. */
+const unsupported =
+  (feature: string) =>
+  (..._args: readonly unknown[]): Promise<never> =>
+    Promise.reject(new Error(`${feature} is not available in this app.`))
+
+const nothing = (..._args: readonly unknown[]): Promise<void> =>
+  Promise.resolve()
+
+/** Listeners for events whose payload is checked, and cast to the contract's type, here. */
+function payloadListeners(listen: Listen) {
+  const onSignal = (event: string) => (listener: () => void) =>
+    listen(event, () => listener())
+  const onObject =
+    (event: string) =>
+    <T>(listener: (payload: T) => void) =>
+      listen<unknown>(event, payload => {
+        if (isObject(payload)) listener(payload as T)
+      })
+  const onTabPayload =
+    (event: string, key: 'event' | 'state') =>
+    <T>(listener: (tabId: string, payload: T) => void) =>
+      listen<{ tabId?: unknown; event?: unknown; state?: unknown }>(
+        event,
+        payload => {
+          if (typeof payload.tabId === 'string' && isObject(payload[key])) {
+            listener(payload.tabId, payload[key] as T)
+          }
+        }
+      )
+  return { onSignal, onObject, onTabPayload }
+}
+
+/**
+ * Tabs of the user's own browsing, as child webviews the shell places over the UI. Agent
+ * automation never comes here: it drives Ferrum's headless Chromium.
+ */
+export function createPreviewBridge(listen: Listen): DesktopPreviewBridge {
+  const { onObject, onTabPayload } = payloadListeners(listen)
+  const action = (tabAction: TabAction) => (tabId: string) =>
+    done(commands.previewTabAction(tabId, tabAction))
+  return {
+    setForwardedShortcuts: nothing,
+    createTab: (tabId, defaults) =>
+      done(
+        commands.previewCreateTab(
+          tabId,
+          defaults?.zoomFactor ?? null,
+          defaults?.colorScheme ?? null,
+          defaults?.profileId === INCOGNITO_PROFILE_ID
+        )
+      ),
+    closeTab: tabId => done(commands.previewCloseTab(tabId)),
+    registerWebview: nothing,
+    setBounds: (tabId, bounds) =>
+      done(
+        commands.previewSetBounds(
+          tabId,
+          bounds && {
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.width,
+            height: bounds.height,
+          }
+        )
+      ),
+    navigate: (tabId, url) => done(commands.previewNavigate(tabId, url)),
+    goBack: action('goBack'),
+    goForward: action('goForward'),
+    refresh: action('refresh'),
+    stopLoading: action('stopLoading'),
+    zoomIn: action('zoomIn'),
+    zoomOut: action('zoomOut'),
+    resetZoom: action('resetZoom'),
+    setZoomFactor: (tabId, zoomFactor) =>
+      done(commands.previewSetZoomFactor(tabId, zoomFactor)),
+    hardReload: action('hardReload'),
+    setColorScheme: (tabId, colorScheme) =>
+      done(commands.previewSetColorScheme(tabId, colorScheme)),
+    setAudioMuted: (tabId, audioMuted) =>
+      done(commands.previewSetAudioMuted(tabId, audioMuted)),
+    findInPage: (tabId, text, { forward, newSession }) =>
+      done(commands.previewFindInPage(tabId, text, forward, newSession)),
+    stopFindInPage: action('stopFind'),
+    setShown: nothing,
+    setCaptureDrawn: nothing,
+    openDevTools: action('openDevTools'),
+    clearCookies: () => done(commands.previewClearData('cookies')),
+    clearCache: () => done(commands.previewClearData('cache')),
+    getPreviewConfig: () => Promise.resolve(PREVIEW_WEBVIEW_CONFIG),
+    onTunnelAccessRequest: onObject(BRIDGE_EVENTS.previewTunnelAccessRequest),
+    resolveTunnelAccess: nothing,
+    forwardPort: unsupported('Port forwarding'),
+    stopPortForward: nothing,
+    listPortForwards: () => Promise.resolve([]),
+    // A rejection leaves the environment's locality unknown, so the UI offers no forward.
+    sharesLoopback: unsupported('Port forwarding'),
+    onPortForwards: listener =>
+      listen(BRIDGE_EVENTS.previewPortForwards, forwards => {
+        if (Array.isArray(forwards)) listener(forwards)
+      }),
+    listBrowserImportSources: () => Promise.resolve([]),
+    importBrowserCookies: unsupported('Importing browser cookies'),
+    setAnnotationTheme: nothing,
+    setAnnotationSendEnabled: nothing,
+    annotationVoice: {
+      onEvent: onTabPayload(BRIDGE_EVENTS.previewAnnotationVoice, 'event'),
+      update: nothing,
+    },
+    pickElement: async tabId =>
+      (await unwrap(
+        commands.previewPickElement(tabId)
+      )) as PreviewAnnotationSubmissionResult | null,
+    cancelPickElement: action('cancelPick'),
+    captureScreenshot: () => Promise.resolve(unavailableCapture('screenshot')),
+    revealArtifact: unsupported('Preview captures'),
+    copyArtifactToClipboard: unsupported('Preview captures'),
+    pictureInPicture: {
+      open: unsupported('Popping out a preview'),
+      close: nothing,
+    },
+    recording: {
+      onInput: onObject(BRIDGE_EVENTS.previewRecordingInput),
+      startScreencast: () =>
+        Promise.resolve(unavailableCapture('recording-start')),
+      stopScreencast: nothing,
+      save: unsupported('Preview recordings'),
+    },
+    onStateChange: onTabPayload(BRIDGE_EVENTS.previewStateChange, 'state'),
+    onPointerEvent: onObject(BRIDGE_EVENTS.previewPointerEvent),
+    onOpenLink: onObject(BRIDGE_EVENTS.previewOpenLink),
+    onFindResult: onObject(BRIDGE_EVENTS.previewFindResult),
+  }
+}
+
+/**
+ * `window.desktopBridge` over the shell's commands and events. `Required` makes the type check
+ * fail when the contract gains a method this object does not provide.
+ */
+export function createDesktopBridge({
+  snapshot,
+  listen,
+}: BridgeRuntime): Required<DesktopBridge> {
+  const dropped = new DroppedPaths()
+  const rememberDropped = (payload: { paths?: unknown }) => {
+    if (Array.isArray(payload.paths))
+      dropped.remember(payload.paths as string[])
+  }
+  listen(BRIDGE_EVENTS.dragEnter, rememberDropped)
+  listen(BRIDGE_EVENTS.dragDrop, rememberDropped)
+
+  const onSnapshotField =
+    <T>(select: (current: BridgeSnapshot) => T) =>
+    (listener: (value: T) => void) =>
+      snapshot.subscribe((next, previous) => {
+        if (select(next) !== select(previous)) listener(select(next))
+      })
+
+  const { onSignal, onObject } = payloadListeners(listen)
+
+  return {
+    // Synchronous getters, from the snapshot.
+    getAppBranding: () =>
+      snapshot.current.appBranding as ReturnType<
+        DesktopBridge['getAppBranding']
+      >,
+    getRelayTelemetryEnabled: () => snapshot.current.relayTelemetryEnabled,
+    getClientPlatform: () => snapshot.current.clientPlatform,
+    getSystemLocale: () => snapshot.current.systemLocale,
+    getPreferredSystemLanguages: () =>
+      snapshot.current.preferredSystemLanguages,
+    getPrimaryPasteEnabled: () => snapshot.current.primaryPasteEnabled,
+    getWindowFullscreenState: () => snapshot.current.windowFullscreen,
+    getLocalEnvironmentEnabled: () => snapshot.current.localEnvironmentEnabled,
+    getLocalEnvironmentBootstraps: () =>
+      snapshot.current
+        .localEnvironmentBootstraps as readonly DesktopEnvironmentBootstrap[],
+    getLocalServerState: () =>
+      snapshot.current.localServer as DesktopLocalServerState,
+    onLocalServerStateChange: onSnapshotField(
+      current => current.localServer as DesktopLocalServerState
+    ),
+    getSavedLanguage: () => snapshot.current.language,
+    getCredentialStoreUnavailable: () =>
+      snapshot.current.credentialStoreUnavailable,
+    onCredentialStoreUnavailableChange: onSnapshotField(
+      current => current.credentialStoreUnavailable
+    ),
+    onWindowFullscreenStateChange: onSnapshotField(
+      current => current.windowFullscreen
+    ),
+    getWindowZoomFactor: () => snapshot.current.windowZoomFactor,
+    getPathForFile: file => dropped.pathFor(file),
+
+    // window
+    getDatabaseMigrationProgress: () => Promise.resolve(null),
+    getLocalEnvironmentBearerToken: () =>
+      unwrap(commands.getLocalEnvironmentBearerToken()),
+    // Chromium's separate audio process does not exist in the system webview.
+    restartAudioService: () => Promise.resolve(false),
+    revealWindow: () => commands.revealWindow(),
+    pickFolder: options => unwrap(commands.pickFolder(options ?? null)),
+    toLocalBackendPath: (backendId, windowsPath) =>
+      unwrap(commands.toLocalBackendPath(backendId, windowsPath)),
+    pickProjectFavicon: initialPath =>
+      unwrap(
+        commands.pickProjectFavicon(initialPath ?? null, [
+          ...PROJECT_FAVICON_EXTENSIONS,
+        ])
+      ),
+    pickThemeFiles: () => unwrap(commands.pickThemeFiles()),
+    setTheme: theme => commands.setTheme(theme),
+    showContextMenu,
+    openExternal: url => commands.openExternal(url),
+    readMedia: async url => {
+      const read = await unwrap(commands.readMedia(url))
+      return read === null ? null : decodeMedia(read)
+    },
+    openSystemSettings: pane => commands.openSystemSettings(pane),
+    checkSystemPermission: pane => commands.checkSystemPermission(pane),
+    probeRemoteEditors: async () =>
+      (await unwrap(commands.probeRemoteEditors())) as EditorId[],
+    pasteAsText: () => commands.pasteAsText(),
+    onMenuAction: listener =>
+      listen<unknown>(BRIDGE_EVENTS.menuAction, action => {
+        if (typeof action === 'string') listener(action)
+      }),
+    onQuitShortcut: onObject(BRIDGE_EVENTS.quitShortcut),
+    onTrackpadScrollBegin: onSignal(BRIDGE_EVENTS.trackpadScrollBegin),
+    onTrackpadScrollEnd: onSignal(BRIDGE_EVENTS.trackpadScrollEnd),
+
+    // localEnvironment
+    setLocalEnvironmentEnabled: enabled =>
+      done(commands.setLocalEnvironmentEnabled(enabled)),
+    getHostEnvironmentId: () => unwrap(commands.getHostEnvironmentId()),
+
+    // notificationBadge
+    setNotificationBadge: ({ count, image }) =>
+      done(commands.setNotificationBadge(count, image)),
+    onNotificationBadgeClear: onSignal(BRIDGE_EVENTS.notificationBadgeClear),
+
+    // fileDrag
+    startFileDrag: ({ environmentId, path }) =>
+      commands.startFileDrag(environmentId, path),
+
+    // clientSettings
+    // The shell writes only what this bridge saved, and the UI merges in the defaults.
+    getClientSettings: () =>
+      unwrap(commands.getClientSettings()) as Promise<ClientSettings | null>,
+    setClientSettings: settings =>
+      done(commands.setClientSettings(settings as unknown as JsonValue)),
+
+    // connectionCatalog
+    getConnectionCatalog: () => unwrap(commands.getConnectionCatalog()),
+    setConnectionCatalog: catalog =>
+      unwrap(commands.setConnectionCatalog(catalog)),
+
+    // sshEnvironment
+    discoverSshHosts: async () =>
+      (await unwrap(
+        commands.discoverSshHosts()
+      )) as readonly DesktopDiscoveredSshHost[],
+    resolveSshHost: alias => unwrap(commands.resolveSshHost(alias)),
+    ensureSshEnvironment: async (target, options) =>
+      (await unwrap(
+        commands.ensureSshEnvironment(
+          { ...target },
+          options?.issuePairingToken === true
+        )
+      )) as DesktopSshEnvironmentBootstrap,
+    disconnectSshEnvironment: target =>
+      done(commands.disconnectSshEnvironment({ ...target })),
+    fetchSshEnvironmentDescriptor: async httpBaseUrl =>
+      (await unwrap(
+        commands.fetchSshEnvironmentDescriptor(httpBaseUrl)
+      )) as unknown as ExecutionEnvironmentDescriptor,
+    bootstrapSshBearerSession: async (httpBaseUrl, credential) =>
+      (await unwrap(
+        commands.bootstrapSshBearerSession(httpBaseUrl, credential)
+      )) as unknown as AuthAccessTokenResult,
+    fetchSshSessionState: async (httpBaseUrl, bearerToken) =>
+      (await unwrap(
+        commands.fetchSshSessionState(httpBaseUrl, bearerToken)
+      )) as unknown as AuthSessionState,
+    onSshPasswordPrompt: onObject(BRIDGE_EVENTS.sshPasswordPrompt),
+    onSshPasswordPromptSettled: listener =>
+      listen<unknown>(BRIDGE_EVENTS.sshPasswordPromptSettled, requestId => {
+        if (typeof requestId === 'string') listener(requestId)
+      }),
+    resolveSshPasswordPrompt: (requestId, password) =>
+      done(commands.resolveSshPasswordPrompt(requestId, password)),
+
+    // serverExposure
+    getServerExposureState: () => unwrap(commands.getServerExposureState()),
+    setServerExposureMode: mode => unwrap(commands.setServerExposureMode(mode)),
+    setTailscaleServeEnabled: ({ enabled, port }) =>
+      unwrap(commands.setTailscaleServeEnabled(enabled, port ?? null)),
+    getAdvertisedEndpoints: () => unwrap(commands.getAdvertisedEndpoints()),
+
+    // wsl
+    getWslState: async () =>
+      (await unwrap(commands.getWslState())) as DesktopWslState,
+    setWslBackendEnabled: async enabled =>
+      (await unwrap(commands.setWslBackendEnabled(enabled))) as DesktopWslState,
+    setWslDistro: async distro =>
+      (await unwrap(commands.setWslDistro(distro))) as DesktopWslState,
+    setWslOnly: async enabled =>
+      (await unwrap(commands.setWslOnly(enabled))) as DesktopWslState,
+
+    // updates
+    getUpdateState: () => unwrap(commands.getUpdateState()),
+    setUpdateChannel: (channel, minimumVersion) =>
+      unwrap(commands.setUpdateChannel(channel, minimumVersion ?? null)),
+    checkForUpdate: () => unwrap(commands.checkForUpdate()),
+    downloadUpdate: () => unwrap(commands.downloadUpdate()),
+    installUpdate: expectedVersion =>
+      unwrap(commands.installUpdate(expectedVersion ?? null)),
+    onUpdateState: onObject(BRIDGE_EVENTS.updateState),
+
+    // cliCommand
+    cliCommand: {
+      getState: () => cliState(commands.cliCommandGetState()),
+      install: () => cliState(commands.cliCommandInstall()),
+      uninstall: () => cliState(commands.cliCommandUninstall()),
+      addToPath: () => cliState(commands.cliCommandAddToPath()),
+    },
+
+    // webLinks
+    webLinks: {
+      setReady: ready => commands.webLinksSetReady(ready),
+      onOpen: listener =>
+        listen<unknown>(BRIDGE_EVENTS.webLinkOpen, url => {
+          if (typeof url === 'string') listener(url)
+        }),
+    },
+
+    // appActivation
+    appActivation: {
+      setReady: ready => commands.appActivationSetReady(ready),
+      complete: response => commands.appActivationComplete(response),
+      onRequest: onObject(BRIDGE_EVENTS.appActivationRequest),
+    },
+
+    // providerAuth
+    receiveProviderAuthCallback: authorizationUrl =>
+      unwrap(commands.receiveProviderAuthCallback(authorizationUrl)),
+    cancelProviderAuthCallback: authorizationUrl =>
+      done(commands.cancelProviderAuthCallback(authorizationUrl)),
+
+    preview: createPreviewBridge(listen),
+    ...unavailableSnapShot,
+    appleSpeech: unavailableAppleSpeech,
+  }
+}
