@@ -1,0 +1,81 @@
+name: 'CI'
+
+# Every code check runs on one GitHub-hosted Linux runner. Platform builds happen only in release.yml.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
+
+      # The channel and components come from rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev pkg-config patchelf
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The shell crate needs the sidecar binary (externalBin) and regenerates the pinned ledger.
+      - name: Build Ferrum sidecar
+        run: pnpm run ferrum:build
+
+      - name: Pinned ledger is up to date
+        run: git diff --exit-code -- src-tauri/src/home/ledger_pin.rs
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Lint
+        run: |
+          pnpm run lint
+          pnpm run bridge:lint
+          pnpm run ast:lint
+          pnpm run bridge:format:check
+
+      - name: Rust format
+        run: pnpm run rust:fmt:check
+
+      - name: Rust clippy
+        run: pnpm run rust:clippy
+
+      - name: JS tests
+        run: pnpm run test
+
+      - name: Script tests
+        run: pnpm run test:scripts
+
+      - name: Rust tests
+        run: pnpm run rust:test

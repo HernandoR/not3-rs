@@ -1,4 +1,4 @@
-name: 'Release Tauri Template App'
+name: 'Release Not3 Code'
 
 on:
   push:
@@ -13,34 +13,57 @@ on:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  TAG: ${{ inputs.version || github.ref_name }}
 
 jobs:
   publish-tauri:
+    # The app compiles ferrum.pin.toml in, and a remote install needs the musl binaries' digests.
+    needs: build-ferrum-remote
     permissions:
       contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest'
-            args: '--bundles app,dmg'
-          - platform: 'windows-latest'
-            args: '--bundles msi'
+          # macOS must build on macOS (dmg, codesign, notarization). Each arch keeps its own dmg;
+          # the x64 one is cross-built on the Apple Silicon runner.
+          - platform: 'macos-26'
+            target: 'aarch64-apple-darwin'
+            args: '--target aarch64-apple-darwin --bundles app,dmg'
+          - platform: 'macos-26'
+            target: 'x86_64-apple-darwin'
+            args: '--target x86_64-apple-darwin --bundles app,dmg'
+          # Windows is cross-built on Linux with cargo-xwin (NSIS only; Tauri marks this experimental).
+          - platform: 'ubuntu-latest'
+            target: 'x86_64-pc-windows-msvc'
+            args: '--runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis'
+            ferrum-args: '--runner xwin'
+          # AppImages stay on the oldest supported glibc so they run on more distributions.
           - platform: 'ubuntu-22.04'
-            args: '--bundles appimage'
+            target: 'x86_64-unknown-linux-gnu'
+            args: '--target x86_64-unknown-linux-gnu --bundles appimage,deb'
+          - platform: 'ubuntu-22.04-arm'
+            target: 'aarch64-unknown-linux-gnu'
+            args: '--target aarch64-unknown-linux-gnu --bundles appimage,deb'
 
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 'lts/*'
-          cache: 'npm'
+          node-version-file: package.json
+          cache: 'pnpm'
 
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
+      # The channel comes from rust-toolchain.toml; scripts/build-ferrum.ts keeps Ferrum on the same one.
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -48,36 +71,159 @@ jobs:
           workspaces: './src-tauri -> target'
 
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: contains(matrix.target, 'linux')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf file
+
+      - name: Install Windows cross toolchain
+        if: contains(matrix.target, 'windows')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis lld llvm clang
+          cargo install --locked cargo-xwin
 
       - name: Install frontend dependencies
-        run: npm ci
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Ferrum sidecar
+        run: pnpm run ferrum:build --target ${{ matrix.target }} ${{ matrix.ferrum-args }}
+
+      - name: Download remote Ferrum digests
+        uses: actions/download-artifact@v5
+        with:
+          pattern: ferrum-sha256-*
+          merge-multiple: true
+          path: ferrum-sha256
+
+      # Remote installs refuse a binary whose digest the app does not carry.
+      - name: Record remote Ferrum digests in the pin
+        shell: bash
+        run: |
+          for file in ferrum-sha256/*.sha256; do
+            target=$(basename "$file" .sha256)
+            digest=$(cut -d' ' -f1 "$file")
+            test ${#digest} -eq 64
+            echo "$target = \"$digest\"" >> ferrum.pin.toml
+          done
+          grep -c 'unknown-linux-musl = "' ferrum.pin.toml | grep -qx 2
+
+      # The updater artifacts and latest.json need both halves of the signing key pair. Without
+      # them the release still builds, but installed apps cannot update to it.
+      - name: Enable updater artifacts
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ] || [ -z "$TAURI_UPDATER_PUBKEY" ]; then
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY or TAURI_UPDATER_PUBKEY is not set: this release has no updater artifacts. See docs/developer/releases.md."
+            exit 0
+          fi
+          overlay="$RUNNER_TEMP/updater.conf.json"
+          node -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify({bundle: {createUpdaterArtifacts: true}, plugins: {updater: {pubkey: process.env.TAURI_UPDATER_PUBKEY}}}))' "$overlay"
+          echo "UPDATER_ARGS=--config $overlay" >> "$GITHUB_ENV"
 
       - name: Build and release
         uses: tauri-apps/tauri-action@dev
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: ${{ github.ref_name || inputs.version }}
-          releaseName: 'Tauri Template App ${{ github.ref_name || inputs.version }}'
+          tagName: ${{ env.TAG }}
+          releaseName: 'Not3 Code ${{ env.TAG }}'
           releaseBody: |
-            ## Tauri Template App ${{ github.ref_name || inputs.version }}
+            ## Not3 Code ${{ env.TAG }}
 
-            ### Installation Instructions
-            - **macOS**: Download the `.dmg` file and drag to Applications folder
-            - **Windows**: Download the `.msi` file and run the installer
-            - **Linux**: Download the `.AppImage` file, make it executable (`chmod +x`), and run
+            ### Installation
+            - **macOS**: download the `.dmg` and drag Not3 Code to Applications. It replaces Electron Not3 Code there.
+            - **Windows**: download and run the `-setup.exe` installer.
+            - **Linux** (x64 and arm64): download the `.AppImage`, make it executable (`chmod +x`), and run it; or install the `.deb`.
 
-            ### Auto-Updates
-            Existing users will receive automatic update notifications.
+            Installed apps update themselves to this release.
 
-            **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ github.ref_name || inputs.version }}
+            **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ env.TAG }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ env.UPDATER_ARGS }}
+
+  build-ferrum-remote:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: 'ubuntu-latest'
+            target: 'x86_64-unknown-linux-musl'
+          - runner: 'ubuntu-24.04-arm'
+            target: 'aarch64-unknown-linux-musl'
+
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
+
+      # The channel comes from rust-toolchain.toml; scripts/build-ferrum.ts keeps Ferrum on the same one.
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build Ferrum
+        run: pnpm run ferrum:build --target ${{ matrix.target }}
+
+      - name: Upload release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp src-tauri/binaries/ferrum-${{ matrix.target }} ferrum-${{ matrix.target }}
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes ""
+          gh release upload "$TAG" ferrum-${{ matrix.target }} --repo "$GITHUB_REPOSITORY" --clobber
+          sha256sum ferrum-${{ matrix.target }} > ${{ matrix.target }}.sha256
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v5
+        with:
+          name: ferrum-sha256-${{ matrix.target }}
+          path: ${{ matrix.target }}.sha256
+          if-no-files-found: error
+
+  # The app offers an update only when latest.json states the database migration of the Ferrum
+  # it bundles, and only up to the migration the running build is pinned to.
+  updater-feed:
+    needs: publish-tauri
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Record the Ferrum migration in latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json; then
+            echo "::warning::The release has no latest.json (no updater artifacts were built)."
+            exit 0
+          fi
+          migration=$(sed -n 's/^database_migration = \([0-9][0-9]*\)$/\1/p' ferrum.pin.toml)
+          test -n "$migration"
+          jq --argjson migration "$migration" '.ferrumMigration = $migration' latest.json > latest.json.new
+          mv latest.json.new latest.json
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
