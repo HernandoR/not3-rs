@@ -20,6 +20,7 @@ mod remote;
 mod sidecar;
 mod snapshot;
 mod utils;
+mod window_controls;
 
 use commands::app_activation::AppActivation;
 use commands::client_settings::ClientSettings;
@@ -143,13 +144,15 @@ fn create_main_window(
     );
     let builder =
         WebviewWindowBuilder::from_config(app.handle(), &config)?.initialization_script(script);
-    // The web UI draws its own title bar on macOS, as it did under Electron: the sidebar header
-    // leaves room for the traffic lights, which sit centered in its 52px row.
+    // The web UI draws its own title bar on macOS, as it did under Electron. The traffic lights
+    // only need to sit roughly where the header goes: `window_controls` measures where AppKit
+    // really put them, and the header row centers itself on that measurement. `y` sets how tall
+    // the header row comes out (about 52px on current macOS), not whether it lines up.
     #[cfg(target_os = "macos")]
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(16.0, 18.0));
+        .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
     let window = builder.build()?;
     // The menu bar stays hidden; the accelerators stay.
     if !cfg!(target_os = "macos") {
@@ -316,6 +319,8 @@ pub fn run() {
                     if snapshot.read(|snapshot| snapshot.window_fullscreen) != fullscreen {
                         snapshot.update(app, |snapshot| snapshot.window_fullscreen = fullscreen);
                     }
+                    // Fullscreen and leaving it move the window buttons.
+                    window_controls::refresh(window);
                 }
                 _ => {}
             }

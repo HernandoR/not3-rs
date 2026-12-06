@@ -4,6 +4,7 @@
 
 use crate::brand;
 use crate::sidecar::SidecarState;
+use crate::window_controls::WindowControls;
 use serde::Serialize;
 use specta::Type;
 use std::sync::Mutex;
@@ -60,6 +61,8 @@ pub struct BridgeSnapshot {
     pub preferred_system_languages: Vec<String>,
     pub primary_paste_enabled: bool,
     pub window_fullscreen: bool,
+    /// The macOS window buttons over the web UI's title bar; `None` elsewhere and in fullscreen.
+    pub window_controls: Option<WindowControls>,
     /// The main webview's zoom, which the View menu changes.
     pub window_zoom_factor: f64,
     pub local_environment_enabled: bool,
@@ -92,6 +95,7 @@ impl BridgeSnapshot {
             preferred_system_languages,
             primary_paste_enabled: true,
             window_fullscreen: false,
+            window_controls: None,
             window_zoom_factor: 1.0,
             local_environment_enabled: true,
             relay_telemetry_enabled: false,

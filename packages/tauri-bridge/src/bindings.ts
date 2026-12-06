@@ -12,9 +12,13 @@ async getBridgeSnapshot() : Promise<BridgeSnapshot> {
     return await TAURI_INVOKE("get_bridge_snapshot");
 },
 /**
- * Sends a native system notification.
- * On mobile platforms, returns an error as notifications are not yet supported.
+ * Measures the macOS window buttons once the page has drawn: the title bar inset is applied on
+ * the window's first draw, after the initialization script took its snapshot. Synchronous, so it
+ * runs on the main thread, where AppKit can be read.
  */
+async refreshWindowControls() : Promise<void> {
+    await TAURI_INVOKE("refresh_window_controls");
+},
 async sendNativeNotification(title: string, body: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("send_native_notification", { title, body }) };
@@ -566,6 +570,10 @@ revision: number;
  */
 clientPlatform: string; appBranding: AppBranding; systemLocale: string | null; preferredSystemLanguages: string[]; primaryPasteEnabled: boolean; windowFullscreen: boolean; 
 /**
+ * The macOS window buttons over the web UI's title bar; `None` elsewhere and in fullscreen.
+ */
+windowControls: WindowControls | null; 
+/**
  * The main webview's zoom, which the View menu changes.
  */
 windowZoomFactor: number; localEnvironmentEnabled: boolean; 
@@ -668,6 +676,18 @@ export type UpdateErrorContext = "check" | "download" | "install"
 export type UpdateReleaseNote = { version: string; items: string[]; totalItems: number }
 export type UpdateState = { enabled: boolean; status: UpdateStatus; channel: UpdateChannel; currentVersion: string; hostArch: RuntimeArch; appArch: RuntimeArch; runningUnderArm64Translation: boolean; availableVersion: string | null; downloadedVersion: string | null; releaseNotes: UpdateReleaseNote[]; omittedReleaseCount: number; downloadPercent: number | null; checkedAt: string | null; message: string | null; errorContext: UpdateErrorContext | null; canRetry: boolean }
 export type UpdateStatus = "disabled" | "idle" | "checking" | "up-to-date" | "available" | "downloading" | "downloaded" | "error"
+/**
+ * The window buttons, in the web view's coordinates: logical pixels from the window's top-left.
+ */
+export type WindowControls = { 
+/**
+ * From the window's top edge to the buttons' vertical center.
+ */
+centerY: number; 
+/**
+ * From the window's left edge to the zoom button's right edge.
+ */
+right: number }
 /**
  * What `getWslState` returns (`DesktopWslState`).
  */
