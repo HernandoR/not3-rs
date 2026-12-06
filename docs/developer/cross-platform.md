@@ -125,6 +125,29 @@ TitleBar.tsx (router)
 └── Linux: LinuxTitleBar (toolbar only, no window controls)
 ```
 
+### macOS Traffic Lights
+
+The main window uses an overlay title bar on macOS: the web UI draws the header and the native
+window buttons sit on top of it. The web UI does not assume where the buttons are. The shell
+measures them, and the header lines up with that measurement:
+
+1. `src-tauri/src/window_controls.rs` reads the close and zoom buttons' frames from AppKit and
+   converts them to web view coordinates (`centerY`, `right`). It does this on every resize and
+   fullscreen change, and when the bridge calls `refresh_window_controls` after the page loads.
+   The result is `windowControls` in the bridge snapshot (`null` in fullscreen and off macOS).
+2. `packages/tauri-bridge/src/windowControls.ts` turns it into `--desktop-titlebar-height`
+   (twice the buttons' center) and `--desktop-window-controls-right` on `<html>`, in CSS pixels
+   after the page zoom.
+3. `apps/web/src/index.css` derives `--workspace-topbar-height` from the first, and
+   `AppSidebarLayout` derives the header's left inset from the second. Without them the
+   Electron defaults apply (52px, 90px).
+
+`traffic_light_position` in `create_main_window` only decides roughly how tall the header row
+comes out. Do not tune it to fix alignment. If a control is off, the bridge logs
+`Title bar control is Npx off the window buttons' center` in the web inspector console. It checks
+every visible button and link inside a `[data-window-titlebar]` element, so mark new title bar
+rows with that attribute.
+
 ### Testing Other Platforms
 
 In development, use the `forcePlatform` prop to preview other platform layouts:

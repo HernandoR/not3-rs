@@ -119,7 +119,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
   --desktop-window-right-resize-inset: 0px;
-  --workspace-topbar-height: 52px;
+  /* The desktop shell sets `--desktop-titlebar-height` on macOS so the row centers on the
+     measured window buttons. */
+  --workspace-topbar-height: var(--desktop-titlebar-height, 52px);
   --workspace-controls-top: 0px;
   --workspace-controls-left: calc(env(safe-area-inset-left) + 0.75rem);
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);

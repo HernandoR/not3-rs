@@ -16,6 +16,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
         bridge::get_bridge_snapshot,
+        bridge::refresh_window_controls,
         notifications::send_native_notification,
         window::get_local_environment_bearer_token,
         window::reveal_window,

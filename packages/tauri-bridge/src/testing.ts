@@ -15,6 +15,7 @@ export function makeSnapshot(
     preferredSystemLanguages: ['en-US'],
     primaryPasteEnabled: true,
     windowFullscreen: false,
+    windowControls: null,
     windowZoomFactor: 1,
     language: null,
     credentialStoreUnavailable: false,

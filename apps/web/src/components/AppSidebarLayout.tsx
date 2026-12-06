@@ -68,7 +68,10 @@ import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
-const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
+// The desktop shell measures the window buttons and sets `--desktop-window-controls-right`; the
+// fallback is where they sat under Electron.
+const MACOS_TRAFFIC_LIGHTS_LEFT_INSET =
+  "calc(var(--desktop-window-controls-right, 70px) + 1.25rem)";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -391,6 +394,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         mobileSidebarSheetMounted && "hidden",
       )}
       data-sidebar-control=""
+      data-window-titlebar=""
     >
       {showSidebar ? (
         <SharedTooltipTrigger
