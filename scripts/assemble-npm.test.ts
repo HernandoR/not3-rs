@@ -53,7 +53,7 @@ NodeTest.test("assemble builds one platform package per target and the launcher 
 
   NodeAssert.deepEqual(
     packages.map((pkg) => pkg.name),
-    [...PLATFORMS.map(platformPackageName), "not3code"],
+    [...PLATFORMS.map(platformPackageName), "@not3code/not3"],
   );
   for (const platform of PLATFORMS) {
     const pkg = packages.find((p) => p.name === platformPackageName(platform))!;
@@ -69,7 +69,7 @@ NodeTest.test("assemble builds one platform package per target and the launcher 
     NodeAssert.ok(NodeFS.existsSync(NodePath.join(pkg.dir, "LICENSE")));
   }
 
-  const main = readJson(NodePath.join(out, "not3code", "package.json"));
+  const main = readJson(NodePath.join(out, "not3code-not3", "package.json"));
   NodeAssert.equal(main.version, "0.4.0");
   NodeAssert.equal(main.repository.url, "git+https://github.com/HernandoR/not3-rs.git");
   NodeAssert.deepEqual(main.bin, { not3code: "bin/not3code.js" });
@@ -79,14 +79,14 @@ NodeTest.test("assemble builds one platform package per target and the launcher 
   );
   NodeAssert.equal(main.dependencies, undefined);
   for (const file of ["bin/not3code.js", "lib/platforms.js", "README.md", "LICENSE.md"]) {
-    NodeAssert.ok(NodeFS.existsSync(NodePath.join(out, "not3code", file)), file);
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(out, "not3code-not3", file)), file);
   }
 
   const order = readJson(NodePath.join(out, "packages.json"));
   NodeAssert.equal(order.version, "0.4.0");
   NodeAssert.equal(order.distTag, "latest");
-  NodeAssert.equal(order.packages.at(-1).name, "not3code");
-  NodeAssert.equal(order.packages.at(-1).dir, "not3code");
+  NodeAssert.equal(order.packages.at(-1).name, "@not3code/not3");
+  NodeAssert.equal(order.packages.at(-1).dir, "not3code-not3");
 });
 
 NodeTest.test(
@@ -101,11 +101,12 @@ NodeTest.test(
     });
     NodeAssert.deepEqual(
       packages.map((pkg) => pkg.name),
-      ["@hernandor/not3-linux-x64", "not3code"],
+      ["@not3code/not3-linux-x64", "@not3code/not3"],
     );
     NodeAssert.equal(
-      Object.keys(readJson(NodePath.join(out, "not3code", "package.json")).optionalDependencies)
-        .length,
+      Object.keys(
+        readJson(NodePath.join(out, "not3code-not3", "package.json")).optionalDependencies,
+      ).length,
       PLATFORMS.length,
     );
     NodeAssert.equal(readJson(NodePath.join(out, "packages.json")).distTag, "next");
@@ -153,7 +154,7 @@ NodeTest.test("the CLI packs tarballs that keep the binary executable", () => {
   const order = readJson(NodePath.join(out, "packages.json"));
   NodeAssert.deepEqual(
     order.packages.map((pkg: { tarball: string }) => pkg.tarball),
-    ["hernandor-not3-darwin-arm64-0.4.0.tgz", "not3code-0.4.0.tgz"],
+    ["not3code-not3-darwin-arm64-0.4.0.tgz", "not3code-not3-0.4.0.tgz"],
   );
   const listing = NodeChildProcess.execFileSync(
     "tar",

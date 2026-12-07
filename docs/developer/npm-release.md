@@ -1,6 +1,6 @@
-# npm release: `npx not3code`
+# npm release: `npx @not3code/not3`
 
-Each release publishes the Ferrum server to npm, so `npx not3code` starts a Not3 Code server on any
+Each release publishes the Ferrum server to npm, so `npx @not3code/not3` starts a Not3 Code server on any
 machine, for example a VPS that the desktop app then connects to. It replaces upstream's `npx t3`
 package and the `t3.codes` installer.
 
@@ -8,12 +8,12 @@ package and the `t3.codes` installer.
 
 | Package                        | Contents                                                        | Built from              |
 | ------------------------------ | --------------------------------------------------------------- | ----------------------- |
-| `not3code`                     | `bin/not3code.js` launcher, `lib/platforms.js`, README, license | `npm/not3code/`         |
-| `@hernandor/not3-darwin-arm64` | Ferrum for `aarch64-apple-darwin`                               | `publish-tauri` sidecar |
-| `@hernandor/not3-darwin-x64`   | Ferrum for `x86_64-apple-darwin`                                | `publish-tauri` sidecar |
-| `@hernandor/not3-linux-x64`    | Ferrum for `x86_64-unknown-linux-musl`                          | `build-ferrum-remote`   |
-| `@hernandor/not3-linux-arm64`  | Ferrum for `aarch64-unknown-linux-musl`                         | `build-ferrum-remote`   |
-| `@hernandor/not3-win32-x64`    | Ferrum for `x86_64-pc-windows-msvc`                             | `publish-tauri` sidecar |
+| `@not3code/not3`               | `bin/not3code.js` launcher, `lib/platforms.js`, README, license | `npm/not3code/`         |
+| `@not3code/not3-darwin-arm64` | Ferrum for `aarch64-apple-darwin`                               | `publish-tauri` sidecar |
+| `@not3code/not3-darwin-x64`   | Ferrum for `x86_64-apple-darwin`                                | `publish-tauri` sidecar |
+| `@not3code/not3-linux-x64`    | Ferrum for `x86_64-unknown-linux-musl`                          | `build-ferrum-remote`   |
+| `@not3code/not3-linux-arm64`  | Ferrum for `aarch64-unknown-linux-musl`                         | `build-ferrum-remote`   |
+| `@not3code/not3-win32-x64`    | Ferrum for `x86_64-pc-windows-msvc`                             | `publish-tauri` sidecar |
 
 - Every package has the release version (the `v*` tag without the `v`), license MIT and
   `repository.url` `git+https://github.com/HernandoR/not3-rs.git`, which npm provenance checks
@@ -21,9 +21,10 @@ package and the `t3.codes` installer.
 - A platform package holds only `bin/not3code-server` (`.exe` on Windows), Ferrum's MIT license
   (`npm/platform/LICENSE`, copied from Ferrum) and a README. Its `os` and `cpu` fields make npm
   install it only on a matching machine.
-- `not3code` lists every platform package in `optionalDependencies`, pinned to its own version, and
-  has no other dependencies. Its `bin` is `not3code`. The launcher resolves
-  `@hernandor/not3-<process.platform>-<process.arch>` and runs its binary with the same arguments
+- `@not3code/not3` lists every platform package in `optionalDependencies`, pinned to its own version, and
+  has no other dependencies. Its one `bin` is `not3code` (not `not3`, which is the desktop app's
+  folder launcher), so `npx @not3code/not3` runs it. The launcher resolves
+  `@not3code/not3-<process.platform>-<process.arch>` and runs its binary with the same arguments
   and stdio, exits with the binary's exit code, forwards `SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`
   (and `SIGBREAK` on Windows), and dies by the same signal as the binary. On a platform without a
   package, or when the optional dependency was omitted, it prints the supported platforms and exits 1.
@@ -46,7 +47,7 @@ packages in publish order with the version and the dist-tag.
 
 To try the launcher with a host build, copy the binary to the name of the matching musl target,
 assemble with `--target` and `--pack`, then in an empty directory run
-`npm install <out>/hernandor-not3-linux-x64-<v>.tgz <out>/not3code-<v>.tgz` and `npx not3code --help`.
+`npm install <out>/not3code-not3-linux-x64-<v>.tgz <out>/not3code-not3-<v>.tgz` and `npx @not3code/not3 --help`.
 npm skips the other platform packages, which do not exist on the registry yet or do not match.
 
 Tests: `node --test scripts/assemble-npm.test.ts scripts/npm-launcher.test.ts` (part of
@@ -59,10 +60,10 @@ Tests: `node --test scripts/assemble-npm.test.ts scripts/npm-launcher.test.ts` (
 1. `publish-tauri` uploads the macOS and Windows Ferrum sidecars as `ferrum-npm-<target>` artifacts
    right after building them. `build-ferrum-remote` uploads the two musl binaries the same way.
 2. `publish-npm` runs after both jobs succeed. It downloads the `ferrum-npm-*` artifacts, runs
-   `scripts/assemble-npm.ts --pack`, then publishes the five platform packages and `not3code`
+   `scripts/assemble-npm.ts --pack`, then publishes the five platform packages and `@not3code/not3`
    last, each with `npm publish --provenance --access public --tag <tag>`.
 3. The dist-tag is `next` for a prerelease (a version with a `-`, for example `v0.2.0-rc.1`) and
-   `latest` otherwise. `npx not3code` takes `latest`; `npx not3code@next` takes the prerelease.
+   `latest` otherwise. `npx @not3code/not3` takes `latest`; `npx @not3code/not3@next` takes the prerelease.
 4. A package whose version is already on npm is skipped, so rerunning the job after a partial
    failure publishes only what is missing.
 
@@ -81,19 +82,17 @@ new trusted publisher must also complete a successful publish within 2 days, or 
 to be deleted and created again. Sources: [npm: trusted publishers](https://docs.npmjs.com/trusted-publishers),
 [`npm trust`](https://docs.npmjs.com/cli/v11/commands/npm-trust).
 
-1. Sign in to npmjs.com and create the organization `hernandor` (Add Organization, free plan for
-   public packages). This gives the `@hernandor` scope. If your npm username is `hernandor`, the
-   scope already exists and you can skip this step. `not3code` is unscoped and stays under your
-   user account.
+1. The npm organization `not3code` (which gives the `@not3code` scope) is already registered.
+   All six packages live in it.
 2. Publish each of the six packages once by hand, with a placeholder version, from a scratch
    directory (`npm login` first):
 
    ```sh
-   for name in not3code @hernandor/not3-darwin-arm64 @hernandor/not3-darwin-x64 \
-               @hernandor/not3-linux-x64 @hernandor/not3-linux-arm64 @hernandor/not3-win32-x64; do
+   for name in @not3code/not3 @not3code/not3-darwin-arm64 @not3code/not3-darwin-x64 \
+               @not3code/not3-linux-x64 @not3code/not3-linux-arm64 @not3code/not3-win32-x64; do
      dir=$(mktemp -d)
      cat > "$dir/package.json" <<JSON
-   {"name": "$name", "version": "0.0.0", "description": "Placeholder. Install not3code.",
+   {"name": "$name", "version": "0.0.0", "description": "Placeholder. Install @not3code/not3.",
     "license": "MIT", "repository": {"type": "git", "url": "git+https://github.com/HernandoR/not3-rs.git"}}
    JSON
      (cd "$dir" && npm publish --access public)
@@ -113,13 +112,13 @@ to be deleted and created again. Sources: [npm: trusted publishers](https://docs
 4. Optionally, on the same page, set Publishing access to "Require two-factor authentication and
    disallow tokens", so only the workflow can publish.
 5. Push the next `v*` tag within 2 days of step 3. Its `publish-npm` job is the first trusted
-   publish; check that it succeeded and that `npx not3code --help` works.
+   publish; check that it succeeded and that `npx @not3code/not3 --help` works.
 
 ## Troubleshooting
 
 - **`npm publish` fails with 404 or "not authorized"**: the package has no trusted publisher for
   this repository and workflow, the publisher expired (no publish within 2 days), or the package
   does not exist yet. Redo step 2 or 3 for that package, then rerun `publish-npm`.
-- **`not3code` says it cannot find `@hernandor/not3-…`**: the install omitted optional
+- **`@not3code/not3` says it cannot find `@not3code/not3-…`**: the install omitted optional
   dependencies (`--omit=optional`, `--no-optional`), or a platform package failed to publish for
   that version. Rerun `publish-npm`; it skips what is already there.

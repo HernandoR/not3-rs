@@ -1,4 +1,4 @@
-// One `@hernandor/not3-<os>-<cpu>` package per row (scripts/assemble-npm.ts). `os`/`cpu` are Node's
+// One `@not3code/not3-<os>-<cpu>` package per row (scripts/assemble-npm.ts). `os`/`cpu` are Node's
 // process.platform/process.arch names, as in npm's `os`/`cpu` fields; `target` is the Rust triple
 // the release builds. Linux uses the static musl builds so the binary runs on any distribution.
 
@@ -13,7 +13,7 @@ export const PLATFORMS = [
   { os: "win32", cpu: "x64", target: "x86_64-pc-windows-msvc" },
 ];
 
-export const PLATFORM_SCOPE = "@hernandor";
+export const PLATFORM_SCOPE = "@not3code";
 
 /** @param {Platform} platform */
 export const platformPackageName = (platform) =>

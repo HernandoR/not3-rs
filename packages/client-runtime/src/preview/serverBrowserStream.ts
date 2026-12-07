@@ -517,7 +517,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
       return { need: value.need, command: value.command };
     }
   } catch {}
-  return { need: "sandbox", command: "sudo npx not3code browser setup" };
+  return { need: "sandbox", command: "sudo npx @not3code/not3 browser setup" };
 };
 
 export const previewStreamHostSetupMessage = (

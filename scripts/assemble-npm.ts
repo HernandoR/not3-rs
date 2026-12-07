@@ -1,4 +1,4 @@
-// Builds the `@hernandor/not3-<os>-<cpu>` binary packages and the `not3code` launcher from binaries
+// Builds the `@not3code/not3-<os>-<cpu>` binary packages and the `@not3code/not3` launcher from binaries
 // named `ferrum-<triple>[.exe]`. Usage and the publish flow: docs/developer/npm-release.md.
 //   node scripts/assemble-npm.ts --binaries <dir> --version <vX.Y.Z> --out <dir> [--target <t>]... [--pack]
 import * as NodeChildProcess from "node:child_process";
@@ -16,7 +16,9 @@ import {
 const repoRoot = NodePath.resolve(import.meta.dirname, "..");
 const templates = NodePath.join(repoRoot, "npm");
 
-export const MAIN_PACKAGE = "not3code";
+export const MAIN_PACKAGE = "@not3code/not3";
+/** The command it installs. Not `not3`, which is the desktop app's folder launcher. */
+export const MAIN_BIN = "not3code";
 const REPOSITORY = { type: "git", url: "git+https://github.com/HernandoR/not3-rs.git" };
 const LICENSE = "MIT";
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -43,7 +45,7 @@ export function npmVersion(tag: string): string {
   return version;
 }
 
-/** A prerelease (a version with a `-`) goes to `next`, so `npx not3code` keeps the stable one. */
+/** A prerelease (a version with a `-`) goes to `next`, so `npx @not3code/not3` keeps the stable one. */
 export const distTag = (version: string): string => (version.includes("-") ? "next" : "latest");
 
 export const binaryFileName = (platform: Platform): string =>
@@ -82,7 +84,7 @@ function platformPackage(
   writeJson(NodePath.join(dir, "package.json"), {
     name,
     version,
-    description: `The Not3 Code server (Ferrum) binary for ${platform.os}-${platform.cpu}. Install not3code instead.`,
+    description: `The Not3 Code server (Ferrum) binary for ${platform.os}-${platform.cpu}. Install @not3code/not3 instead.`,
     license: LICENSE,
     repository: REPOSITORY,
     os: [platform.os],
@@ -93,20 +95,20 @@ function platformPackage(
 }
 
 function mainPackage(version: string, out: string): AssembledPackage {
-  const dir = NodePath.join(out, MAIN_PACKAGE);
+  const dir = NodePath.join(out, dirName(MAIN_PACKAGE));
   NodeFS.cpSync(NodePath.join(templates, "not3code"), dir, { recursive: true });
   NodeFS.chmodSync(NodePath.join(dir, "bin", "not3code.js"), 0o755);
   NodeFS.copyFileSync(NodePath.join(repoRoot, "LICENSE.md"), NodePath.join(dir, "LICENSE.md"));
   writeJson(NodePath.join(dir, "package.json"), {
     name: MAIN_PACKAGE,
     version,
-    description: "Run the Not3 Code server on any machine: npx not3code",
+    description: "Run the Not3 Code server on any machine: npx @not3code/not3",
     keywords: ["not3", "t3code", "agent", "server"],
     homepage: "https://github.com/HernandoR/not3-rs",
     license: LICENSE,
     repository: REPOSITORY,
     type: "module",
-    bin: { [MAIN_PACKAGE]: "bin/not3code.js" },
+    bin: { [MAIN_BIN]: "bin/not3code.js" },
     files: ["bin", "lib"],
     engines: { node: ">=18" },
     optionalDependencies: Object.fromEntries(

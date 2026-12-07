@@ -17,7 +17,7 @@ const launcher = NodePath.join(import.meta.dirname, "..", "npm", "not3code", "bi
 /** A scratch node_modules with the launcher and, given a script, a fake binary for this host. */
 function install(binaryScript?: string): { root: string; bin: string } {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "not3code-launcher-"));
-  const main = NodePath.join(root, "node_modules", "not3code");
+  const main = NodePath.join(root, "node_modules", "@not3code", "not3");
   NodeFS.cpSync(NodePath.dirname(NodePath.dirname(launcher)), main, { recursive: true });
   if (binaryScript !== undefined) {
     const pkg = NodePath.join(root, "node_modules", platformPackageName(host!));
@@ -49,7 +49,7 @@ const scratch = (binaryScript?: string) => {
 NodeTest.test("each platform maps to a distinct package, one per release target", () => {
   const names = PLATFORMS.map(platformPackageName);
   NodeAssert.equal(new Set(names).size, PLATFORMS.length);
-  for (const name of names) NodeAssert.match(name, /^@hernandor\/not3-[a-z0-9]+-[a-z0-9]+$/);
+  for (const name of names) NodeAssert.match(name, /^@not3code\/not3-[a-z0-9]+-[a-z0-9]+$/);
   for (const platform of PLATFORMS.filter((p) => p.os === "linux")) {
     NodeAssert.match(
       platform.target,
@@ -69,21 +69,21 @@ NodeTest.test("findPlatform matches Node's platform and arch names", () => {
 
 NodeTest.test("resolveBinary returns the binary inside the installed platform package", () => {
   const resolve = (id: string) => {
-    NodeAssert.equal(id, "@hernandor/not3-linux-arm64/package.json");
-    return "/opt/node_modules/@hernandor/not3-linux-arm64/package.json";
+    NodeAssert.equal(id, "@not3code/not3-linux-arm64/package.json");
+    return "/opt/node_modules/@not3code/not3-linux-arm64/package.json";
   };
   NodeAssert.deepEqual(resolveBinary("linux", "arm64", resolve), {
     ok: true,
-    binary: "/opt/node_modules/@hernandor/not3-linux-arm64/bin/not3code-server",
+    binary: "/opt/node_modules/@not3code/not3-linux-arm64/bin/not3code-server",
   });
   const windows = resolveBinary(
     "win32",
     "x64",
-    () => "C:\\n\\@hernandor\\not3-win32-x64\\package.json",
+    () => "C:\\n\\@not3code\\not3-win32-x64\\package.json",
   );
   NodeAssert.deepEqual(windows, {
     ok: true,
-    binary: "C:\\n\\@hernandor\\not3-win32-x64\\bin/not3code-server.exe",
+    binary: "C:\\n\\@not3code\\not3-win32-x64\\bin/not3code-server.exe",
   });
 });
 
@@ -102,7 +102,7 @@ NodeTest.test("resolveBinary explains a missing optional dependency", () => {
   });
   NodeAssert.equal(result.ok, false);
   if (result.ok) return;
-  NodeAssert.match(result.message, /could not find @hernandor\/not3-darwin-x64/);
+  NodeAssert.match(result.message, /could not find @not3code\/not3-darwin-x64/);
   NodeAssert.match(result.message, /--omit=optional/);
 });
 
@@ -136,6 +136,6 @@ NodeTest.test(
     const run = NodeChildProcess.spawnSync(process.execPath, [scratch()], { encoding: "utf8" });
     NodeAssert.equal(run.status, 1);
     NodeAssert.match(run.stderr, new RegExp(platformPackageName(host!)));
-    NodeAssert.match(run.stderr, /@hernandor\/not3-win32-x64/);
+    NodeAssert.match(run.stderr, /@not3code\/not3-win32-x64/);
   },
 );

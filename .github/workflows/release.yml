@@ -257,8 +257,8 @@ jobs:
           path: ferrum-${{ matrix.target }}
           if-no-files-found: error
 
-  # `npx not3code` runs Ferrum on any machine. scripts/assemble-npm.ts packs one
-  # @hernandor/not3-<os>-<cpu> package per platform and the not3code launcher; see
+  # `npx @not3code/not3` runs Ferrum on any machine. scripts/assemble-npm.ts packs one
+  # @not3code/not3-<os>-<cpu> package per platform and the @not3code/not3 launcher; see
   # docs/developer/npm-release.md. Publishing uses npm trusted publishing (OIDC), so each package
   # needs a trusted publisher for this workflow on npmjs.com, and there is no NPM_TOKEN.
   publish-npm:
@@ -296,7 +296,7 @@ jobs:
       - name: Assemble npm packages
         run: node scripts/assemble-npm.ts --binaries ferrum-npm --version "$TAG" --out npm-dist --pack
 
-      # Platform packages first and not3code last, so the launcher never points at a missing
+      # Platform packages first and @not3code/not3 last, so the launcher never points at a missing
       # binary. A version already on npm is skipped, so a rerun finishes what a failed run started.
       - name: Publish to npm
         run: |

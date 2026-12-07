@@ -58,7 +58,7 @@ Technical documentation for building and extending this app. These docs describe
 | Document                        | Description                                         |
 | ------------------------------- | --------------------------------------------------- |
 | [Releases](./releases.md)       | Release process, signing, auto-updates              |
-| [npm Release](./npm-release.md) | `npx not3code`: npm packages, publishing, npm setup |
+| [npm Release](./npm-release.md) | `npx @not3code/not3`: npm packages, publishing, npm setup |
 
 ---
 
