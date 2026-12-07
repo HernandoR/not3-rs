@@ -1,8 +1,5 @@
-import { msg, T, Var } from "gt-react";
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { TRIAGE_CLI_COMMAND } from "~/hooks/useStartTriage";
+import { T, Var } from "gt-react";
 
-import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
@@ -14,14 +11,6 @@ export function TriageDraftHero(props: {
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;
 }) {
-  const { copyToClipboard, isCopied } = useCopyToClipboard({
-    timeout: 1500,
-    target: {
-      target: "command",
-      unavailableMessage: msg("Clipboard API is unavailable while copying command."),
-      failureMessage: msg("Failed to copy command to the clipboard."),
-    },
-  });
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
       <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
@@ -43,35 +32,6 @@ export function TriageDraftHero(props: {
           {props.machineLabel ?? <T>This machine</T>}
           {props.serverVersion === null ? null : (
             <span className="ml-1.5 font-normal text-muted-foreground">v{props.serverVersion}</span>
-          )}
-        </SharedTooltipTrigger>
-        <span aria-hidden className="text-muted-foreground">
-          ·
-        </span>
-        <SharedTooltipTrigger
-          render={
-            <InlineButton
-              tone="muted"
-              className="pointer-events-auto"
-              onClick={() => copyToClipboard(TRIAGE_CLI_COMMAND, undefined)}
-            />
-          }
-          label={
-            <>
-              <T>Copy command, for a terminal</T>
-            </>
-          }
-          side="bottom"
-        >
-          {isCopied ? (
-            <T>Copied</T>
-          ) : (
-            <T>
-              or run
-              <code className="ml-1 font-mono text-xs">
-                <Var>{TRIAGE_CLI_COMMAND}</Var>
-              </code>
-            </T>
           )}
         </SharedTooltipTrigger>
       </p>

@@ -15,27 +15,12 @@ import { m } from "~/i18n/messages";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useScratchProject } from "./useScratchProject";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
-export const TRIAGE_CLI_COMMAND = "npx t3 triage";
-
-const copyTriageCliCommand = () =>
-  writeTextToClipboard(TRIAGE_CLI_COMMAND, {
-    target: "command",
-    unavailableMessage: msg("Clipboard API is unavailable while copying command."),
-    failureMessage: msg("Failed to copy command to the clipboard."),
-  }).catch(() =>
-    toastManager.add({
-      type: "error",
-      title: m(msg("Could not copy. Type {command} instead.", { command: TRIAGE_CLI_COMMAND })),
-    }),
-  );
-
 /**
- * In-app `t3 triage`: the server writes the session files and starts cloning
+ * In-app triage: the server writes the session files and starts cloning
  * the matching source, then a No project draft opens with the playbook linked.
  * The draft hero explains the rest; the user picks a provider and describes
  * the problem.
@@ -47,25 +32,14 @@ export function useStartTriage() {
   const prepare = useAtomCommand(serverEnvironment.prepareTriage, { reportFailure: false });
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
-  // With no draft to show, a toast is the only place to point at the CLI.
+  // With no draft to show, a toast is the only place to say what went wrong.
   const fail = (description: string) =>
     toastManager.add(
       stackedThreadToast({
         type: "error",
         title: m(msg("Could not start triage")),
-        description: m(
-          msg("{description} Run {command} in a terminal on that machine instead.", {
-            description,
-            command: TRIAGE_CLI_COMMAND,
-          }),
-        ),
+        description,
         timeout: 0,
-        actionProps: {
-          children: m(msg("Copy command")),
-          onClick: () => void copyTriageCliCommand(),
-        },
-        // "Copy command" is the copy that helps here, not the error text.
-        data: { hideCopyButton: true },
       }),
     );
   const failWith = (
