@@ -14,6 +14,8 @@ themselves.
   carry no version, so the download table in `README.md` can link to
   `releases/latest/download/<name>`. The release body has the same table, linked to its own tag.
   Renaming an asset or adding a target means updating both tables.
+- The same workflow publishes Ferrum to npm as `not3code` (`npx not3code`); see
+  [npm-release.md](./npm-release.md).
 - `.github/workflows/ci.yml` runs every code check (typecheck, lint, JS, script and Rust tests,
   clippy, format, pinned-ledger drift) on one `ubuntu-latest` runner for pull requests and pushes
   to `main`.
