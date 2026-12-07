@@ -3114,8 +3114,8 @@
   "62450481c00d2ef3": "L’environnement du brouillon n’est pas disponible pour nettoyer la transcription.",
   "0674544195fcdc39": "La transcription d’origine a été ajoutée.",
   "c64cb58d9cecbcd2": "Échec du nettoyage de la transcription",
-  "296496693cdac0db": "La commande t3 n’est pas disponible.",
-  "efbcef7bc9bbda01": "Échec du chargement de l’état de la commande t3.",
+  "bf5253fe4de0eba4": "La commande {cli} n’est pas disponible.",
+  "7a4ca7c494a3a26f": "Échec du chargement de l’état de la commande {cli}.",
   "1bf6910332426e62": "L’accès réseau de l’app desktop n’est pas disponible.",
   "453d2f1825d6e763": "Échec du chargement de l’état d’exposition du serveur desktop.",
   "2f388f3d76869c03": "Échec du chargement des points de terminaison desktop annoncés.",
@@ -6030,7 +6030,7 @@
     "dans ce terminal."
   ],
   "9d9b9624c7bd95df": "Autres dossiers",
-  "1eb8f3d4695033fb": [
+  "18d41fdf2c764299": [
     "Ajouté à ",
     {
       "i": 1,
@@ -6042,22 +6042,30 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
     },
     "."
   ],
-  "ad72bb102aa39c31": [
+  "045036a066c0a3f7": [
     "Utilisez ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
     },
     " depuis n’importe quel terminal. Ajoute une ligne à",
     " ",
     {
-      "i": 2,
-      "k": "_gt_value_2",
+      "i": 3,
+      "k": "_gt_value_3",
       "v": "v"
     },
     "."
@@ -7699,15 +7707,15 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "Impossible d’installer t3",
-  "ba3ac338f36cba74": "Impossible de supprimer t3",
-  "9c942b53b58119b8": "Impossible d’ajouter t3 au PATH",
-  "2edea0276eae452e": "Un autre t3 situé à {path} passe en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de {brand}.",
-  "6a2c16e6a392bba1": "Exécutez la CLI de {brand} sous le nom `t3` depuis n’importe quel terminal.",
+  "bde40846d74b8e6f": "Impossible d’installer {cli}",
+  "b8429b0854ee01cc": "Impossible de supprimer {cli}",
+  "dcb70f870531fd1d": "Impossible d’ajouter {cli} au PATH",
+  "a7de115f8fc1a566": "Un autre {cli} situé à {path} passe en premier dans un nouveau terminal. Supprimez-le pour utiliser celui de {brand}.",
+  "1f2f741e114c2a31": "Exécutez la CLI de {brand} sous le nom `{cli}` depuis n’importe quel terminal.",
   "4f6e93011ef2da6f": "Installé dans {path}. Ouvrez un nouveau terminal pour l’utiliser.",
   "371ca438cf467125": "Installé dans {path} et ajouté au PATH dans {file}. Ouvrez un nouveau terminal pour l’utiliser.",
   "fd3eece9d1a7ea38": "Installé dans {path}, qui n’est pas encore dans votre PATH.",
-  "5fff98fa978bd008": "Installé dans {path}, qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `t3`.",
+  "44088b622710c457": "Installé dans {path}, qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `{cli}`.",
   "dc06294dd4078b00": "Supprimer",
   "b707d919dbf0222a": "Installer",
   "9a284b5893dc04a2": "Modèle OpenRouter",
@@ -11798,7 +11806,7 @@
   "0c5fc3b5e41e1956": "titres de fils générés prompt style personnalisé nommage renommer régénérer",
   "a83570bcb45d8fa1": "à propos rechercher des mises à jour télécharger installer mettre à niveau version",
   "d65bdf6748801734": "canal de publication stable latest nightly préversion",
-  "0767c794edea8f03": "Commande t3",
+  "3fe7c98a1dc29a98": "Commande {cli}",
   "46dd4dc08c1e552f": "cli terminal shell chemin installer ligne de commande",
   "86479042bae0e2db": "App mobile",
   "dc2a999ca67ccf31": "téléphone tablette iPhone iPad iOS Android App Store Google Play QR",

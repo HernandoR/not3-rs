@@ -3114,8 +3114,8 @@
   "62450481c00d2ef3": "The draft's environment is unavailable for transcript cleanup.",
   "0674544195fcdc39": "The original transcript was added.",
   "c64cb58d9cecbcd2": "Transcript cleanup failed",
-  "296496693cdac0db": "The t3 command is unavailable.",
-  "efbcef7bc9bbda01": "Failed to load the t3 command state.",
+  "bf5253fe4de0eba4": "The {cli} command is unavailable.",
+  "7a4ca7c494a3a26f": "Failed to load the {cli} command state.",
   "1bf6910332426e62": "Desktop network access is unavailable.",
   "453d2f1825d6e763": "Failed to load desktop server exposure state.",
   "2f388f3d76869c03": "Failed to load advertised desktop endpoints.",
@@ -6032,7 +6032,7 @@
     "in this terminal."
   ],
   "9d9b9624c7bd95df": "Other folders",
-  "1eb8f3d4695033fb": [
+  "18d41fdf2c764299": [
     "Added to ",
     {
       "i": 1,
@@ -6044,22 +6044,31 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
     },
     "."
   ],
-  "ad72bb102aa39c31": [
-    "Use ",
+  "045036a066c0a3f7": [
+    "Use",
+    " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
     },
-    " from any terminal. Adds one line to",
     " ",
+    "from any terminal. Adds one line to ",
     {
-      "i": 2,
-      "k": "_gt_value_2",
+      "i": 3,
+      "k": "_gt_value_3",
       "v": "v"
     },
     "."
@@ -7706,15 +7715,15 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "Could not install t3",
-  "ba3ac338f36cba74": "Could not remove t3",
-  "9c942b53b58119b8": "Could not add t3 to PATH",
-  "2edea0276eae452e": "Another t3 at {path} runs first in a new terminal. Remove it to use {brand}'s.",
-  "6a2c16e6a392bba1": "Run {brand}'s CLI as `t3` from any terminal.",
+  "bde40846d74b8e6f": "Could not install {cli}",
+  "b8429b0854ee01cc": "Could not remove {cli}",
+  "dcb70f870531fd1d": "Could not add {cli} to PATH",
+  "a7de115f8fc1a566": "Another {cli} at {path} runs first in a new terminal. Remove it to use {brand}'s.",
+  "1f2f741e114c2a31": "Run {brand}'s CLI as `{cli}` from any terminal.",
   "4f6e93011ef2da6f": "Installed at {path}. Open a new terminal to use it.",
   "371ca438cf467125": "Installed at {path} and added to PATH in {file}. Open a new terminal to use it.",
   "fd3eece9d1a7ea38": "Installed at {path}, which is not on your PATH yet.",
-  "5fff98fa978bd008": "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `t3`.",
+  "44088b622710c457": "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `{cli}`.",
   "dc06294dd4078b00": "Remove",
   "b707d919dbf0222a": "Install",
   "9a284b5893dc04a2": "OpenRouter model",
@@ -11808,7 +11817,7 @@
   "0c5fc3b5e41e1956": "generated thread titles prompt custom style naming rename regenerate",
   "a83570bcb45d8fa1": "about check for updates download install upgrade release",
   "d65bdf6748801734": "release channel stable latest nightly prerelease",
-  "0767c794edea8f03": "t3 command",
+  "3fe7c98a1dc29a98": "{cli} command",
   "46dd4dc08c1e552f": "cli terminal shell path install command line",
   "86479042bae0e2db": "Mobile app",
   "dc2a999ca67ccf31": "phone tablet iPhone iPad iOS Android App Store Google Play QR",

@@ -3114,8 +3114,8 @@
   "62450481c00d2ef3": "El entorno del borrador no está disponible para limpiar la transcripción.",
   "0674544195fcdc39": "Se añadió la transcripción original.",
   "c64cb58d9cecbcd2": "Falló la limpieza de la transcripción",
-  "296496693cdac0db": "El comando t3 no está disponible.",
-  "efbcef7bc9bbda01": "No se pudo cargar el estado del comando t3.",
+  "bf5253fe4de0eba4": "El comando {cli} no está disponible.",
+  "7a4ca7c494a3a26f": "No se pudo cargar el estado del comando {cli}.",
   "1bf6910332426e62": "El acceso a la red del escritorio no está disponible.",
   "453d2f1825d6e763": "No se pudo cargar el estado de exposición del servidor de escritorio.",
   "2f388f3d76869c03": "No se pudieron cargar los endpoints anunciados del escritorio.",
@@ -6029,7 +6029,7 @@
     "en esta terminal."
   ],
   "9d9b9624c7bd95df": "Otras carpetas",
-  "1eb8f3d4695033fb": [
+  "18d41fdf2c764299": [
     "Añadido a ",
     {
       "i": 1,
@@ -6041,22 +6041,30 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
     },
     "."
   ],
-  "ad72bb102aa39c31": [
+  "045036a066c0a3f7": [
     "Usa ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
     },
     " desde cualquier terminal. Añade una línea a",
     " ",
     {
-      "i": 2,
-      "k": "_gt_value_2",
+      "i": 3,
+      "k": "_gt_value_3",
       "v": "v"
     },
     "."
@@ -7698,15 +7706,15 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "No se pudo instalar t3",
-  "ba3ac338f36cba74": "No se pudo quitar t3",
-  "9c942b53b58119b8": "No se pudo añadir t3 al PATH",
-  "2edea0276eae452e": "Otro t3 en {path} se ejecuta primero en una terminal nueva. Quítalo para usar el de {brand}.",
-  "6a2c16e6a392bba1": "Ejecuta la CLI de {brand} como `t3` desde cualquier terminal.",
+  "bde40846d74b8e6f": "No se pudo instalar {cli}",
+  "b8429b0854ee01cc": "No se pudo quitar {cli}",
+  "dcb70f870531fd1d": "No se pudo añadir {cli} al PATH",
+  "a7de115f8fc1a566": "Otro {cli} en {path} se ejecuta primero en una terminal nueva. Quítalo para usar el de {brand}.",
+  "1f2f741e114c2a31": "Ejecuta la CLI de {brand} como `{cli}` desde cualquier terminal.",
   "4f6e93011ef2da6f": "Instalado en {path}. Abre una terminal nueva para usarlo.",
   "371ca438cf467125": "Instalado en {path} y añadido al PATH en {file}. Abre una terminal nueva para usarlo.",
   "fd3eece9d1a7ea38": "Instalado en {path}, que aún no está en tu PATH.",
-  "5fff98fa978bd008": "Instalado en {path}, que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `t3`.",
+  "44088b622710c457": "Instalado en {path}, que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `{cli}`.",
   "dc06294dd4078b00": "Quitar",
   "b707d919dbf0222a": "Instalar",
   "9a284b5893dc04a2": "Modelo de OpenRouter",
@@ -11793,7 +11801,7 @@
   "0c5fc3b5e41e1956": "títulos de hilos generados prompt estilo personalizado nombres renombrar regenerar",
   "a83570bcb45d8fa1": "acerca de buscar actualizaciones descargar instalar actualizar versión",
   "d65bdf6748801734": "canal de versiones estable latest nightly preliminar",
-  "0767c794edea8f03": "Comando t3",
+  "3fe7c98a1dc29a98": "Comando {cli}",
   "46dd4dc08c1e552f": "cli terminal shell ruta instalar línea de comandos",
   "86479042bae0e2db": "App móvil",
   "dc2a999ca67ccf31": "teléfono tableta iPhone iPad iOS Android App Store Google Play QR",

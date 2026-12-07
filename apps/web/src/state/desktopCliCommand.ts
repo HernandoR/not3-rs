@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { msg } from "gt-react";
+import { CLI_BIN_NAME } from "@t3tools/shared/brand";
 
 import { m } from "../i18n/messages";
 
@@ -15,7 +16,7 @@ class DesktopCliCommandUnavailableError extends Schema.TaggedError<DesktopCliCom
   {},
 ) {
   override get message(): string {
-    return m(msg("The t3 command is unavailable."));
+    return m(msg("The {cli} command is unavailable.", { cli: CLI_BIN_NAME }));
   }
 }
 
@@ -24,7 +25,7 @@ class DesktopCliCommandLoadError extends Schema.TaggedError<DesktopCliCommandLoa
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Failed to load the t3 command state."));
+    return m(msg("Failed to load the {cli} command state.", { cli: CLI_BIN_NAME }));
   }
 }
 
