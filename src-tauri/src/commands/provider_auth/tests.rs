@@ -2,7 +2,7 @@ use super::*;
 use crate::utils::free_port;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::time::Instant;
+use std::sync::mpsc;
 
 const STATE: &str = "state-0123456789abcdef";
 const CHALLENGE: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456";
@@ -15,16 +15,17 @@ fn authorization_url(port: u16, extra: &str) -> String {
     )
 }
 
-/// Sends one raw request to the listener once it accepts; the status and the whole response.
+/// Blocks until the sign-in has bound its port. `receive` opens the browser only after it binds,
+/// so a request sent earlier could reach whatever else took the port `free_port` released.
+fn wait_until_listening(bound: &mpsc::Receiver<()>) {
+    bound
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the sign-in never bound its port");
+}
+
+/// Sends one raw request to the bound listener; the status and the whole response.
 fn send(port: u16, request_line: &str) -> (u16, String) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut stream = loop {
-        match TcpStream::connect(("127.0.0.1", port)) {
-            Ok(stream) => break stream,
-            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            Err(error) => panic!("the listener never accepted: {error}"),
-        }
-    };
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
     write!(
         stream,
         "{request_line} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
@@ -71,6 +72,7 @@ fn delivers_the_matching_callback_and_drops_others() {
     let request = codex_authorization_request(&authorization_url(port, "")).unwrap();
     let callbacks = Arc::new(ProviderAuthCallbacks::default());
     let opened = Arc::new(Mutex::new(Vec::new()));
+    let (listening, bound) = mpsc::channel();
     let flow = {
         let (callbacks, opened, request) =
             (Arc::clone(&callbacks), Arc::clone(&opened), request.clone());
@@ -79,12 +81,14 @@ fn delivers_the_matching_callback_and_drops_others() {
                 &request,
                 &|url| {
                     opened.lock().unwrap().push(url.to_string());
+                    listening.send(()).unwrap();
                     true
                 },
                 CALLBACK_TIMEOUT,
             )
         })
     };
+    wait_until_listening(&bound);
 
     let wrong_state = send(
         port,
@@ -128,10 +132,14 @@ fn a_cancelled_or_expired_sign_in_fails_and_frees_its_port() {
     let port = free_port();
     let request = codex_authorization_request(&authorization_url(port, "")).unwrap();
     let callbacks = Arc::new(ProviderAuthCallbacks::default());
+    let (listening, bound) = mpsc::channel();
     let flow = {
         let (callbacks, request) = (Arc::clone(&callbacks), request.clone());
-        std::thread::spawn(move || callbacks.receive(&request, &|_| true, CALLBACK_TIMEOUT))
+        std::thread::spawn(move || {
+            callbacks.receive(&request, &|_| listening.send(()).is_ok(), CALLBACK_TIMEOUT)
+        })
     };
+    wait_until_listening(&bound);
     assert_eq!(send(port, "GET /elsewhere").0, 400);
     let second = callbacks.receive(&request, &|_| true, CALLBACK_TIMEOUT);
     assert!(second.unwrap_err().contains("already open"));
