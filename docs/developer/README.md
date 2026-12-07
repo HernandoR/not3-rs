@@ -51,13 +51,14 @@ Technical documentation for building and extending this app. These docs describe
 | [Logging](./logging.md)                               | Rust and TypeScript logging                               |
 | [Writing Docs](./writing-docs.md)                     | Guide for creating and maintaining these docs             |
 | [M0 Gap List](./m0-gap-list.md)                       | Copied UI against Ferrum in a browser: gaps and decisions |
-| [Upstream Dependencies](./upstream-dependencies.md)   | Every reliance on T3 Code / upstream Ferrum, by risk     |
+| [Upstream Dependencies](./upstream-dependencies.md)   | Every reliance on T3 Code / upstream Ferrum, by risk      |
 
 ## Release & Distribution
 
-| Document                  | Description                            |
-| ------------------------- | -------------------------------------- |
-| [Releases](./releases.md) | Release process, signing, auto-updates |
+| Document                        | Description                                         |
+| ------------------------------- | --------------------------------------------------- |
+| [Releases](./releases.md)       | Release process, signing, auto-updates              |
+| [npm Release](./npm-release.md) | `npx @not3code/not3`: npm packages, publishing, npm setup |
 
 ---
 

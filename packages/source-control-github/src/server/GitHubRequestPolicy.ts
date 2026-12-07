@@ -11,10 +11,6 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 
-import * as Option from "effect/Option";
-import * as Result from "effect/Result";
-
-import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
 
@@ -102,7 +98,6 @@ export class GitHubApiResponseError extends Schema.TaggedError<GitHubApiResponse
 
 export type GitHubApiError =
   | GitHubCredentials.GitHubCredentialUnavailableError
-  | GitHubAppSignIn.GitHubAppSessionError
   | GitHubApiRequestError
   | GitHubApiAuthenticationError
   | GitHubApiRateLimitError
@@ -225,17 +220,9 @@ export class GitHubRequestPolicy extends Context.Service<
       ) => Effect.Effect<GitHubAnswer<A>, E, R>,
     ) => Effect.Effect<A, E | GitHubApiError, R>;
     /**
-     * The credential requests to `host` use: a token saved in Settings, else the app sign-in,
-     * else `GH_TOKEN` or `gh`. `personal` skips the app, for repositories it cannot reach.
+     * The credential requests to `host` use: a token saved in Settings, else `GH_TOKEN` or `gh`.
      */
-    readonly credential: (
-      host: string,
-      options?: { readonly personal?: boolean },
-    ) => Effect.Effect<GitHubHeldCredential, GitHubApiError>;
-    /** The app sign-in's own credential, whatever else outranks it; none when not signed in. */
-    readonly appCredential: (
-      host: string,
-    ) => Effect.Effect<Option.Option<GitHubHeldCredential>, GitHubAppSignIn.GitHubAppSessionError>;
+    readonly credential: (host: string) => Effect.Effect<GitHubHeldCredential, GitHubApiError>;
   }
 >()("@t3tools/source-control-github/server/GitHubRequestPolicy") {}
 
@@ -245,61 +232,14 @@ export interface GitHubHeldCredential {
   readonly fingerprint: string;
 }
 
-interface ChosenCredential extends GitHubHeldCredential {
-  readonly fromApp: boolean;
-}
-
-/**
- * The app reaches only repositories where it is installed. A not-found or "not accessible by
- * integration" answer to its token is worth one more try with the user's own credential.
- */
-function refusedToApp<A>(answer: GitHubAnswer<A>): boolean {
-  switch (answer._tag) {
-    case "NotFound":
-      return true;
-    case "Ok":
-      return answer.withheld === true;
-    case "Failed":
-      return (
-        answer.status === 403 &&
-        (answer.messages ?? []).some((message) => /not accessible by integration/i.test(message))
-      );
-    default:
-      return false;
-  }
-}
-
 /** @public */
 export const make = Effect.gen(function* () {
   const credentials = yield* GitHubCredentials.GitHubCredentials;
-  const appSignIn = yield* GitHubAppSignIn.GitHubAppSignIn;
   const quota = yield* GitHubQuota.GitHubQuota;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const slots = yield* Semaphore.make(CONCURRENCY);
 
-  const personalCredential = (host: string) =>
-    credentials.get(host).pipe(
-      Effect.map((held): ChosenCredential => ({
-        token: held.token,
-        fingerprint: held.fingerprint,
-        source: held.source,
-        fromApp: false,
-      })),
-    );
-
-  const appCredential: GitHubRequestPolicy["Service"]["appCredential"] = Effect.fn(
-    "GitHubRest.appCredential",
-  )(function* (host) {
-    const token = yield* appSignIn.token(normalizeHost(host));
-    if (Option.isNone(token)) return Option.none();
-    return Option.some({
-      source: "app" as const,
-      token: Redacted.make(token.value),
-      fingerprint: yield* credentials.fingerprint(normalizeHost(host), token.value),
-    });
-  });
-
-  const choose = Effect.fn("GitHubRest.credential")(function* (host: string, personal: boolean) {
+  const choose = Effect.fn("GitHubRest.credential")(function* (host: string) {
     const pinned = yield* PinnedGitHubCredential;
     if (pinned !== null) {
       if (pinned.host !== host) {
@@ -309,36 +249,18 @@ export const make = Effect.gen(function* () {
         token: pinned.token,
         fingerprint: pinned.credentialFingerprint,
         ...(pinned.source === undefined ? {} : { source: pinned.source }),
-        fromApp: false,
-      } satisfies ChosenCredential;
+      } satisfies GitHubHeldCredential;
     }
-    const saved = yield* credentials.saved(host);
-    if (Option.isSome(saved)) {
-      return {
-        token: saved.value.token,
-        fingerprint: saved.value.fingerprint,
-        source: saved.value.source,
-        fromApp: false,
-      };
-    }
-    if (personal) return yield* personalCredential(host);
-    const app = yield* Effect.result(appCredential(host));
-    // An app session that cannot refresh right now steps aside for the user's own credential.
-    if (Result.isFailure(app)) {
-      return yield* personalCredential(host).pipe(Effect.mapError(() => app.failure));
-    }
-    if (Option.isNone(app.success)) return yield* personalCredential(host);
-    return { ...app.success.value, fromApp: true } satisfies ChosenCredential;
+    const held = yield* credentials.get(host);
+    return {
+      token: held.token,
+      fingerprint: held.fingerprint,
+      source: held.source,
+    } satisfies GitHubHeldCredential;
   });
 
-  const credential: GitHubRequestPolicy["Service"]["credential"] = (host, options) =>
-    choose(normalizeHost(host), options?.personal === true).pipe(
-      Effect.map(({ token, fingerprint, source }) => ({
-        token,
-        fingerprint,
-        ...(source === undefined ? {} : { source }),
-      })),
-    );
+  const credential: GitHubRequestPolicy["Service"]["credential"] = (host) =>
+    choose(normalizeHost(host));
 
   // The REST/GraphQL transport span owns request and quota metadata.
   const request: GitHubRequestPolicy["Service"]["request"] = Effect.fnUntraced(function* <A, E, R>(
@@ -363,7 +285,7 @@ export const make = Effect.gen(function* () {
     const settle = Effect.fnUntraced(function* (
       lease: number,
       answer: GitHubAnswer<A>,
-      held: ChosenCredential,
+      held: GitHubHeldCredential,
     ) {
       yield* quota.observe(host, answer.headers);
       yield* Effect.annotateCurrentSpan({
@@ -388,7 +310,6 @@ export const make = Effect.gen(function* () {
         }
         case "Unauthorized":
           // The source may hold a newer token than the one that was refused.
-          yield* appSignIn.invalidate(host, Redacted.value(held.token));
           yield* credentials.invalidate(host);
           return yield* new GitHubApiAuthenticationError(context);
         case "NotFound":
@@ -405,8 +326,7 @@ export const make = Effect.gen(function* () {
       }
     });
 
-    /** One send under `held`; `Retry` hands an app-refused request to the user's credential. */
-    const attempt = (held: ChosenCredential) =>
+    const attempt = (held: GitHubHeldCredential) =>
       slots
         .withPermit(
           Effect.gen(function* () {
@@ -437,16 +357,7 @@ export const make = Effect.gen(function* () {
                   ),
               }),
             );
-            if (held.fromApp && refusedToApp(answer)) {
-              const personal = yield* Effect.option(personalCredential(host));
-              if (Option.isSome(personal)) {
-                yield* quota.observe(host, answer.headers);
-                yield* limits.recordSuccess({ ...key, lease });
-                yield* Effect.annotateCurrentSpan({ "github.app_refused": true });
-                return { _tag: "Retry", with: personal.value } as const;
-              }
-            }
-            return { _tag: "Done", value: yield* settle(lease, answer, held) } as const;
+            return yield* settle(lease, answer, held);
           }),
         )
         // The rate-limit scope follows the credential, so a pause on one account never blocks another.
@@ -454,16 +365,10 @@ export const make = Effect.gen(function* () {
           Effect.provideService(SourceControlRateLimit.CredentialScope, scope || held.fingerprint),
         );
 
-    // Only an app credential is handed on, so this runs at most twice.
-    let held = yield* choose(host, false);
-    while (true) {
-      const outcome = yield* attempt(held);
-      if (outcome._tag === "Done") return outcome.value;
-      held = outcome.with;
-    }
+    return yield* attempt(yield* choose(host));
   });
 
-  return GitHubRequestPolicy.of({ request, credential, appCredential });
+  return GitHubRequestPolicy.of({ request, credential });
 });
 
 export const layer = Layer.effect(GitHubRequestPolicy, make);

@@ -3114,8 +3114,8 @@
   "62450481c00d2ef3": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "0674544195fcdc39": "Den ursprungliga transkriptionen lades till.",
   "c64cb58d9cecbcd2": "Det gick inte att städa transkriptionen",
-  "296496693cdac0db": "Kommandot t3 är inte tillgängligt.",
-  "efbcef7bc9bbda01": "Det gick inte att läsa in statusen för kommandot t3.",
+  "bf5253fe4de0eba4": "Kommandot {cli} är inte tillgängligt.",
+  "7a4ca7c494a3a26f": "Det gick inte att läsa in statusen för kommandot {cli}.",
   "1bf6910332426e62": "Skrivbordsappens nätverksåtkomst är inte tillgänglig.",
   "453d2f1825d6e763": "Det gick inte att läsa in skrivbordsserverns exponeringsstatus.",
   "2f388f3d76869c03": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",
@@ -6031,7 +6031,7 @@
     "i den här terminalen."
   ],
   "9d9b9624c7bd95df": "Andra mappar",
-  "1eb8f3d4695033fb": [
+  "18d41fdf2c764299": [
     "Tillagd i ",
     {
       "i": 1,
@@ -6043,22 +6043,30 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": {
+        "i": 3,
+        "k": "_gt_value_3",
+        "v": "v"
+      }
     },
     "."
   ],
-  "ad72bb102aa39c31": [
+  "045036a066c0a3f7": [
     "Använd ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
     },
     " från valfri terminal. Lägger till en rad i",
     " ",
     {
-      "i": 2,
-      "k": "_gt_value_2",
+      "i": 3,
+      "k": "_gt_value_3",
       "v": "v"
     },
     "."
@@ -7704,15 +7712,15 @@
       "v": "v"
     }
   ],
-  "d0e747ae0c4f68a5": "Kunde inte installera t3",
-  "ba3ac338f36cba74": "Kunde inte ta bort t3",
-  "9c942b53b58119b8": "Kunde inte lägga till t3 i PATH",
-  "2edea0276eae452e": "En annan t3 i {path} körs först i en ny terminal. Ta bort den för att använda {brand} Codes.",
-  "6a2c16e6a392bba1": "Kör {brand} Codes CLI som `t3` från valfri terminal.",
+  "bde40846d74b8e6f": "Kunde inte installera {cli}",
+  "b8429b0854ee01cc": "Kunde inte ta bort {cli}",
+  "dcb70f870531fd1d": "Kunde inte lägga till {cli} i PATH",
+  "a7de115f8fc1a566": "En annan {cli} i {path} körs först i en ny terminal. Ta bort den för att använda {brand}s.",
+  "1f2f741e114c2a31": "Kör {brand}s CLI som `{cli}` från valfri terminal.",
   "4f6e93011ef2da6f": "Installerad i {path}. Öppna en ny terminal för att använda den.",
   "371ca438cf467125": "Installerad i {path} och tillagd i PATH i {file}. Öppna en ny terminal för att använda den.",
   "fd3eece9d1a7ea38": "Installerad i {path}, som inte finns i din PATH än.",
-  "5fff98fa978bd008": "Installerad i {path}, som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`.",
+  "44088b622710c457": "Installerad i {path}, som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `{cli}`.",
   "dc06294dd4078b00": "Ta bort",
   "b707d919dbf0222a": "Installera",
   "9a284b5893dc04a2": "OpenRouter-modell",
@@ -11806,7 +11814,7 @@
   "0c5fc3b5e41e1956": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
   "a83570bcb45d8fa1": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "d65bdf6748801734": "versionskanal stabil latest nightly förhandsversion",
-  "0767c794edea8f03": "Kommandot t3",
+  "3fe7c98a1dc29a98": "Kommandot {cli}",
   "46dd4dc08c1e552f": "cli terminal skal sökväg installera kommandorad",
   "86479042bae0e2db": "Mobilapp",
   "dc2a999ca67ccf31": "telefon surfplatta iPhone iPad iOS Android App Store Google Play QR",

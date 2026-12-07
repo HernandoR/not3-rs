@@ -81,7 +81,6 @@ fn delivers_the_matching_callback_and_drops_others() {
                     opened.lock().unwrap().push(url.to_string());
                     true
                 },
-                None,
                 CALLBACK_TIMEOUT,
             )
         })
@@ -125,50 +124,25 @@ fn delivers_the_matching_callback_and_drops_others() {
 }
 
 #[test]
-fn a_handoff_sends_the_browser_on_to_its_destination() {
-    let port = free_port();
-    let request = codex_authorization_request(&authorization_url(port, "")).unwrap();
-    let callbacks = Arc::new(ProviderAuthCallbacks::default());
-    let flow = {
-        let (callbacks, request) = (Arc::clone(&callbacks), request.clone());
-        std::thread::spawn(move || {
-            callbacks.receive(
-                &request,
-                &|_| true,
-                Some(&|callback| Ok(format!("https://app.t3.codes/settings#{}", callback.len()))),
-                CALLBACK_TIMEOUT,
-            )
-        })
-    };
-    let (status, response) = send(port, &format!("GET /auth/callback?code=abc&state={STATE}"));
-    assert_eq!(status, 303);
-    assert!(
-        response.contains("location: https://app.t3.codes/settings#"),
-        "{response}"
-    );
-    assert!(flow.join().unwrap().is_ok());
-}
-
-#[test]
 fn a_cancelled_or_expired_sign_in_fails_and_frees_its_port() {
     let port = free_port();
     let request = codex_authorization_request(&authorization_url(port, "")).unwrap();
     let callbacks = Arc::new(ProviderAuthCallbacks::default());
     let flow = {
         let (callbacks, request) = (Arc::clone(&callbacks), request.clone());
-        std::thread::spawn(move || callbacks.receive(&request, &|_| true, None, CALLBACK_TIMEOUT))
+        std::thread::spawn(move || callbacks.receive(&request, &|_| true, CALLBACK_TIMEOUT))
     };
     assert_eq!(send(port, "GET /elsewhere").0, 400);
-    let second = callbacks.receive(&request, &|_| true, None, CALLBACK_TIMEOUT);
+    let second = callbacks.receive(&request, &|_| true, CALLBACK_TIMEOUT);
     assert!(second.unwrap_err().contains("already open"));
 
     callbacks.cancel(STATE);
     assert!(flow.join().unwrap().unwrap_err().contains("cancelled"));
     TcpListener::bind(("127.0.0.1", port)).expect("the port is free again");
 
-    let expired = callbacks.receive(&request, &|_| true, None, Duration::from_millis(200));
+    let expired = callbacks.receive(&request, &|_| true, Duration::from_millis(200));
     assert!(expired.unwrap_err().contains("expired"));
-    let unopened = callbacks.receive(&request, &|_| false, None, CALLBACK_TIMEOUT);
+    let unopened = callbacks.receive(&request, &|_| false, CALLBACK_TIMEOUT);
     assert!(unopened.unwrap_err().contains("browser"));
 }
 
@@ -178,7 +152,7 @@ fn a_port_in_use_is_named() {
     let port = held.local_addr().unwrap().port();
     let request = codex_authorization_request(&authorization_url(port, "")).unwrap();
     let error = ProviderAuthCallbacks::default()
-        .receive(&request, &|_| true, None, CALLBACK_TIMEOUT)
+        .receive(&request, &|_| true, CALLBACK_TIMEOUT)
         .unwrap_err();
     assert!(error.contains("in use"), "{error}");
 }

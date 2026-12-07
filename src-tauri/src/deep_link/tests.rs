@@ -1,35 +1,5 @@
 use super::*;
 
-const STATE: &str = "state-0123456789abcdef";
-const AUTHORIZE: &str = "https://auth.openai.com/api/accounts/authorize?response_type=code\
-     &client_id=oaiapp_test&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback\
-     &scope=openid&code_challenge=abcdefghijklmnopqrstuvwxyzABCDEFGHIJ0123456\
-     &code_challenge_method=S256&state=state-0123456789abcdef";
-
-fn handoff(return_url: &str) -> Handoff {
-    Handoff {
-        authorization_url: AUTHORIZE.to_string(),
-        return_url: return_url.to_string(),
-        environment_id: "env-1".to_string(),
-        instance_id: "codex".to_string(),
-        flow_id: "flow-1".to_string(),
-    }
-}
-
-fn handoff_link(handoff: &Handoff) -> String {
-    let request = serde_json::json!({
-        "authorizationUrl": handoff.authorization_url,
-        "returnUrl": handoff.return_url,
-        "environmentId": handoff.environment_id,
-        "instanceId": handoff.instance_id,
-        "flowId": handoff.flow_id,
-    });
-    let mut url = Url::parse("not3code://auth/codex").unwrap();
-    url.query_pairs_mut()
-        .append_pair("request", &request.to_string());
-    url.to_string()
-}
-
 #[test]
 fn routes_each_known_host() {
     assert!(matches!(
@@ -53,11 +23,6 @@ fn routes_each_known_host() {
         classify("not3code://app/welcome?code=secret#agents:machine-id"),
         Ok(Link::Resume("/welcome#agents:machine-id".to_string()))
     );
-    let expected = handoff("https://app.t3.codes/settings/providers?instanceId=codex");
-    assert_eq!(
-        classify(&handoff_link(&expected)),
-        Ok(Link::CodexHandoff(expected))
-    );
 }
 
 #[test]
@@ -69,12 +34,8 @@ fn rejects_other_schemes_unknown_hosts_and_long_links() {
         "not3code://open".to_string(),
         "not3code://app/threads/x".to_string(),
         "not3code://app/welcome/../threads".to_string(),
-        "not3code://auth/other".to_string(),
-        handoff_link(&handoff("https://attacker.example/settings")),
-        handoff_link(&Handoff {
-            authorization_url: AUTHORIZE.replace("oaiapp_test", "someone"),
-            ..handoff("https://app.t3.codes/settings")
-        }),
+        "not3code://app.t3.codes/settings".to_string(),
+        "t3code-dev://app/settings".to_string(),
         format!("not3code://new?prompt={}", "x".repeat(MAX_LINK_BYTES)),
     ] {
         assert!(classify(&rejected).is_err(), "{rejected}");
@@ -89,17 +50,25 @@ fn the_return_check_matches_the_web_app() {
             Some("not3code://app/settings/providers?instanceId=work"),
         ),
         (
-            "http://127.0.0.1:3773/welcome?code=x#agents:m-1",
-            Some("http://127.0.0.1:3773/welcome#agents:m-1"),
-        ),
-        (
-            "https://app.t3.codes/settings#secret",
-            Some("https://app.t3.codes/settings"),
+            "not3code://app/welcome?code=x#agents:m-1",
+            Some("not3code://app/welcome#agents:m-1"),
         ),
         (
             "tauri://localhost/settings/providers?instanceId=w",
             Some("tauri://localhost/settings/providers?instanceId=w"),
         ),
+        (
+            "http://tauri.localhost/settings#secret",
+            Some("http://tauri.localhost/settings"),
+        ),
+        // Only this app's own origins: never upstream's hosted app, its dev scheme, a web page
+        // or a loopback server.
+        ("https://app.t3.codes/settings", None),
+        ("t3code-dev://app/settings", None),
+        ("t3code://app/settings", None),
+        ("http://127.0.0.1:3773/welcome", None),
+        ("http://localhost:1420/settings", None),
+        ("tauri://localhost:1/settings", None),
         ("not3code://attacker/welcome", None),
         ("https://attacker.example/welcome", None),
         ("http://user:pw@127.0.0.1/settings", None),
@@ -111,40 +80,6 @@ fn the_return_check_matches_the_web_app() {
             "{input}"
         );
     }
-}
-
-#[test]
-fn the_delivery_carries_the_callback_in_the_fragment_only() {
-    let handoff = handoff("https://app.t3.codes/welcome?x=1#agents:m-1");
-    let callback = format!("http://127.0.0.1:1455/auth/callback?code=abc&state={STATE}");
-    let delivered = Url::parse(&delivery_url(&handoff, &callback).unwrap()).unwrap();
-    assert_eq!(
-        delivered.origin().ascii_serialization(),
-        "https://app.t3.codes"
-    );
-    assert_eq!(delivered.path(), "/welcome");
-    assert_eq!(delivered.query(), None);
-    let fragment = delivered.fragment().unwrap();
-    let encoded = fragment.strip_prefix("codex-auth=").unwrap();
-    let decoded: serde_json::Value = serde_json::from_str(
-        &percent_encoding::percent_decode_str(encoded)
-            .decode_utf8()
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(
-        decoded,
-        serde_json::json!({
-            "environmentId": "env-1",
-            "instanceId": "codex",
-            "flowId": "flow-1",
-            "callbackUrl": callback,
-            "returnHash": "#agents:m-1",
-        })
-    );
-
-    let other = callback.replace(STATE, "other-state-0123456");
-    assert!(delivery_url(&handoff, &other).is_err());
 }
 
 #[test]
@@ -166,4 +101,21 @@ fn a_resumed_page_opens_on_the_webviews_own_origin() {
         let target = webview_target(&Url::parse(current).unwrap(), "/settings?instanceId=w");
         assert_eq!(target.map(String::from).as_deref(), Some(expected));
     }
+}
+
+#[test]
+fn a_chatgpt_sign_in_handoff_is_not_a_route() {
+    // Any web page can launch a deep link, so the shell runs no sign-in a link asks for: the
+    // fork's `auth/codex` handoff sent the OAuth code to the link's own return address.
+    let request = serde_json::json!({
+        "authorizationUrl": "https://auth.openai.com/api/accounts/authorize?response_type=code",
+        "returnUrl": "https://app.t3.codes/settings",
+        "environmentId": "env-1",
+        "instanceId": "codex",
+        "flowId": "flow-1",
+    });
+    let mut link = Url::parse("not3code://auth/codex").unwrap();
+    link.query_pairs_mut()
+        .append_pair("request", &request.to_string());
+    assert!(classify(link.as_str()).is_err());
 }
