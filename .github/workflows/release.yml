@@ -106,6 +106,15 @@ jobs:
       - name: Build Ferrum sidecar
         run: pnpm run ferrum:build --target ${{ matrix.target }} ${{ matrix.ferrum-args }}
 
+      # publish-npm ships the macOS and Windows sidecars; Linux npm packages use the musl builds.
+      - name: Upload Ferrum for npm
+        if: ${{ !contains(matrix.target, 'linux') }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: ferrum-npm-${{ matrix.target }}
+          path: src-tauri/binaries/ferrum-${{ matrix.target }}*
+          if-no-files-found: error
+
       - name: Download remote Ferrum digests
         uses: actions/download-artifact@v5
         with:
@@ -240,6 +249,69 @@ jobs:
           name: ferrum-sha256-${{ matrix.target }}
           path: ${{ matrix.target }}.sha256
           if-no-files-found: error
+
+      - name: Upload Ferrum for npm
+        uses: actions/upload-artifact@v5
+        with:
+          name: ferrum-npm-${{ matrix.target }}
+          path: ferrum-${{ matrix.target }}
+          if-no-files-found: error
+
+  # `npx @not3code/not3` runs Ferrum on any machine. scripts/assemble-npm.ts packs one
+  # @not3code/not3-<os>-<cpu> package per platform and the @not3code/not3 launcher; see
+  # docs/developer/npm-release.md. Publishing uses npm trusted publishing (OIDC), so each package
+  # needs a trusted publisher for this workflow on npmjs.com, and there is no NPM_TOKEN.
+  publish-npm:
+    needs: [publish-tauri, build-ferrum-remote]
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: Check npm version
+        run: |
+          need=11.5.1
+          have=$(npm --version)
+          if [ "$(printf '%s\n%s\n' "$need" "$have" | sort -V | head -n1)" != "$need" ]; then
+            npm install -g npm@11
+          fi
+          npm --version
+
+      - name: Download Ferrum binaries
+        uses: actions/download-artifact@v5
+        with:
+          pattern: ferrum-npm-*
+          merge-multiple: true
+          path: ferrum-npm
+
+      - name: Assemble npm packages
+        run: node scripts/assemble-npm.ts --binaries ferrum-npm --version "$TAG" --out npm-dist --pack
+
+      # Platform packages first and @not3code/not3 last, so the launcher never points at a missing
+      # binary. A version already on npm is skipped, so a rerun finishes what a failed run started.
+      - name: Publish to npm
+        run: |
+          version=$(jq -r .version npm-dist/packages.json)
+          dist_tag=$(jq -r .distTag npm-dist/packages.json)
+          while read -r name tarball; do
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "::notice::$name@$version is already on npm; skipping it."
+              continue
+            fi
+            if ! npm publish --provenance --access public --tag "$dist_tag" "./npm-dist/$tarball"; then
+              echo "::error::npm publish of $name failed. Check that $name exists on npm and has a trusted publisher for HernandoR/not3-rs release.yml (docs/developer/npm-release.md)."
+              exit 1
+            fi
+          done < <(jq -r '.packages[] | "\(.name) \(.tarball)"' npm-dist/packages.json)
 
   # The app offers an update only when latest.json states the database migration of the Ferrum
   # it bundles, and only up to the migration the running build is pinned to.
