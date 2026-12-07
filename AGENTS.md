@@ -35,6 +35,14 @@ This repository is a template with sensible defaults for building Tauri React ap
 10. **Documentation**: Update relevant `docs/developer/` files for new patterns
 11. **Removing files**: Always use `rm -f`
 
+### Ferrum: Fix in Our Fork First
+
+Ferrum (the server, pinned in `ferrum.pin.toml`) comes from our fork `HernandoR/Ferrum`; upstream is `ttulttul/Ferrum`.
+
+1. **Fix in the fork first.** Make the fix in the fork (branch from the pinned branch, `rust-1.100`), merge it there, and move the pin in `ferrum.pin.toml` to the merged commit.
+2. **Also offer it upstream.** Open a PR with the same fix against `ttulttul/Ferrum` `main`, so upstream can take the code.
+3. **Do not wait for upstream.** The app ships on our fork. An upstream PR that is pending, changed or refused does not block the fix, the pin or a release. When upstream merges an equivalent fix, take it in through the normal upstream merge into the fork.
+
 **CRITICAL:** Use Tauri v2 docs only. Always use modern Rust formatting: `format!("{variable}")`
 
 ## Architecture Patterns (CRITICAL)
