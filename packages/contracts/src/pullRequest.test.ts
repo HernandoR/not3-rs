@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  type PullRequestActivity,
   type PullRequestDetail,
   PullRequestListResult,
   PullRequestOperationError,
@@ -22,6 +23,15 @@ const decodeDetail = (value: unknown): PullRequestDetail => {
   const exit = decodeDetailExit({ _tag: "Success", value });
   if (!Exit.isSuccess(exit)) throw new Error("expected a successful exit");
   return exit.value as PullRequestDetail;
+};
+
+const decodeActivityExit = Schema.decodeUnknownSync(
+  Schema.toCodecJson(Rpc.exitSchema(WsRpcGroup.requests.get(WS_METHODS.pullRequestsActivity)!)),
+);
+const decodeActivity = (value: unknown): PullRequestActivity => {
+  const exit = decodeActivityExit({ _tag: "Success", value });
+  if (!Exit.isSuccess(exit)) throw new Error("expected a successful exit");
+  return exit.value as PullRequestActivity;
 };
 
 const LIST_RESULT: PullRequestListResult = {
@@ -176,4 +186,55 @@ describe("PullRequestOperationError", () => {
       expect(PullRequestOperationError.ast.annotations?.httpApiStatus).not.toBe(502);
     }),
   );
+});
+
+describe("PullRequestActivity", () => {
+  // Ferrum's activity reader sends comments without a `url` key; github.com PR reviews by
+  // apps such as Pullfrog reached the client this way and blanked the Activity tab.
+  it("decodes a comment that has no url key as having no link", () => {
+    const activity = decodeActivity({
+      comments: [
+        {
+          id: "PRR_1",
+          kind: "review",
+          author: { login: "pullfrog", name: null, avatarUrl: null },
+          body: "",
+          createdAt: "2026-12-07T05:13:28Z",
+          path: null,
+          reviewState: "APPROVED",
+        },
+        {
+          id: "IC_1",
+          kind: "issue-comment",
+          author: null,
+          body: "Looks good",
+          createdAt: "2026-12-07T05:14:00Z",
+          url: "https://github.com/o/r/pull/1#issuecomment-1",
+          path: null,
+          reviewState: null,
+        },
+      ],
+      commentCount: 2,
+      commentsTruncated: false,
+      reviewThreads: [
+        {
+          id: "PRRT_1",
+          path: "src/a.ts",
+          line: 3,
+          side: "right",
+          isResolved: false,
+          isOutdated: false,
+          comments: [
+            { id: "PRRC_1", author: null, body: "nit", createdAt: "2026-12-07T05:15:00Z" },
+          ],
+        },
+      ],
+      commits: [],
+    });
+    expect(activity.comments.map((comment) => comment.url)).toEqual([
+      null,
+      "https://github.com/o/r/pull/1#issuecomment-1",
+    ]);
+    expect(activity.reviewThreads[0]?.comments[0]?.url).toBeNull();
+  });
 });

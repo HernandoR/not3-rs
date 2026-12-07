@@ -146,6 +146,14 @@ export const PullRequestReaction = Schema.Struct({
 });
 export type PullRequestReaction = typeof PullRequestReaction.Type;
 
+/**
+ * A comment's web link. A server that leaves the key out (Ferrum's activity reader does) decodes
+ * as no link, so one comment without it does not fail the whole activity response.
+ */
+const CommentUrl = Schema.NullOr(Schema.String).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+);
+
 export const PullRequestCommentKind = Schema.Literals([
   "issue-comment",
   "review-comment",
@@ -160,7 +168,7 @@ export const PullRequestComment = Schema.Struct({
   body: Schema.String,
   createdAt: IsoDateTime,
   editedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
-  url: Schema.NullOr(Schema.String),
+  url: CommentUrl,
   path: Schema.NullOr(Schema.String),
   reviewState: Schema.NullOr(Schema.String),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
@@ -180,7 +188,7 @@ export const PullRequestThreadComment = Schema.Struct({
   body: Schema.String,
   createdAt: IsoDateTime,
   editedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
-  url: Schema.NullOr(Schema.String),
+  url: CommentUrl,
   /** The review that posted the comment, so a link to a review with no text finds its comments. */
   reviewUrl: Schema.optional(Schema.NullOr(Schema.String)),
   reactions: Schema.optional(Schema.Array(PullRequestReaction)),
