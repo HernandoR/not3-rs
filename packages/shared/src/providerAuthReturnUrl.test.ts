@@ -3,17 +3,14 @@ import { URL_SCHEME } from "./brand.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
 describe("provider auth return destinations", () => {
-  it.each([URL_SCHEME, "t3code-dev"])(
-    "returns to %s Welcome and the selected settings instance",
-    (scheme) => {
-      expect(providerAuthReturnUrl(`${scheme}://app/welcome?code=secret#agents:machine-id`)).toBe(
-        `${scheme}://app/welcome#agents:machine-id`,
-      );
-      expect(
-        providerAuthReturnUrl(`${scheme}://app/settings/providers?instanceId=work&code=secret`),
-      ).toBe(`${scheme}://app/settings/providers?instanceId=work`);
-    },
-  );
+  it("returns to Welcome and the selected settings instance over the deep-link origin", () => {
+    expect(providerAuthReturnUrl(`${URL_SCHEME}://app/welcome?code=secret#agents:machine-id`)).toBe(
+      `${URL_SCHEME}://app/welcome#agents:machine-id`,
+    );
+    expect(
+      providerAuthReturnUrl(`${URL_SCHEME}://app/settings/providers?instanceId=work&code=secret`),
+    ).toBe(`${URL_SCHEME}://app/settings/providers?instanceId=work`);
+  });
   it.each(["tauri://localhost", "http://tauri.localhost"])(
     "returns to the desktop app's own page at %s",
     (origin) => {
@@ -33,5 +30,10 @@ describe("provider auth return destinations", () => {
     "t3code://attacker/welcome",
     "t3code://app/welcome/../evil",
     "https://attacker.example/welcome",
+    // Upstream's hosted app, its dev scheme, and loopback web servers are not this app.
+    "https://app.t3.codes/settings",
+    "t3code-dev://app/settings",
+    "http://127.0.0.1:3773/welcome",
+    "http://localhost:5733/settings",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());
 });

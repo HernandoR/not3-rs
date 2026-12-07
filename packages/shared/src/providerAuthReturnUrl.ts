@@ -1,22 +1,19 @@
 import { URL_SCHEME } from "./brand.ts";
-import { isLoopbackHost } from "./preview.ts";
 
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
   if (!value) return undefined;
   try {
     const url = new URL(value);
-    // The deep-link origin, or the Tauri webview's own origin (`http://tauri.localhost` on Windows).
+    // Only this app's own origins: the deep-link origin, or the Tauri webview's own origin
+    // (`http://tauri.localhost` on Windows). Mirrors `provider_auth_return_url` in src-tauri.
     const desktop =
-      ([`${URL_SCHEME}:`, "t3code-dev:"].includes(url.protocol) && url.host === "app") ||
+      (url.protocol === `${URL_SCHEME}:` && url.host === "app") ||
       (url.protocol === "tauri:" && url.host === "localhost") ||
       (url.protocol === "http:" && url.host === "tauri.localhost");
-    const web =
-      ["http:", "https:"].includes(url.protocol) &&
-      (isLoopbackHost(url.hostname) || url.origin === "https://app.t3.codes");
     if (
       url.username ||
       url.password ||
-      (!desktop && !web) ||
+      !desktop ||
       (url.pathname !== "/welcome" &&
         url.pathname !== "/settings" &&
         !url.pathname.startsWith("/settings/"))

@@ -126,13 +126,17 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   neither logs nor keeps it.
 - Links are routed by host: `open` to the folder-open queue, `new`, `threads` and `pair` to the
   webview's link queue (both wait until the webview says it listens, so cold-start links from
-  `get_current()` arrive after it loads), `auth/codex` to a hosted web sign-in handoff, and
-  `app/settings…` or `app/welcome…` to the main window. A link with another scheme or host, or
-  over 8 KB, is dropped and logged by its reason only.
-- A handoff (`auth/codex?request=…`) runs the same listener; the browser is then sent with a
-  303 to the hosted web app's return address, with the callback in the fragment.
+  `get_current()` arrive after it loads), and `app/settings…` or `app/welcome…` to the main
+  window. A link with another scheme or host, or over 8 KB, is dropped and logged by its reason
+  only.
+- There is no `auth` route. The fork's `auth/codex?request=…` handoff ran the ChatGPT sign-in
+  for whatever page launched the link and sent the OAuth code to the link's return address, so
+  any web page could aim a user's code at `app.t3.codes`. Not3 has no hosted web app, so the
+  route, its 303 redirect and the UI's "use desktop for automatic return" link were removed.
 - An `app/…` link opens the page on the webview's own origin (`tauri://localhost`, or
-  `http://tauri.localhost` on Windows). The UI's return check accepts those origins.
+  `http://tauri.localhost` on Windows). The return check (`provider_auth_return_url`, mirrored
+  by `providerAuthReturnUrl`) accepts only this app's origins: `not3code://app`,
+  `tauri://localhost` and `http://tauri.localhost`.
 
 ## Preview browser
 
