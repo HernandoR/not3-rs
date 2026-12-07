@@ -132,9 +132,6 @@ pub fn codex_callback_url(value: &str, request: &AuthorizationRequest) -> Result
     Ok(callback.to_string())
 }
 
-/// Turns the callback URL into the address the browser is sent on to, for a handoff.
-pub type Destination<'a> = &'a dyn Fn(&str) -> Result<String, String>;
-
 /// Reads the request head; `None` when it is not one.
 fn read_request_target(stream: &mut TcpStream) -> Option<(String, String)> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
@@ -168,30 +165,17 @@ fn respond(stream: &mut TcpStream, status: &str, headers: &[(&str, &str)], body:
 }
 
 /// Answers one browser request; the callback URL when it is this sign-in's.
-fn answer(
-    mut stream: TcpStream,
-    request: &AuthorizationRequest,
-    destination: Option<Destination<'_>>,
-) -> Option<String> {
+fn answer(mut stream: TcpStream, request: &AuthorizationRequest) -> Option<String> {
     let _ = stream.set_nonblocking(false);
     let accepted = read_request_target(&mut stream).and_then(|(method, target)| {
         if method != "GET" {
             return None;
         }
         let url = request.redirect_uri.join(&target).ok()?;
-        let callback = codex_callback_url(url.as_str(), request).ok()?;
-        let location = match destination {
-            Some(destination) => Some(destination(&callback).ok()?),
-            None => None,
-        };
-        Some((callback, location))
+        codex_callback_url(url.as_str(), request).ok()
     });
     match accepted {
-        Some((callback, Some(location))) => {
-            respond(&mut stream, "303 See Other", &[("location", &location)], "");
-            Some(callback)
-        }
-        Some((callback, None)) => {
+        Some(callback) => {
             respond(
                 &mut stream,
                 "200 OK",
@@ -245,7 +229,6 @@ impl ProviderAuthCallbacks {
         &self,
         request: &AuthorizationRequest,
         open_browser: &dyn Fn(&str) -> bool,
-        destination: Option<Destination<'_>>,
         timeout: Duration,
     ) -> Result<String, String> {
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -281,7 +264,7 @@ impl ProviderAuthCallbacks {
             }
             match listener.accept() {
                 Ok((stream, _)) => {
-                    if let Some(callback) = answer(stream, request, destination) {
+                    if let Some(callback) = answer(stream, request) {
                         return Ok(callback);
                     }
                     log::info!("Dropped a sign-in callback that belongs to no open sign-in");
@@ -320,7 +303,6 @@ pub async fn receive_provider_auth_callback(
         let callback = app.state::<ProviderAuthCallbacks>().receive(
             &request,
             &|url| open_browser(&app, url),
-            None,
             CALLBACK_TIMEOUT,
         );
         crate::commands::window::reveal_main_window(&app);
