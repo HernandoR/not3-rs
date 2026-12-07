@@ -6,7 +6,6 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { IssueTemplateList } from "@t3tools/contracts";
-import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubQuota from "./GitHubQuota.ts";
@@ -164,11 +163,6 @@ function transport(httpClient: HttpClient.HttpClient) {
               source: "gh" as const,
               fingerprint: "test",
             }),
-        }),
-        Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({
-          enabled: false,
-          token: () => Effect.succeedNone,
-          invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, httpClient),
       ),

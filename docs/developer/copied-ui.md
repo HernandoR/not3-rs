@@ -45,7 +45,7 @@ Everything the app calls itself lives in `packages/shared/src/brand.ts`: `BRAND_
 - The 10 catalogs in `apps/web/src/i18n/translations` were migrated once: each brand message got
   its new key, and its translations had the brand replaced with `{brand}`.
 - Not brand, and left as they are: the `@t3tools/*` package scope, `T3CODE_*` environment
-  variables, the "T3 Chat" and "T3 Connect" product names, the "T3 Code for GitHub" app,
+  variables, the "T3 Chat" and "T3 Connect" product names,
   `t3code:*` storage keys, translator `$context` notes, and the `t3code://pair` pairing link.
 - Strings that the server or the wire protocol owns stay unbranded: `packages/contracts`
   (which cannot import `packages/shared`), `packages/*/src/server`, and the shared modules
@@ -65,6 +65,11 @@ The app has no hosted relay (T3 Connect), no Clerk sign-in and no product teleme
 - Settings: the T3 Connect rows and their search entries, the Guest links Labs row, the
   privacy-policy row, and the webhook "held while offline" note.
 - Welcome page: the phone setup section and the usage-data notice.
+- GitHub app sign-in: upstream's "T3 Code for GitHub" app. The GitHub definition declares no
+  `appSignIn`, the `github_app_client_id` feature flag is gone, and so are the GitHub app server
+  modules, the settings sign-in card, the app-access notice and the install toast. The generic
+  `appSignIn` types and sign-in RPCs stay in `source-control-core` and `contracts`, unused, for a
+  future owner-registered app.
 - Runtime: the relay trace exporter. `client-runtime` still requires a relay client, so
   `apps/web/src/cloud/managedRelayLayer.ts` provides its disabled one (no relay URL).
 
