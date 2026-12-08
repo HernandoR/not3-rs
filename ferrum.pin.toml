@@ -3,10 +3,12 @@
 # rust-toolchain.toml, and the statev2 ledger at migration 121, so it opens homes that T3 Code
 # builds after v0.1.13 migrated, and HernandoR/Ferrum#1 (bundled triage playbook and model
 # manifest only, nothing fetched from upstream), and HernandoR/Ferrum#2 (commit messages and pull
-# request descriptions drafted with the provider selected in settings). Move the pin by merging
+# request descriptions drafted with the provider selected in settings), and HernandoR/Ferrum#3
+# (linked pull request snapshots reread on panel open, PR detail and every 5 minutes, with one
+# GitHub rate limiter; also offered upstream as ttulttul/Ferrum#489). Move the pin by merging
 # upstream into the fork, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "cfe58c4ca1b0de583ff79156a77d33e81b8265e9"
+commit = "997e55686bf862a29ef41745133fe022a37a788f"
 contract = "0.1.13"
 database_migration = 121
 
