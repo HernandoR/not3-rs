@@ -479,6 +479,11 @@ impl Session {
             "ServerAliveInterval=15",
             "-o",
             "ServerAliveCountMax=3",
+            // The server's WebSocket replies are uncompressed JSON. On a slow link (a dev pod
+            // across a VPN: ~190 ms RTT, ~50 KB/s), a reconnect burst of snapshots queues for
+            // tens of seconds in the tunnel; zlib cuts that JSON several times over.
+            "-o",
+            "Compression=yes",
         ]
         .map(String::from)
         .to_vec();
