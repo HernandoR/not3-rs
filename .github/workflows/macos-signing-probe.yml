@@ -48,10 +48,11 @@ jobs:
             exit 1
           fi
 
-          # Fail here, not halfway through the bundle, when codesign cannot use the identity.
+          # Fail here, not halfway through the bundle, when codesign cannot use the identity. No
+          # --keychain: Tauri signs the same way, finding the identity through the search list.
           probe="$RUNNER_TEMP/codesign-probe"
           cp /usr/bin/true "$probe"
-          codesign --force --options runtime -s "$identity" --keychain "$keychain" "$probe"
+          codesign --force --options runtime -s "$identity" "$probe"
           codesign --verify --verbose "$probe"
           codesign -d -r- "$probe"
           rm -f "$probe"
