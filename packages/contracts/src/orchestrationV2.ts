@@ -1633,7 +1633,7 @@ export const OrchestrationV2CheckpointFileTotals = Schema.Struct({
 });
 export type OrchestrationV2CheckpointFileTotals = typeof OrchestrationV2CheckpointFileTotals.Type;
 
-export const OrchestrationV2Checkpoint = Schema.Struct({
+const OrchestrationV2CheckpointFields = {
   id: CheckpointId,
   threadId: ThreadId,
   scopeId: CheckpointScopeId,
@@ -1642,12 +1642,23 @@ export const OrchestrationV2Checkpoint = Schema.Struct({
   parentCheckpointId: Schema.NullOr(CheckpointId),
   ordinalWithinScope: NonNegativeInt,
   appRunOrdinal: Schema.NullOr(PositiveInt),
-  ref: CheckpointRef,
+  // Empty only on a checkpoint that was never captured: older Ferrum servers send `""` for a
+  // thread whose folder is no Git repository, such as a "No project" thread's scratch folder.
+  ref: Schema.Union([CheckpointRef, Schema.Literal("")]),
   status: Schema.Literals(["ready", "missing", "error", "stale"]),
   files: Schema.Array(OrchestrationV2CheckpointFileSummary),
   filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+};
+
+const checkpointRefMatchesStatus = Schema.makeFilter(
+  (checkpoint: { readonly ref: string; readonly status: string }) =>
+    checkpoint.ref !== "" || checkpoint.status === "missing",
+);
+
+export const OrchestrationV2Checkpoint = Schema.Struct({
+  ...OrchestrationV2CheckpointFields,
   capturedAt: Schema.DateTimeUtc,
-});
+}).check(checkpointRefMatchesStatus);
 export type OrchestrationV2Checkpoint = typeof OrchestrationV2Checkpoint.Type;
 
 /**
@@ -2797,10 +2808,10 @@ export const OrchestrationV2ConversationMessageJson = OrchestrationV2Conversatio
 export type OrchestrationV2ConversationMessageJson =
   typeof OrchestrationV2ConversationMessageJson.Type;
 
-export const OrchestrationV2CheckpointJson = OrchestrationV2Checkpoint.mapFields((fields) => ({
-  ...fields,
+export const OrchestrationV2CheckpointJson = Schema.Struct({
+  ...OrchestrationV2CheckpointFields,
   capturedAt: Schema.DateTimeUtcFromString,
-}));
+}).check(checkpointRefMatchesStatus);
 export type OrchestrationV2CheckpointJson = typeof OrchestrationV2CheckpointJson.Type;
 
 export const OrchestrationV2CheckpointRollbackRequestJson =
