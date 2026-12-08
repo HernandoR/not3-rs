@@ -87,6 +87,72 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD='...'
 pnpm tauri build --config "{\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"$(cat ~/.tauri/not3code.key.pub)\"}}}"
 ```
 
+## macOS code signing
+
+`tauri.conf.json` sets `"signingIdentity": "-"`: an ad-hoc signature. That keeps local builds
+and forks building with no certificate, but an ad-hoc signature is only a hash of the build. Each
+release is then a different app to macOS:
+
+- Keychain trusts an app by its code identity, so after every update the app asks for the login
+  password before it can read the credentials it saved (`src-tauri/src/credentials.rs`).
+- Launch Services and the Dock can treat the update as a new app and show a second tile.
+
+The release workflow fixes this by signing every macOS build with the same certificate. A
+self-signed certificate is enough: the code identity becomes "bundle ID + this certificate",
+which stays the same across releases. It needs no Apple Developer Program membership. It does not
+notarize, so Gatekeeper still warns on the first launch of a download (System Settings → Privacy
+& Security → Open Anyway).
+
+The step "Import macOS signing certificate" imports the certificate into a temporary keychain,
+trusts it for code signing, checks that `codesign` can use it, and sets `APPLE_SIGNING_IDENTITY`
+to its SHA-1. Tauri prefers that variable over `signingIdentity` in the config. Tauri's own
+`APPLE_CERTIFICATE` import is not used, because it only finds Apple-issued certificates
+("Developer ID Application: ..." and similar). Without the secrets, the step warns and the build
+stays ad-hoc signed.
+
+### Certificate: what the repository owner sets up
+
+1. Run, signed in to 1Password (`op`) and GitHub (`gh`):
+
+   ```bash
+   scripts/macos-signing-cert.sh
+   ```
+
+   The first run creates the self-signed certificate ("Not3 Code Self-Signed", ten years) and
+   stores the `.p12`, its generated password and the public certificate in the 1Password item
+   "Not3 Code macOS signing certificate" (vault `Private`; change with `OP_VAULT` and
+   `OP_ITEM_TITLE`). It then sets the repository secrets `MACOS_SIGNING_CERTIFICATE` (the `.p12`,
+   base64) and `MACOS_SIGNING_CERTIFICATE_PASSWORD` from that item. The key is written only to a
+   temporary directory, deleted on exit.
+
+2. Later runs find the item and only set the secrets again, for example after a secret was
+   deleted. The script never replaces the certificate: a new certificate is a new code identity,
+   and every user re-authorizes Keychain once more. Keep the 1Password item.
+
+3. Check a release: `codesign -dv --verbose=4 "/Applications/Not3 Code.app"` shows
+   `Authority=Not3 Code Self-Signed` instead of `Signature=adhoc`. The first signed release asks
+   for Keychain access once more (choose "Always Allow"); later releases do not.
+
+Moving to an Apple Developer ID later (notarized, no Gatekeeper warning) changes the code
+identity once more. Use Tauri's `APPLE_CERTIFICATE`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`,
+`APPLE_PASSWORD` and `APPLE_TEAM_ID` for that, and remove this step.
+
+### Installing over the Electron app
+
+The Electron app (`Not3 Code (Beta).app`) and this app have the same bundle ID,
+`io.github.hernandor.not3code`, but different bundle names, so copying this app to Applications
+does not replace the Electron one. With both installed, plus disk images left mounted from earlier
+installs, Launch Services has several bundles for one ID and the Dock attaches to the wrong one.
+The release notes tell users to remove the Electron app and eject the disk image. To clean up a
+Mac that already has duplicates:
+
+```bash
+for v in /Volumes/Not3\ Code*; do hdiutil detach "$v"; done
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+  -kill -r -domain local -domain system -domain user
+killall Dock
+```
+
 ## The update feed and the database migration
 
 `tauri-action` merges each platform's entry into the release's `latest.json`. A last job,
@@ -153,3 +219,5 @@ Check the draft release, then publish it. `releases/latest` only follows publish
 | Updates "unavailable" in the app      | The app was built without the public key, or is a development build     |
 | "does not state its database migration" | `latest.json` lacks `ferrumMigration`: the `updater-feed` job failed    |
 | Signature error on download           | The public key in the app does not match the key that signed the release |
+| macOS asks for the Keychain password after every update | The build is ad-hoc signed: `MACOS_SIGNING_CERTIFICATE` is not set |
+| A second Dock tile after an update    | The Electron app or a mounted disk image shares the bundle ID; see "Installing over the Electron app" |
