@@ -14,6 +14,7 @@ import {
 import {
   latestProviderTurnForAttempt,
   OrchestrationV2CheckpointFileSummary,
+  OrchestrationV2CheckpointJson,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -743,5 +744,30 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "agent", creationSource: "server" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("OrchestrationV2CheckpointJson", () => {
+  const checkpoint = (ref: string, status: string) => ({
+    id: "checkpoint:scope:s:name:0",
+    threadId: "t1",
+    scopeId: "checkpoint-scope:thread:t1:name:root",
+    runId: null,
+    nodeId: "node:run:r1:root",
+    parentCheckpointId: null,
+    ordinalWithinScope: 0,
+    appRunOrdinal: null,
+    ref,
+    status,
+    files: [],
+    capturedAt: "2026-12-08T11:46:57.970Z",
+  });
+  const decode = Schema.decodeUnknownExit(OrchestrationV2CheckpointJson);
+
+  it("accepts an empty ref only on a checkpoint that was never captured", () => {
+    // A "No project" thread's scratch folder is no Git repository, so nothing is captured.
+    expect(decode(checkpoint("", "missing"))._tag).toBe("Success");
+    expect(decode(checkpoint("", "ready"))._tag).toBe("Failure");
+    expect(decode(checkpoint("refs/t3/x/ordinal/0", "ready"))._tag).toBe("Success");
   });
 });

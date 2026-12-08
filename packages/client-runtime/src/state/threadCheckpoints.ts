@@ -16,7 +16,8 @@ export interface ThreadCheckpointSummary {
   readonly scopeId?: CheckpointScopeId;
   readonly runId: RunId;
   readonly checkpointTurnCount: number;
-  readonly checkpointRef: CheckpointRef;
+  /** Empty when the checkpoint was never captured (status "missing"). */
+  readonly checkpointRef: CheckpointRef | "";
   readonly status: "ready" | "missing" | "error" | "stale";
   /** A prefix of the changed files when `filesTotal` is set; see `changedFileTotals`. */
   readonly files: ReadonlyArray<{
