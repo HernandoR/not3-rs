@@ -641,6 +641,12 @@ export const PullRequestInvalidateInput = Schema.Struct({
 });
 export type PullRequestInvalidateInput = typeof PullRequestInvalidateInput.Type;
 
+/** Rereads the pull requests linked to one thread, as its linked-items panel opens. */
+export const PullRequestRefreshThreadLinksInput = Schema.Struct({
+  threadId: ThreadId,
+});
+export type PullRequestRefreshThreadLinksInput = typeof PullRequestRefreshThreadLinksInput.Type;
+
 export const PullRequestReportStateInput = Schema.Struct({
   reference: PullRequestRef,
   state: PullRequestState,
