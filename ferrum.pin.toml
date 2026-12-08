@@ -5,10 +5,12 @@
 # manifest only, nothing fetched from upstream), and HernandoR/Ferrum#2 (commit messages and pull
 # request descriptions drafted with the provider selected in settings), and HernandoR/Ferrum#3
 # (linked pull request snapshots reread on panel open, PR detail and every 5 minutes, with one
-# GitHub rate limiter; also offered upstream as ttulttul/Ferrum#489). Move the pin by merging
+# GitHub rate limiter; also offered upstream as ttulttul/Ferrum#489), and HernandoR/Ferrum#4
+# (a checkpoint never captured, as in a "No project" thread's scratch folder, sends the
+# reference's ref name instead of an empty ref). Move the pin by merging
 # upstream into the fork, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "997e55686bf862a29ef41745133fe022a37a788f"
+commit = "5ba6f8e0a286935ac3218421a98f90a39b0ec683"
 contract = "0.1.13"
 database_migration = 121
 
