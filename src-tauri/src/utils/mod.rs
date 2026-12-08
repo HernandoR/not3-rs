@@ -20,11 +20,28 @@ pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
+/// A free loopback port that no other test in this process is given.
+///
+/// The ports lie below the ephemeral range (32768 and up on Linux, 49152 and up on macOS and
+/// Windows), so the OS never hands them to a `bind(:0)` or an outgoing connection. They are
+/// [`STRIDE`] apart, because the sidecar moves up from a taken preferred port and must not land
+/// on another test's port. Test processes start at scattered places, since sidecar tests run
+/// child test processes whose PIDs are close to the parent's.
 #[cfg(test)]
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::sync::atomic::{AtomicU32, Ordering};
+    const FIRST: u32 = 20_000;
+    const STRIDE: u32 = 16;
+    const SLOTS: u32 = (32_000 - FIRST) / STRIDE;
+    static NEXT: std::sync::OnceLock<AtomicU32> = std::sync::OnceLock::new();
+    let next =
+        NEXT.get_or_init(|| AtomicU32::new(std::process::id().wrapping_mul(2_654_435_761) % SLOTS));
+    for _ in 0..SLOTS {
+        let slot = next.fetch_add(1, Ordering::Relaxed) % SLOTS;
+        let port = (FIRST + slot * STRIDE) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+    panic!("no free loopback port from {FIRST} on");
 }

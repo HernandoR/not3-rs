@@ -23,6 +23,37 @@ fn wait_until_listening(bound: &mpsc::Receiver<()>) {
         .expect("the sign-in never bound its port");
 }
 
+/// How long a test keeps trying a port that was just freed. Linux sometimes refuses a bind for
+/// a few microseconds after a connection to the port closed, while other tests run.
+const REBIND_FOR: Duration = Duration::from_secs(1);
+
+/// Binds `port`, retrying while it is briefly reported in use.
+fn bind_again(port: u16) {
+    let deadline = Instant::now() + REBIND_FOR;
+    while let Err(error) = TcpListener::bind(("127.0.0.1", port)) {
+        assert!(Instant::now() < deadline, "the port is free again: {error}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Runs a sign-in, starting it again while its port is briefly reported in use.
+fn receive(
+    callbacks: &ProviderAuthCallbacks,
+    request: &AuthorizationRequest,
+    open_browser: &dyn Fn(&str) -> bool,
+    timeout: Duration,
+) -> Result<String, String> {
+    let deadline = Instant::now() + REBIND_FOR;
+    loop {
+        match callbacks.receive(request, open_browser, timeout) {
+            Err(error) if error.contains("in use") && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
 /// Sends one raw request to the bound listener; the status and the whole response.
 fn send(port: u16, request_line: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("the listener accepts");
@@ -77,7 +108,8 @@ fn delivers_the_matching_callback_and_drops_others() {
         let (callbacks, opened, request) =
             (Arc::clone(&callbacks), Arc::clone(&opened), request.clone());
         std::thread::spawn(move || {
-            callbacks.receive(
+            receive(
+                &callbacks,
                 &request,
                 &|url| {
                     opened.lock().unwrap().push(url.to_string());
@@ -124,7 +156,7 @@ fn delivers_the_matching_callback_and_drops_others() {
         format!("http://127.0.0.1:{port}/auth/callback?code=abc&state={STATE}")
     );
     assert_eq!(*opened.lock().unwrap(), [request.authorization_url]);
-    TcpListener::bind(("127.0.0.1", port)).expect("the port is free again");
+    bind_again(port);
 }
 
 #[test]
@@ -136,7 +168,12 @@ fn a_cancelled_or_expired_sign_in_fails_and_frees_its_port() {
     let flow = {
         let (callbacks, request) = (Arc::clone(&callbacks), request.clone());
         std::thread::spawn(move || {
-            callbacks.receive(&request, &|_| listening.send(()).is_ok(), CALLBACK_TIMEOUT)
+            receive(
+                &callbacks,
+                &request,
+                &|_| listening.send(()).is_ok(),
+                CALLBACK_TIMEOUT,
+            )
         })
     };
     wait_until_listening(&bound);
@@ -146,11 +183,11 @@ fn a_cancelled_or_expired_sign_in_fails_and_frees_its_port() {
 
     callbacks.cancel(STATE);
     assert!(flow.join().unwrap().unwrap_err().contains("cancelled"));
-    TcpListener::bind(("127.0.0.1", port)).expect("the port is free again");
+    bind_again(port);
 
-    let expired = callbacks.receive(&request, &|_| true, Duration::from_millis(200));
+    let expired = receive(&callbacks, &request, &|_| true, Duration::from_millis(200));
     assert!(expired.unwrap_err().contains("expired"));
-    let unopened = callbacks.receive(&request, &|_| false, CALLBACK_TIMEOUT);
+    let unopened = receive(&callbacks, &request, &|_| false, CALLBACK_TIMEOUT);
     assert!(unopened.unwrap_err().contains("browser"));
 }
 
