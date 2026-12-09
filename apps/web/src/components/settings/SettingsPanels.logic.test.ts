@@ -1,4 +1,5 @@
-import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts";
+import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import { describe, expect, it } from "vite-plus/test";
 import {
@@ -10,6 +11,7 @@ import {
   editAutoSettleDaysField,
   failAutoSettleDaysField,
   getChangedBrowserSettingLabels,
+  backgroundActivityOverrideSettings,
   hasChangedBackgroundActivitySettings,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
@@ -33,6 +35,51 @@ describe("background activity settings restore", () => {
       }),
     ).toBe(true);
     expect(hasChangedBackgroundActivitySettings(DEFAULT_UNIFIED_SETTINGS)).toBe(false);
+  });
+
+  it("commits a linked pull request refresh override as a custom profile", () => {
+    const resolved = resolveServerBackgroundActivitySettings(DEFAULT_SERVER_SETTINGS);
+    const next = backgroundActivityOverrideSettings(
+      DEFAULT_SERVER_SETTINGS.backgroundActivity,
+      resolved,
+      { linkedPullRequestRefreshInterval: Duration.seconds(0) },
+    );
+    expect(next.backgroundActivity.profile).toBe("custom");
+    expect(next.backgroundActivity.baseProfile).toBe("balanced");
+    expect(next.backgroundActivity.overrides.linkedPullRequestRefreshInterval).toEqual(
+      Duration.seconds(0),
+    );
+  });
+
+  it("keeps the other interval override when one is edited", () => {
+    const base = {
+      schemaVersion: 1 as const,
+      profile: "custom" as const,
+      baseProfile: "balanced" as const,
+    };
+    const settings = (overrides: Record<string, Duration.Duration>) => {
+      const backgroundActivity = { ...base, overrides };
+      const server = { ...DEFAULT_SERVER_SETTINGS, backgroundActivity };
+      return { backgroundActivity, resolved: resolveServerBackgroundActivitySettings(server) };
+    };
+
+    const withPr = settings({ linkedPullRequestRefreshInterval: Duration.minutes(9) });
+    const afterGitEdit = backgroundActivityOverrideSettings(
+      withPr.backgroundActivity,
+      withPr.resolved,
+      { automaticGitFetchInterval: Duration.seconds(45) },
+    ).backgroundActivity.overrides;
+    expect(afterGitEdit.linkedPullRequestRefreshInterval).toEqual(Duration.minutes(9));
+    expect(afterGitEdit.automaticGitFetchInterval).toEqual(Duration.seconds(45));
+
+    const withGit = settings({ automaticGitFetchInterval: Duration.seconds(45) });
+    const afterPrEdit = backgroundActivityOverrideSettings(
+      withGit.backgroundActivity,
+      withGit.resolved,
+      { linkedPullRequestRefreshInterval: Duration.minutes(9) },
+    ).backgroundActivity.overrides;
+    expect(afterPrEdit.automaticGitFetchInterval).toEqual(Duration.seconds(45));
+    expect(afterPrEdit.linkedPullRequestRefreshInterval).toEqual(Duration.minutes(9));
   });
 
   it("preserves advanced overrides when the shared policy changes", () => {

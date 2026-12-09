@@ -193,6 +193,7 @@ export function resolveBackgroundActivityProfileOption(
     overrides: {
       automaticGitFetchInterval: resolved.automaticGitFetchInterval,
       providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
+      linkedPullRequestRefreshInterval: resolved.linkedPullRequestRefreshInterval,
       hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
       hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
       pauseWhenHostLocked: resolved.pauseWhenHostLocked,
@@ -263,6 +264,7 @@ export function backgroundActivityOverrideSettings(
   const nextOverrides: BackgroundActivityOverridePatch = {
     automaticGitFetchInterval: resolved.automaticGitFetchInterval,
     providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
+    linkedPullRequestRefreshInterval: resolved.linkedPullRequestRefreshInterval,
     hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
     hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
     pauseWhenHostLocked: resolved.pauseWhenHostLocked,
