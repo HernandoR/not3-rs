@@ -882,7 +882,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
     searchTerms: [
       msg(
-        "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
+        "balanced performance battery saver advanced git fetch provider health refresh linked pull request refresh host power monitor idle policy",
       ),
     ],
   },

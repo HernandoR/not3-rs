@@ -13,7 +13,11 @@ import {
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveServerBackgroundActivitySettings } from "./backgroundActivitySettings.ts";
+import {
+  normalizeBackgroundActivitySettings,
+  resolveBackgroundActivitySettings,
+  resolveServerBackgroundActivitySettings,
+} from "./backgroundActivitySettings.ts";
 import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
@@ -903,6 +907,89 @@ describe("serverSettings helpers", () => {
         providerHealthRefreshInterval: Duration.minutes(4),
       },
     });
+  });
+});
+
+describe("linked pull request refresh interval", () => {
+  it("follows the profile preset and ignores overrides outside the custom profile", () => {
+    const refresh = (profile: "performance" | "balanced" | "battery-saver") =>
+      Duration.toMillis(
+        resolveBackgroundActivitySettings({ schemaVersion: 1, profile, overrides: {} })
+          .linkedPullRequestRefreshInterval,
+      );
+    expect(refresh("performance")).toBeLessThan(refresh("balanced"));
+    expect(refresh("balanced")).toBeLessThan(refresh("battery-saver"));
+
+    const ignored = resolveBackgroundActivitySettings({
+      schemaVersion: 1,
+      profile: "performance",
+      overrides: { linkedPullRequestRefreshInterval: Duration.minutes(9) },
+    });
+    expect(Duration.toMillis(ignored.linkedPullRequestRefreshInterval)).toBe(
+      refresh("performance"),
+    );
+  });
+
+  it("applies a custom override, including 0 for off", () => {
+    for (const interval of [Duration.minutes(9), Duration.seconds(0)]) {
+      const resolved = resolveBackgroundActivitySettings({
+        schemaVersion: 1,
+        profile: "custom",
+        baseProfile: "balanced",
+        overrides: { linkedPullRequestRefreshInterval: interval },
+      });
+      expect(Duration.toMillis(resolved.linkedPullRequestRefreshInterval)).toBe(
+        Duration.toMillis(interval),
+      );
+    }
+  });
+
+  it("keeps a differing override and normalizes back to the preset when equal", () => {
+    const differing = normalizeBackgroundActivitySettings({
+      schemaVersion: 1,
+      profile: "custom",
+      baseProfile: "balanced",
+      overrides: { linkedPullRequestRefreshInterval: Duration.minutes(9) },
+    });
+    expect(differing).toEqual({
+      schemaVersion: 1,
+      profile: "custom",
+      baseProfile: "balanced",
+      overrides: { linkedPullRequestRefreshInterval: Duration.minutes(9) },
+    });
+
+    const balancedValue = resolveBackgroundActivitySettings({
+      schemaVersion: 1,
+      profile: "balanced",
+      overrides: {},
+    }).linkedPullRequestRefreshInterval;
+    expect(
+      normalizeBackgroundActivitySettings({
+        schemaVersion: 1,
+        profile: "custom",
+        baseProfile: "balanced",
+        overrides: { linkedPullRequestRefreshInterval: balancedValue },
+      }),
+    ).toEqual({ schemaVersion: 1, profile: "balanced", overrides: {} });
+  });
+
+  it("survives a settings patch with the override", () => {
+    const next = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      backgroundActivity: {
+        schemaVersion: 1,
+        profile: "custom",
+        baseProfile: "balanced",
+        overrides: { linkedPullRequestRefreshInterval: Duration.seconds(0) },
+      },
+    });
+    expect(next.backgroundActivity.overrides.linkedPullRequestRefreshInterval).toEqual(
+      Duration.seconds(0),
+    );
+    expect(
+      Duration.toMillis(
+        resolveServerBackgroundActivitySettings(next).linkedPullRequestRefreshInterval,
+      ),
+    ).toBe(0);
   });
 });
 
