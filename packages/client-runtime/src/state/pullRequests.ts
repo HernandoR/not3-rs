@@ -1580,16 +1580,6 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
     }),
-    /** Asks the server to reread the pull requests linked to one thread; it answers at once. */
-    refreshThreadLinks: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:pull-requests:refresh-thread-links",
-      tag: WS_METHODS.pullRequestsRefreshThreadLinks,
-      scheduler: commandScheduler,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.threadId]),
-      },
-    }),
     /**
      * A separate request rather than a flag on a read, so only a person's refresh spends
      * host requests while every silent re-read shares the cache.
