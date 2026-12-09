@@ -3,7 +3,6 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -24,36 +23,53 @@ class OxlintFixtureFailure extends Schema.TaggedError<OxlintFixtureFailure>()(
     stdout: Schema.String,
     stderr: Schema.String,
   },
-) {}
-
-const isOxlintFixtureFailure = Schema.is(OxlintFixtureFailure);
+) {
+  override get message() {
+    return `oxlint did not produce a JSON report (exit code ${this.exitCode})\n${this.stdout}\n${this.stderr}`;
+  }
+}
 
 class OxlintFixtureExpectedFailure extends Schema.TaggedError<OxlintFixtureExpectedFailure>()(
   "OxlintFixtureExpectedFailure",
-  { ruleName: Schema.String },
+  { ruleName: Schema.String, output: Schema.String },
 ) {
   override get message() {
-    return `Expected oxlint to report a failure for rule ${this.ruleName}, but it passed.`;
+    return `Expected oxlint to report a failure for rule ${this.ruleName}, but it passed.\n${this.output}`;
+  }
+}
+
+class OxlintFixtureUnexpectedFailure extends Schema.TaggedError<OxlintFixtureUnexpectedFailure>()(
+  "OxlintFixtureUnexpectedFailure",
+  { ruleName: Schema.String, output: Schema.String },
+) {
+  override get message() {
+    return `Expected oxlint to pass for rule ${this.ruleName}, but it reported errors.\n${this.output}`;
   }
 }
 
 const encodeOxlintConfig = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const OxlintReport = Schema.Struct({
+  diagnostics: Schema.Array(
+    Schema.Struct({
+      message: Schema.String,
+      code: Schema.optional(Schema.String),
+      severity: Schema.String,
+      filename: Schema.String,
+      help: Schema.optional(Schema.String),
+    }),
+  ),
+});
+const decodeOxlintReport = Schema.decodeUnknownEffect(Schema.fromJsonString(OxlintReport));
+
+/** What oxlint reported for one fixture. */
+interface CaseResult {
+  readonly hasErrors: boolean;
+  /** One block per diagnostic: severity, rule code, message and help. */
+  readonly output: string;
+}
+
 interface RuleHarness {
-  readonly run: (
-    source: string,
-  ) => Effect.Effect<
-    string,
-    OxlintFixtureFailure | PlatformError.PlatformError | Schema.SchemaError,
-    NodeServices.NodeServices
-  >;
-  readonly runAndExpectFailure: (
-    source: string,
-  ) => Effect.Effect<
-    string,
-    OxlintFixtureExpectedFailure | PlatformError.PlatformError | Schema.SchemaError,
-    NodeServices.NodeServices
-  >;
   readonly valid: (name: string, source: string) => void;
   readonly invalid: (name: string, source: string, assertion?: (output: string) => void) => void;
 }
@@ -88,6 +104,99 @@ const spawnAndCollectOutput = Effect.fnUntraced(function* (command: ChildProcess
   return { exitCode, stdout, stderr };
 }, Effect.scoped);
 
+/**
+ * The fixtures one harness registers, linted together. Starting oxlint and loading the plugin
+ * takes about a second, so one oxlint run covers every case of the harness: the first test to
+ * run lints them all, and each test then checks the diagnostics of its own file.
+ */
+class FixtureBatch {
+  private readonly ruleName: string;
+  private readonly options: RuleHarnessOptions;
+  private readonly sources: Array<string> = [];
+  private results: Promise<ReadonlyArray<CaseResult>> | undefined;
+
+  constructor(ruleName: string, options: RuleHarnessOptions) {
+    this.ruleName = ruleName;
+    this.options = options;
+  }
+
+  /** Registers a fixture and returns its index. Tests register while vitest collects them. */
+  add(source: string): number {
+    if (this.results) {
+      throw new Error(`${this.ruleName}: a fixture was registered after the batch ran`);
+    }
+    this.sources.push(source);
+    return this.sources.length - 1;
+  }
+
+  result(index: number): Effect.Effect<CaseResult> {
+    this.results ??= Effect.runPromise(this.lintAll().pipe(Effect.provide(NodeServices.layer)));
+    const results = this.results;
+    return Effect.promise(() => results).pipe(Effect.map((all) => all[index]!));
+  }
+
+  private lintAll() {
+    const { ruleName, options, sources } = this;
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const fixtureDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-oxlint-" });
+      const configPath = path.join(fixtureDir, ".oxlintrc.json");
+      const repoRoot = path.join(import.meta.dirname, "..", "..");
+      const oxlintBin = path.join(path.dirname(oxlintPackageJsonPath), "bin", "oxlint");
+      const pluginPath = path.join(repoRoot, "oxlint-plugin-t3code", "index.ts");
+
+      yield* fs.writeFileString(
+        configPath,
+        yield* encodeOxlintConfig({
+          jsPlugins: [{ name: "t3code", specifier: pluginPath }],
+          rules: { [ruleName]: ["error", ...(options.ruleOptions ?? [])] },
+        }),
+      );
+      // Each case gets its own directory so every fixture keeps the configured file name.
+      const sourcePaths: Array<string> = [];
+      for (const [index, source] of sources.entries()) {
+        const sourcePath = path.join(fixtureDir, `case-${index}`, options.filename ?? "fixture.ts");
+        yield* fs.makeDirectory(path.dirname(sourcePath), { recursive: true });
+        yield* fs.writeFileString(sourcePath, source);
+        sourcePaths.push(sourcePath);
+      }
+
+      // Run through the current Node binary: oxlint's bin is an extensionless
+      // shebang script, which Windows cannot spawn directly and which would
+      // otherwise pick up whatever node is first on PATH.
+      const output = yield* spawnAndCollectOutput(
+        ChildProcess.make(
+          process.execPath,
+          [oxlintBin, "--config", configPath, "--format", "json", ...sourcePaths],
+          { cwd: repoRoot },
+        ),
+      );
+      const failure = new OxlintFixtureFailure(output);
+      // Exit code 1 only means that some fixture has errors; anything else is oxlint failing.
+      if (output.exitCode !== 0 && output.exitCode !== 1) return yield* failure;
+      const report = yield* decodeOxlintReport(output.stdout).pipe(Effect.mapError(() => failure));
+
+      return sourcePaths.map((sourcePath): CaseResult => {
+        const diagnostics = report.diagnostics.filter(
+          (diagnostic) => path.resolve(repoRoot, diagnostic.filename) === sourcePath,
+        );
+        return {
+          hasErrors: diagnostics.some((diagnostic) => diagnostic.severity === "error"),
+          output: diagnostics
+            .map((diagnostic) =>
+              [
+                `${diagnostic.severity} ${diagnostic.code ?? ""}: ${diagnostic.message}`,
+                ...(diagnostic.help ? [`help: ${diagnostic.help}`] : []),
+              ].join("\n"),
+            )
+            .join("\n"),
+        };
+      });
+    }).pipe(Effect.scoped, Effect.orDie);
+  }
+}
+
 export const createOxlintRuleHarness = (
   ruleName: string,
   options: RuleHarnessOptions = {},
@@ -96,77 +205,35 @@ export const createOxlintRuleHarness = (
   const diagnosticRuleName =
     pluginName && shortRuleName ? `${pluginName}\\(${shortRuleName}\\)` : ruleName;
   const test = it.layer(NodeServices.layer);
-
-  const run: RuleHarness["run"] = Effect.fnUntraced(function* (source: string) {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const fixtureDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-oxlint-" });
-    const configPath = path.join(fixtureDir, ".oxlintrc.json");
-    const sourcePath = path.join(fixtureDir, options.filename ?? "fixture.ts");
-    const repoRoot = path.join(import.meta.dirname, "..", "..");
-    const oxlintBin = path.join(path.dirname(oxlintPackageJsonPath), "bin", "oxlint");
-    const pluginPath = path.join(repoRoot, "oxlint-plugin-t3code", "index.ts");
-
-    yield* fs.writeFileString(
-      configPath,
-      yield* encodeOxlintConfig({
-        jsPlugins: [{ name: "t3code", specifier: pluginPath }],
-        rules: { [ruleName]: ["error", ...(options.ruleOptions ?? [])] },
-      }),
-    );
-    yield* fs.makeDirectory(path.dirname(sourcePath), { recursive: true });
-    yield* fs.writeFileString(sourcePath, source);
-
-    // Run through the current Node binary: oxlint's bin is an extensionless
-    // shebang script, which Windows cannot spawn directly and which would
-    // otherwise pick up whatever node is first on PATH.
-    const output = yield* spawnAndCollectOutput(
-      ChildProcess.make(process.execPath, [oxlintBin, "--config", configPath, sourcePath], {
-        cwd: repoRoot,
-      }),
-    );
-
-    if (output.exitCode !== 0) {
-      return yield* new OxlintFixtureFailure({
-        exitCode: output.exitCode,
-        stdout: output.stdout,
-        stderr: output.stderr,
-      });
-    }
-
-    return `${output.stdout}${output.stderr}`;
-  }, Effect.scoped);
-
-  const runAndExpectFailure: RuleHarness["runAndExpectFailure"] = (source) =>
-    run(source).pipe(
-      Effect.matchEffect({
-        onFailure: (error) =>
-          isOxlintFixtureFailure(error)
-            ? Effect.succeed(
-                `oxlint fixture failed with exit code ${error.exitCode}\n${error.stdout}\n${error.stderr}`,
-              )
-            : Effect.fail(error),
-        onSuccess: () => Effect.fail(new OxlintFixtureExpectedFailure({ ruleName })),
-      }),
-    );
+  const batch = new FixtureBatch(ruleName, options);
 
   return {
-    run,
-    runAndExpectFailure,
     valid(name, source) {
+      const index = batch.add(source);
       test(name, (it) => {
-        it.effect("passes", () => run(source));
+        it.effect("passes", () =>
+          batch.result(index).pipe(
+            Effect.flatMap(({ hasErrors, output }) =>
+              hasErrors
+                ? Effect.fail(new OxlintFixtureUnexpectedFailure({ ruleName, output }))
+                : Effect.void,
+            ),
+          ),
+        );
       });
     },
     invalid(name, source, assertion) {
+      const index = batch.add(source);
       test(name, (it) => {
         it.effect("reports the rule diagnostic", () =>
-          runAndExpectFailure(source).pipe(
-            Effect.tap((output) =>
-              Effect.sync(() => {
-                assert.match(output, new RegExp(diagnosticRuleName));
-                assertion?.(output);
-              }),
+          batch.result(index).pipe(
+            Effect.flatMap(({ hasErrors, output }) =>
+              hasErrors
+                ? Effect.sync(() => {
+                    assert.match(output, new RegExp(diagnosticRuleName));
+                    assertion?.(output);
+                  })
+                : Effect.fail(new OxlintFixtureExpectedFailure({ ruleName, output })),
             ),
           ),
         );

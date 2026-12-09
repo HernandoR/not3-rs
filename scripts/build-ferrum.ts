@@ -162,13 +162,16 @@ function main() {
   } else {
     // `--runner xwin` cross-builds a Windows (MSVC) binary from Linux through cargo-xwin.
     const subcommand = values.runner ? [values.runner, "build"] : ["build"];
-    const build = NodeChildProcess.spawnSync("cargo", [...subcommand, "--release", "--locked", "--target", triple], {
-      cwd: source,
-      env,
-      stdio: "inherit",
-    });
+    // FERRUM_TARGET_DIR keeps cargo's target directory outside the per-commit checkout, so CI can
+    // cache it across pins and a pin move recompiles only what changed.
+    const targetDir = process.env.FERRUM_TARGET_DIR || NodePath.join(source, "target");
+    const build = NodeChildProcess.spawnSync(
+      "cargo",
+      [...subcommand, "--release", "--locked", "--target", triple, "--target-dir", targetDir],
+      { cwd: source, env, stdio: "inherit" },
+    );
     if (build.status !== 0) fail(`cargo build failed (${build.status ?? build.signal})`);
-    built = NodePath.join(source, "target", triple, "release", `${FERRUM_BINARY}${exe}`);
+    built = NodePath.join(targetDir, triple, "release", `${FERRUM_BINARY}${exe}`);
     if (reusable) {
       NodeFS.mkdirSync(NodePath.dirname(reusable), { recursive: true });
       NodeFS.copyFileSync(built, reusable);
