@@ -1,0 +1,128 @@
+name: 'Release build cache'
+
+# Fills the Rust and Ferrum caches that release.yml restores. GitHub scopes a cache to the ref
+# that saved it: a tag run can read caches from its own tag or from main, never from another tag.
+# So caches must be saved on main. This builds each release target without bundling or signing.
+#
+# Keep the matrix, the env block and the cache keys in step with release.yml: a cache restores
+# only when the key (shared-key, runner OS/arch, CARGO*/RUST* env, toolchain, Cargo.lock) matches.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src-tauri/Cargo.lock'
+      - 'src-tauri/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - 'ferrum.pin.toml'
+      - 'scripts/build-ferrum.ts'
+      - '.github/workflows/release-cache.yml'
+  # GitHub evicts a cache not used for 7 days. A run that hits its cache only restores it, which
+  # keeps it alive without a rebuild.
+  schedule:
+    - cron: '17 3 * * 1,4'
+  workflow_dispatch:
+
+concurrency:
+  group: release-cache
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  warm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: 'macos-26'
+            target: 'aarch64-apple-darwin'
+            tauri: true
+          - platform: 'macos-26'
+            target: 'x86_64-apple-darwin'
+            tauri: true
+          - platform: 'ubuntu-latest'
+            target: 'x86_64-pc-windows-msvc'
+            tauri: true
+            args: '--runner cargo-xwin'
+            ferrum-args: '--runner xwin'
+          - platform: 'ubuntu-22.04'
+            target: 'x86_64-unknown-linux-gnu'
+            tauri: true
+          - platform: 'ubuntu-22.04-arm'
+            target: 'aarch64-unknown-linux-gnu'
+            tauri: true
+          # build-ferrum-remote: only the Ferrum binary cache.
+          - platform: 'ubuntu-latest'
+            target: 'x86_64-unknown-linux-musl'
+            tauri: false
+          - platform: 'ubuntu-24.04-arm'
+            target: 'aarch64-unknown-linux-musl'
+            tauri: false
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: 'pnpm'
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      - name: Rust cache
+        id: rust-cache
+        if: matrix.tauri
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+          shared-key: release-${{ matrix.target }}
+
+      - name: Install Linux dependencies
+        if: matrix.tauri && contains(matrix.target, 'linux')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev patchelf file
+
+      - name: Install musl toolchain
+        if: contains(matrix.target, 'musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Install Windows cross toolchain
+        if: contains(matrix.target, 'windows')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis lld llvm clang
+          cargo install --locked cargo-xwin
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Ferrum build cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/not3-ferrum/builds
+          key: ferrum-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
+
+      - name: Build Ferrum sidecar
+        run: pnpm run ferrum:build --target ${{ matrix.target }} ${{ matrix.ferrum-args }}
+
+      # Same compiler flags and features as tauri-action's build, without bundling or signing.
+      # Skipped when the cache already matches: the restore alone keeps it from being evicted.
+      - name: Build app
+        if: matrix.tauri && steps.rust-cache.outputs.cache-hit != 'true'
+        run: pnpm tauri build --no-bundle --target ${{ matrix.target }} ${{ matrix.args }}
