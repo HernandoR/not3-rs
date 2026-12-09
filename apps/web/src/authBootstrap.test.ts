@@ -4,6 +4,7 @@ import {
   type AuthCreatePairingCredentialInput,
   type AuthSessionState,
   type DesktopBridge,
+  type DesktopLocalServerState,
 } from "@t3tools/contracts";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -164,6 +165,53 @@ describe("resolveInitialServerAuthGateState", () => {
 
     expect(testApi.calls.session).toBe(2);
     expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
+  });
+
+  it("waits for the desktop local server before the first request", async () => {
+    const nextSession = sequence(
+      unauthenticatedSession(DESKTOP_AUTH),
+      authenticatedSession(DESKTOP_AUTH),
+    );
+    const testApi = await installAuthApi({
+      session: nextSession,
+      browserSession: () => Effect.succeed(browserSession(["orchestration:read", "access:write"])),
+    });
+
+    let serverState: DesktopLocalServerState = { state: "preflight" };
+    let bootstraps: ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]> = [];
+    const listeners = new Set<(state: DesktopLocalServerState) => void>();
+    const testWindow = installTestBrowser("http://localhost/");
+    testWindow.desktopBridge = {
+      getLocalEnvironmentBootstraps: () => bootstraps,
+      getLocalServerState: () => serverState,
+      onLocalServerStateChange: (listener: (state: DesktopLocalServerState) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    } as unknown as DesktopBridge;
+
+    const { resolveInitialServerAuthGateState } = await import("./environments/primary");
+    const gate = resolveInitialServerAuthGateState();
+    // The gate subscribes before any request and stays parked until the server is ready.
+    expect(listeners.size).toBe(1);
+    await Promise.resolve();
+    expect(testApi.calls.session).toBe(0);
+
+    serverState = { state: "ready", port: 3773 };
+    bootstraps = [
+      {
+        id: "primary",
+        label: "Local environment",
+        httpBaseUrl: "http://localhost:3773",
+        wsBaseUrl: "ws://localhost:3773",
+        bootstrapToken: "desktop-bootstrap-token",
+      },
+    ];
+    for (const listener of listeners) listener(serverState);
+
+    await expect(gate).resolves.toEqual({ status: "authenticated" });
+    expect(testApi.calls.browserSession).toEqual([{ credential: "desktop-bootstrap-token" }]);
+    expect(listeners.size).toBe(0);
   });
 
   it("retries the desktop bootstrap while the backend is still unreachable", async () => {

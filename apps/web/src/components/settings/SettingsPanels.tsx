@@ -86,6 +86,7 @@ import {
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -2526,8 +2527,10 @@ export function AboutSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const primaryPolicy = usePrimaryManagedPolicy();
-  // The Welcome page sets up this computer, so it needs one.
+  // The Welcome page sets up one computer: this one, or a chosen environment.
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const navigate = useNavigate();
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt("App")}>
@@ -2564,14 +2567,56 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
-        {primaryEnvironmentId === null ? null : (
+        {primaryEnvironmentId === null && environments.length === 0 ? null : (
           <SettingsRow
             {...setting("welcome-page")}
             description={gt("See your agents, import projects, and set up your phone.")}
             control={
-              <Button size="sm" variant="outline" render={<Link to="/welcome" />}>
-                <T context="verb, opens a page">Open</T>
-              </Button>
+              environments.length > 1 ? (
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button size="sm" variant="outline">
+                        <T context="verb, opens a page">Open</T>
+                      </Button>
+                    }
+                  />
+                  <MenuPopup align="end">
+                    {environments.map((environment) => (
+                      <MenuItem
+                        key={environment.environmentId}
+                        onClick={() =>
+                          void navigate({
+                            to: "/welcome",
+                            search: { environment: environment.environmentId },
+                          })
+                        }
+                      >
+                        {environment.environmentId === primaryEnvironmentId
+                          ? gt("This machine")
+                          : environment.label}
+                      </MenuItem>
+                    ))}
+                  </MenuPopup>
+                </Menu>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  render={
+                    <Link
+                      to="/welcome"
+                      search={
+                        environments[0] === undefined
+                          ? {}
+                          : { environment: environments[0].environmentId }
+                      }
+                    />
+                  }
+                >
+                  <T context="verb, opens a page">Open</T>
+                </Button>
+              )
             }
           />
         )}
