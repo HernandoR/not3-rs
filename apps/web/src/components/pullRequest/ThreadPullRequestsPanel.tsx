@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo, useEffect, useEffectEvent, useState } from "react";
+import { memo, useState } from "react";
 
 import {
   COMPOSER_PULL_REQUEST_DRAG_TYPE,
@@ -37,7 +37,6 @@ import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
-import { pullRequestEnvironment } from "~/state/pullRequests";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -444,20 +443,6 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const openLinkDialog = () => openLinkPullRequestDialog(threadRef);
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: true });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
-  // The rows show what the server last read; a server that cannot reread them keeps them.
-  const refreshLinks = useAtomCommand(pullRequestEnvironment.refreshThreadLinks, {
-    reportFailure: false,
-    reportDefect: false,
-  });
-  const hasLinks = linkCount > 0;
-  const requestLinkRefresh = useEffectEvent((ref: ScopedThreadRef) => {
-    void refreshLinks({ environmentId: ref.environmentId, input: { threadId: ref.threadId } });
-  });
-  const { environmentId, threadId } = threadRef;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the server to reread this thread's linked pull requests when the panel opens
-  useEffect(() => {
-    if (hasLinks) requestLinkRefresh({ environmentId, threadId });
-  }, [environmentId, threadId, hasLinks]);
   const capabilities = useServerConfigs().get(threadRef.environmentId)?.environment.capabilities;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const opensInApp = useClientSettings((settings) => settings.pullRequestLinksOpenInApp);
