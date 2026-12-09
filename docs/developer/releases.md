@@ -40,6 +40,15 @@ rustup and sets `RUSTUP_TOOLCHAIN` for the Ferrum build, so a mise or system `ca
 cannot swap the version. Workflows install Rust with `rustup toolchain install`, which reads the
 file, so bumping Rust means changing both files (and moving the Ferrum pin) and nothing else.
 
+Build caches: GitHub scopes an Actions cache to the ref that saved it, and a tag run can restore
+only from its own tag or from `main`. A cache saved by release `v0.1.5` is never read by `v0.1.6`.
+So `release-cache.yml` builds every release target on `main` (`tauri build --no-bundle`, plus the
+Ferrum binaries) and saves the Rust (`shared-key: release-<target>`) and Ferrum caches there; the
+tag run in `release.yml` only restores them. It runs when `Cargo.lock`, the toolchain or the Ferrum
+pin changes on `main`, and twice a week so GitHub does not evict the caches after 7 days unused.
+Keep its matrix, `env` block and cache keys in step with `release.yml`. After moving the Ferrum pin,
+let that run finish before pushing the release tag, or the release rebuilds Ferrum from source.
+
 Windows code signing, when added, must use a Linux signer (for example `osslsigncode` or
 `relic`), not `signtool`.
 - Installed apps check `https://github.com/HernandoR/not3-rs/releases/latest/download/latest.json`
