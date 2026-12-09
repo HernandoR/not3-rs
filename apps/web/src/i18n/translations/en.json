@@ -12831,5 +12831,28 @@
   "78ca6b3fd5a7a79a": "Connecting stops when the host key differs from the one in {file}.",
   "b341db270bbbee9c": "A changed host key shows its new fingerprint so you can trust it.",
   "11edf733f4b3c362": "Host key",
-  "561e01c937f57de7": "SSH host key"
+  "561e01c937f57de7": "SSH host key",
+  "47eba178af2d3dfd": "Agent history",
+  "4bfa336b0285f121": "{count, plural, one {From {count} project.} other {From {count} projects.}}",
+  "d12eae3d8052e57c": "{count, plural, one {{count} project could not be imported.} other {{count} projects could not be imported.}}",
+  "041bf54373c3df46": "Scan again",
+  "3360b220b3d7e7aa": "{count, plural, one {Import {count} project} other {Import {count} projects}}",
+  "63fe1b258864a1c3": [
+    "Add projects found in your ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " history and import their threads. Projects that already exist only import sessions they do not have yet."
+  ],
+  "cc6c1b89d3f0960b": "Connect an environment to import its agent history.",
+  "f7a68f856105a69f": "Scan again",
+  "e714da60f55052d1": "Looking for projects in agent history…",
+  "ee16286587b05651": "No projects found in agent history.",
+  "de43c6133a0320a5": "This connection cannot import projects or thread history.",
+  "6fdc44179e39de35": "Select new",
+  "382dcc85d648b2df": "Import",
+  "c4f11af3a212d1a1": "Import projects and threads",
+  "c5ebec6e89fff540": "import projects sessions threads history claude code codex pi provider migrate"
 }

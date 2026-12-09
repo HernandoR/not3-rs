@@ -12821,5 +12821,28 @@
   "78ca6b3fd5a7a79a": "Connecting stops when the host key differs from the one in {file}.",
   "b341db270bbbee9c": "A changed host key shows its new fingerprint so you can trust it.",
   "11edf733f4b3c362": "Host key",
-  "561e01c937f57de7": "SSH host key"
+  "561e01c937f57de7": "SSH host key",
+  "47eba178af2d3dfd": "Historique des agents",
+  "4bfa336b0285f121": "{count, plural, one {Depuis {count} projet.} other {Depuis {count} projets.}}",
+  "d12eae3d8052e57c": "{count, plural, one {{count} projet n’a pas pu être importé.} other {{count} projets n’ont pas pu être importés.}}",
+  "041bf54373c3df46": "Rechercher à nouveau",
+  "3360b220b3d7e7aa": "{count, plural, one {Importer {count} projet} other {Importer {count} projets}}",
+  "63fe1b258864a1c3": [
+    "Ajoutez les projets trouvés dans votre historique ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " et importez leurs fils. Les projets existants n’importent que les sessions qu’ils n’ont pas encore."
+  ],
+  "cc6c1b89d3f0960b": "Connectez un environnement pour importer son historique d’agents.",
+  "f7a68f856105a69f": "Rechercher à nouveau",
+  "e714da60f55052d1": "Recherche de projets dans l’historique des agents…",
+  "ee16286587b05651": "Aucun projet trouvé dans l’historique des agents.",
+  "de43c6133a0320a5": "Cette connexion ne peut pas importer de projets ni d’historique de fils.",
+  "6fdc44179e39de35": "Sélectionner les nouveaux",
+  "382dcc85d648b2df": "Importer",
+  "c4f11af3a212d1a1": "Importer des projets et des fils",
+  "c5ebec6e89fff540": "importer projets sessions fils historique claude code codex pi fournisseur migrer"
 }
