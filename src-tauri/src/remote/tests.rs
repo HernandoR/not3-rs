@@ -377,6 +377,42 @@ fn restarts_its_own_server_with_a_new_token_when_no_session_is_stored() {
 }
 
 #[test]
+fn a_restart_keeps_the_previous_servers_log_and_rotates_a_large_one() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    home.launch(&home.request(LAUNCHER, "token-one"), &[])
+        .ready();
+    let log = home.not3().join("ferrum/server.log");
+    {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log)
+            .unwrap();
+        writeln!(file, "first server stalled here").unwrap();
+    }
+
+    let mut pairing = home.request(LAUNCHER, "token-two");
+    pairing.needs_pairing = true;
+    home.launch(&pairing, &[]).ready();
+    let kept = home.read("ferrum/server.log");
+    assert!(kept.contains("first server stalled here"));
+    assert_eq!(kept.matches("=== launch ").count(), 2);
+
+    std::fs::write(&log, vec![b'x'; 20 * 1024 * 1024 + 1]).unwrap();
+    let mut pairing = home.request(LAUNCHER, "token-three");
+    pairing.needs_pairing = true;
+    home.launch(&pairing, &[]).ready();
+    assert_eq!(
+        std::fs::metadata(home.not3().join("ferrum/server.log.1"))
+            .unwrap()
+            .len(),
+        20 * 1024 * 1024 + 1
+    );
+    assert!(home.read("ferrum/server.log").starts_with("=== launch "));
+}
+
+#[test]
 fn cannot_pair_a_server_another_launcher_started_and_leaves_it_running() {
     let home = Home::new();
     home.stage_fake_ferrum(OTHER_LAUNCHER);
