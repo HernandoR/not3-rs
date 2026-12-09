@@ -71,6 +71,7 @@ impl Fixture {
 fn ledger_up_to(head: u32) -> Vec<(u32, &'static str)> {
     let mut ledger: Vec<(u32, &'static str)> = PINNED_LEDGER
         .iter()
+        .chain(PINNED_LATER_MIGRATIONS)
         .copied()
         .filter(|(id, _)| *id <= head)
         .collect();
@@ -164,10 +165,47 @@ fn lock_holder_process() {
     std::thread::sleep(Duration::from_secs(120));
 }
 
+/// The oldest head the pinned Ferrum opens: the end of its reference ledger.
+fn oldest_opened_head() -> u32 {
+    PINNED_LEDGER.last().expect("pinned ledger").0
+}
+
+#[test]
+fn every_head_the_pinned_ferrum_opens_is_ready() {
+    for head in oldest_opened_head()..=PINNED_MIGRATION {
+        let fixture = Fixture::new();
+        fixture.write_database(&ledger_up_to(head));
+        assert!(
+            matches!(fixture.preflight(), PreflightOutcome::Ready { .. }),
+            "a home at migration {head} should open"
+        );
+    }
+}
+
+#[test]
+fn a_later_migration_without_the_one_before_it_is_refused() {
+    let Some(last) = PINNED_LATER_MIGRATIONS.last().copied() else {
+        return;
+    };
+    if PINNED_LATER_MIGRATIONS.len() < 2 {
+        return;
+    }
+    let fixture = Fixture::new();
+    let mut ledger = PINNED_LEDGER.to_vec();
+    ledger.push(last);
+    fixture.write_database(&ledger);
+
+    assert!(matches!(
+        fixture.preflight(),
+        PreflightOutcome::MigrationMismatch { found, .. } if found == last.0
+    ));
+}
+
 #[test]
 fn an_older_ledger_is_refused_unchanged() {
     let fixture = Fixture::new();
-    fixture.write_database(&ledger_up_to(PINNED_MIGRATION - 1));
+    let older = oldest_opened_head() - 1;
+    fixture.write_database(&ledger_up_to(older));
     let before = std::fs::read(fixture.database()).unwrap();
 
     let outcome = fixture.preflight();
@@ -175,7 +213,7 @@ fn an_older_ledger_is_refused_unchanged() {
     assert_eq!(
         outcome,
         PreflightOutcome::MigrationMismatch {
-            found: PINNED_MIGRATION - 1,
+            found: older,
             pinned: PINNED_MIGRATION,
             electron_release: release_map::electron_release_for(PINNED_MIGRATION),
         }

@@ -128,6 +128,21 @@ NodeTest.describe("build-ferrum", () => {
     NodeAssert.match(ledger, /\(1, "First"\)/);
     NodeAssert.match(ledger, /\(2, "Second's"\)/);
     NodeAssert.doesNotMatch(ledger, /\(3,/);
+    NodeAssert.match(ledger, /PINNED_LATER_MIGRATIONS: &\[\(u32, &str\)\] = &\[\s*\];/);
+  });
+
+  NodeTest.it("lists the later migrations the pinned Ferrum also opens", () => {
+    const { root, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+    const checkout = NodePath.join(root, "ferrum-checkout");
+    NodeFS.writeFileSync(
+      NodePath.join(checkout, "src", "statev2.rs"),
+      'const LATER_MIGRATIONS: [(i64, &str); 2] = [(3, "Third"), (4, "Fourth")];\n',
+    );
+    const result = run();
+    NodeAssert.equal(result.status, 0, result.stderr);
+    const ledger = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"), "utf8");
+    const later = ledger.slice(ledger.indexOf("PINNED_LATER_MIGRATIONS"));
+    NodeAssert.match(later, /\(3, "Third"\),\s*\(4, "Fourth"\)/);
   });
 
   NodeTest.it("names both numbers and builds nothing when the checkout migration differs from the pin", () => {
