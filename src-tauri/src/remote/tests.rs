@@ -858,7 +858,7 @@ fn a_saved_target_without_a_host_key_policy_is_strict_and_the_policy_is_not_its_
 
 /// A fake `ssh` that keeps one host key in `$dir/known`: "old" there makes it print OpenSSH's
 /// changed-key report, no key with `StrictHostKeyChecking=accept-new` records "new" and signs
-/// in. Every run appends its arguments to `$dir/ssh.log`.
+/// in, unless `$dir/retry-fails` exists. Every run appends its arguments to `$dir/ssh.log`.
 const HOST_KEY_SSH: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >>"$dir/ssh.log"
@@ -879,7 +879,9 @@ done
 if [ "$check" = 1 ]; then [ -e "$socket" ]; exit; fi
 case "$(cat "$dir/known" 2>/dev/null)" in
   old) cat "$dir/changed.txt" >&2; exit 255 ;;
-  "") if [ "$accept_new" = 1 ]; then echo new >"$dir/known"; else
+  "") if [ -e "$dir/retry-fails" ]; then
+        echo "ssh: connect to host build port 22: Connection timed out" >&2; exit 255
+      elif [ "$accept_new" = 1 ]; then echo new >"$dir/known"; else
         echo "Host key verification failed." >&2; exit 255; fi ;;
 esac
 : >"$socket"
@@ -974,6 +976,26 @@ fn a_trusted_changed_host_key_is_forgotten_and_the_sign_in_runs_once_more() {
 }
 
 #[test]
+fn a_failed_retry_after_trusting_says_the_old_key_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = host_key_client(dir.path());
+    std::fs::write(dir.path().join("retry-fails"), "").unwrap();
+
+    let error = client
+        .open(&asking_target(), Vec::new(), None, &|_| None, &|_| true)
+        .err()
+        .expect("the sign-in fails");
+    assert!(
+        error.starts_with(
+            "The old host key for [127.0.0.1]:22999 was removed from /Users/me/.ssh/known_hosts"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("Connection timed out"), "{error}");
+    assert_eq!(sign_ins(dir.path()).len(), 2);
+}
+
+#[test]
 fn a_declined_changed_host_key_fails_as_under_exact_match() {
     let dir = tempfile::tempdir().unwrap();
     let client = host_key_client(dir.path());
@@ -1002,25 +1024,23 @@ fn a_declined_changed_host_key_fails_as_under_exact_match() {
 
 #[test]
 fn exact_match_never_asks_about_a_changed_host_key() {
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let client = host_key_client(dir.path());
-        let strict = SshTarget {
-            host_key_policy: HostKeyPolicy::Strict,
-            ..target()
-        };
+    let dir = tempfile::tempdir().unwrap();
+    let client = host_key_client(dir.path());
+    let strict = SshTarget {
+        host_key_policy: HostKeyPolicy::Strict,
+        ..target()
+    };
 
-        let error = client
-            .open(&strict, Vec::new(), None, &|_| None, &never_trusts)
-            .err()
-            .expect("the sign-in fails");
-        assert!(
-            error.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"),
-            "{error}"
-        );
-        assert!(read_log(&dir.path().join("keygen.log")).is_empty());
-        assert_eq!(sign_ins(dir.path()).len(), 1);
-    }
+    let error = client
+        .open(&strict, Vec::new(), None, &|_| None, &never_trusts)
+        .err()
+        .expect("the sign-in fails");
+    assert!(
+        error.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"),
+        "{error}"
+    );
+    assert!(read_log(&dir.path().join("keygen.log")).is_empty());
+    assert_eq!(sign_ins(dir.path()).len(), 1);
 }
 
 #[test]

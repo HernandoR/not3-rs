@@ -289,6 +289,8 @@ const updateSshHostKeyPolicy = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+  // Every route's credential is checked before any is saved, so a missing one changes nothing.
+  const registrations: SshConnectionRegistration[] = [];
   for (const route of saved === undefined ? [] : connectionRoutes(saved)) {
     const profile = Option.getOrNull(route.profile);
     if (route.target._tag !== "SshConnectionTarget" || profile === null || !isSshProfile(profile)) {
@@ -301,7 +303,7 @@ const updateSshHostKeyPolicy = Effect.fn(
         ...translatableDetail(msg("The saved SSH credential is unavailable.")),
       });
     }
-    yield* registry.register(
+    registrations.push(
       new SshConnectionRegistration({
         target: route.target,
         profile: new SshConnectionProfile({
@@ -311,6 +313,9 @@ const updateSshHostKeyPolicy = Effect.fn(
         credential,
       }),
     );
+  }
+  for (const registration of registrations) {
+    yield* registry.register(registration);
   }
 });
 

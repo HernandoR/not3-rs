@@ -501,6 +501,7 @@ impl SshClient {
         };
         let mut prompts = 0;
         let mut asked_host_key = false;
+        let mut forgotten: Option<HostKeyChange> = None;
         loop {
             let attempt = session.sign_in();
             session.accept_new_host_key = false;
@@ -525,6 +526,7 @@ impl SshClient {
                 );
                 if trusted {
                     self.forget_host_key(&change)?;
+                    forgotten = Some(change);
                     // Records whatever key the host presents on this attempt, which is not
                     // checked against the fingerprint the user saw.
                     session.accept_new_host_key = true;
@@ -535,11 +537,17 @@ impl SshClient {
                 || is_agent_signing_failure(&stderr)
                 || prompts >= MAX_PASSWORD_PROMPTS
             {
-                return Err(failure_message(
-                    &session.host,
-                    &stderr,
-                    &session.identity_files,
-                ));
+                let message = failure_message(&session.host, &stderr, &session.identity_files);
+                return Err(match &forgotten {
+                    // The next sign-in finds no key at all, which the Ask policy does not cover.
+                    Some(change) => format!(
+                        "The old host key for {} was removed from {}, but signing in with the new \
+                         key failed, so no key is saved for the host now. Run `ssh {}` in a \
+                         terminal to check and save its key.\n\n{message}",
+                        change.host_pattern, change.known_hosts_file, session.host
+                    ),
+                    None => message,
+                });
             }
             prompts += 1;
             let answer = prompt(PasswordRequest {
