@@ -18,6 +18,11 @@ export const Route = createFileRoute("/welcome")({
       throw redirect({ to: "/pair", replace: true });
     }
   },
+  // Settings opens the page for a chosen computer; without one it sets up this machine.
+  validateSearch: (search: Record<string, unknown>): { environment?: string } =>
+    typeof search.environment === "string" && search.environment.length > 0
+      ? { environment: search.environment }
+      : {},
   component: WelcomeRouteView,
 });
 
@@ -28,15 +33,26 @@ function WelcomeRouteView() {
   const resumeEnvironmentId = hash.startsWith("agents:")
     ? Option.getOrUndefined(decodeEnvironmentId(hash.slice("agents:".length)))
     : undefined;
+  const searchEnvironment = Route.useSearch({ select: (search) => search.environment });
+  const requestedEnvironmentId =
+    searchEnvironment === undefined
+      ? undefined
+      : Option.getOrUndefined(decodeEnvironmentId(searchEnvironment));
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments, isReady } = useEnvironments();
-  // Trust the id only once the catalog has it; an unknown computer falls back to this one.
+  // Trust an id only once the catalog has it; an unknown computer falls back to this one.
   const waitingForCatalog =
-    !isReady && (resumeEnvironmentId !== undefined || primaryEnvironmentId === null);
-  const resumeKnown =
-    resumeEnvironmentId !== undefined &&
-    environments.some((environment) => environment.environmentId === resumeEnvironmentId);
-  const environmentId = (resumeKnown ? resumeEnvironmentId : undefined) ?? primaryEnvironmentId;
+    !isReady &&
+    (resumeEnvironmentId !== undefined ||
+      requestedEnvironmentId !== undefined ||
+      primaryEnvironmentId === null);
+  const isKnown = (candidate: EnvironmentId | undefined) =>
+    candidate !== undefined &&
+    environments.some((environment) => environment.environmentId === candidate);
+  const environmentId =
+    (isKnown(resumeEnvironmentId) ? resumeEnvironmentId : undefined) ??
+    (isKnown(requestedEnvironmentId) ? requestedEnvironmentId : undefined) ??
+    primaryEnvironmentId;
   // The root can remount this pending outlet after navigation; do not reopen setup.
   const isWelcomeRoute = useLocation({ select: (location) => location.pathname === "/welcome" });
   const [dismissed, setDismissed] = useState(false);
