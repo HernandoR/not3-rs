@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type {
+  DesktopLocalServerState,
   AuthBrowserSessionResult,
   AuthClientMetadata,
   AuthConnectDeviceRequest,
@@ -316,7 +317,51 @@ function isTransportError(error: unknown): boolean {
   return HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
 }
 
+/** States after which the local server's address and bootstrap token will not change on their own. */
+function isLocalServerSettled(state: DesktopLocalServerState): boolean {
+  return (
+    state.state === "ready" ||
+    state.state === "blocked" ||
+    state.state === "failed" ||
+    state.state === "stopped"
+  );
+}
+
+/**
+ * The Tauri shell lists the primary environment only once its server has a port, and hands out the
+ * bootstrap token only once that server answers. Until then a request has no address (it would fall
+ * back to the `tauri:` page origin) or no credential, so wait for the server to settle. A blocked or
+ * failed server shows its own blocking screen.
+ */
+function waitForDesktopLocalServer(): Promise<void> {
+  const bridge = window.desktopBridge;
+  const readState = bridge?.getLocalServerState;
+  const subscribe = bridge?.onLocalServerStateChange;
+  if (!readState || !subscribe || isLocalServerSettled(readState())) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    let unsubscribe: (() => void) | undefined;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      unsubscribe?.();
+      resolve();
+    };
+    unsubscribe = subscribe((state) => {
+      if (isLocalServerSettled(state)) settle();
+    });
+    if (settled) {
+      unsubscribe();
+    } else if (isLocalServerSettled(readState())) {
+      settle();
+    }
+  });
+}
+
 async function bootstrapServerAuth(urlCredential: string | null): Promise<ServerAuthGateState> {
+  await waitForDesktopLocalServer();
   const currentSession = await fetchSessionState();
   if (currentSession.authenticated && !urlCredential) {
     return { status: "authenticated" };
@@ -368,6 +413,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     explicitPairingRequested = true;
   }
   if (explicitPairingRequested) {
+    await waitForDesktopLocalServer();
     const currentSession = await fetchSessionState();
     return { status: "requires-auth", auth: currentSession.auth };
   }
