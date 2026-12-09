@@ -1,8 +1,9 @@
 name: 'CI'
 
-# Code checks run on Linux in two parallel jobs: `js` (typecheck, lint, JS tests) and `rust`
-# (Ferrum sidecar, fmt, clippy, Rust tests). The JS checks do not need the sidecar, so neither job
-# waits for the other. Platform builds happen only in release.yml.
+# Code checks run on Linux in parallel jobs: `js` (typecheck, lint, package tests), `web-tests`
+# (apps/web unit tests in shards) and `rust` (Ferrum sidecar, fmt, clippy, Rust tests). The JS
+# checks do not need the sidecar, so no job waits for another. Platform builds happen only in
+# release.yml.
 # All runs, fork PRs included, use a GitHub-hosted runner. `just setup` installs the toolchains.
 on:
   pull_request:
@@ -42,11 +43,33 @@ jobs:
           pnpm run ast:lint
           pnpm run bridge:format:check
 
+      # Every package except apps/web; web-tests runs that one in shards.
       - name: JS tests
-        run: pnpm run test
+        run: pnpm run test:packages
 
       - name: Script tests
         run: pnpm run test:scripts
+
+  # apps/web's unit tests take as long as all other packages together, so they run in shards on
+  # their own runners. `pnpm run test` still runs every package in one command.
+  web-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    name: web-tests (${{ matrix.shard }}/2)
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install just
+        uses: extractions/setup-just@v3
+
+      - name: Setup environment
+        run: just setup
+
+      - name: Web unit tests
+        run: pnpm --filter @t3tools/web run test --shard=${{ matrix.shard }}/2
 
   rust:
     runs-on: ubuntu-latest
