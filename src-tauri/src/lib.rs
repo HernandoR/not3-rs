@@ -92,7 +92,8 @@ fn manage_bridge_state(
         userdata.clone(),
         artifacts()?,
     ));
-    app.manage(commands::ssh_environment::SshPasswordPrompts::default());
+    app.manage(commands::ssh_environment::SshPasswordPrompts::passwords());
+    app.manage(commands::ssh_environment::SshHostKeyPrompts::host_keys());
     app.manage(commands::provider_auth::ProviderAuthCallbacks::default());
     app.manage(LocalEnvironment::new(userdata, auth));
     app.manage(NotificationBadge::default());

@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
+import { createSshPromptQueue } from "./sshPromptQueue";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
 function describeSshTarget(request: DesktopSshPasswordPromptRequest): string {
@@ -39,48 +40,17 @@ function getPromptErrorMessage(error: unknown): string {
     : message;
 }
 
-let promptQueue: readonly DesktopSshPasswordPromptRequest[] = [];
-const promptQueueListeners = new Set<() => void>();
+const promptQueue = createSshPromptQueue<DesktopSshPasswordPromptRequest>();
+const removeSshPasswordPrompt = promptQueue.remove;
 
-function setPromptQueue(next: readonly DesktopSshPasswordPromptRequest[]) {
-  promptQueue = next;
-  for (const listener of promptQueueListeners) listener();
-}
-
-/**
- * Queues the desktop's SSH password prompts for the life of the page, so a prompt
- * that arrives while no dialog is mounted still waits for one.
- */
 export function startSshPasswordPromptQueue(): () => void {
   const bridge = window.desktopBridge;
   if (!bridge) return () => undefined;
-  const stopPrompts = bridge.onSshPasswordPrompt((request) => {
-    if (promptQueue.some((queued) => queued.requestId === request.requestId)) return;
-    setPromptQueue([...promptQueue, request]);
-  });
-  const stopSettled = bridge.onSshPasswordPromptSettled(removeSshPasswordPrompt);
-  return () => {
-    stopPrompts();
-    stopSettled();
-  };
-}
-
-function subscribePromptQueue(listener: () => void): () => void {
-  promptQueueListeners.add(listener);
-  return () => {
-    promptQueueListeners.delete(listener);
-  };
-}
-
-const readPromptQueue = () => promptQueue;
-
-function removeSshPasswordPrompt(requestId: string) {
-  if (!promptQueue.some((request) => request.requestId === requestId)) return;
-  setPromptQueue(promptQueue.filter((request) => request.requestId !== requestId));
+  return promptQueue.start(bridge.onSshPasswordPrompt, bridge.onSshPasswordPromptSettled);
 }
 
 export function SshPasswordPromptDialog() {
-  const queue = useSyncExternalStore(subscribePromptQueue, readPromptQueue, readPromptQueue);
+  const queue = useSyncExternalStore(promptQueue.subscribe, promptQueue.read, promptQueue.read);
   const currentRequest = queue[0] ?? null;
 
   if (!currentRequest) {

@@ -22,6 +22,8 @@ import {
   BearerConnectionProfile,
   BearerConnectionRegistration,
   PrimaryConnectionRegistration,
+  SshConnectionProfile,
+  SshConnectionRegistration,
 } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
@@ -30,6 +32,7 @@ import {
   BearerConnectionTarget,
   ConnectionBlockedError,
   PrimaryConnectionTarget,
+  SshConnectionTarget,
 } from "./model.ts";
 import * as Onboarding from "./onboarding.ts";
 import {
@@ -167,6 +170,12 @@ function layerPairingOnboarding(
   options?: Parameters<typeof layerPairingHttp>[1],
   calls: Array<{ readonly url: string; readonly init: RequestInit }> = [],
   provision?: ClientCapabilities.SshEnvironmentGateway["Service"]["provision"],
+  credentials: Layer.Layer<ConnectionCredentialStore.ConnectionCredentialStore> = Layer.mock(
+    ConnectionCredentialStore.ConnectionCredentialStore,
+  )({
+    get: () => Effect.succeedNone,
+    put: () => Effect.void,
+  }),
 ) {
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
@@ -181,10 +190,7 @@ function layerPairingOnboarding(
     }),
     Layer.mock(Persistence.EnvironmentCacheStore)({}),
     Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({}),
-    Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({
-      get: () => Effect.succeedNone,
-      put: () => Effect.void,
-    }),
+    credentials,
     Layer.mock(ClientCapabilities.SshEnvironmentGateway)(provision ? { provision } : {}),
     Layer.succeed(
       Connectivity.Connectivity,
@@ -747,4 +753,63 @@ describe("connection onboarding", () => {
       });
     }),
   );
+
+  it.effect.each([
+    { name: "keeps the route and token", token: true },
+    { name: "fails without the saved token", token: false },
+  ])("changing an SSH host key policy $name", ({ token }) => {
+    const connectionId = 'ssh:environment-paired:["devbox","devbox","developer",null]';
+    const credential = new BearerConnectionCredential({ token: "bearer-token" });
+    const sshTarget = new SshConnectionTarget({
+      environmentId: PAIRED_ENVIRONMENT_ID,
+      label: "Devbox",
+      connectionId,
+    });
+    const profile = new SshConnectionProfile({
+      connectionId,
+      environmentId: PAIRED_ENVIRONMENT_ID,
+      label: "Devbox",
+      target: { alias: "devbox", hostname: "devbox", username: "developer", port: null },
+    });
+    return Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      yield* registry.register(
+        new SshConnectionRegistration({ target: sshTarget, profile, credential }),
+      );
+
+      const result = yield* onboarding
+        .updateSshHostKeyPolicy({ environmentId: PAIRED_ENVIRONMENT_ID, hostKeyPolicy: "ask" })
+        .pipe(Effect.result);
+
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID);
+      expect(entry?.target).toEqual(sshTarget);
+      if (token) {
+        expect(result._tag).toBe("Success");
+        expect(entry?.profile).toEqual(
+          Option.some(
+            new SshConnectionProfile({
+              ...profile,
+              target: { ...profile.target, hostKeyPolicy: "ask" },
+            }),
+          ),
+        );
+      } else {
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "ConnectionBlockedError", reason: "authentication" },
+        });
+        expect(entry?.profile).toEqual(Option.some(profile));
+      }
+    }).pipe(
+      Effect.provide(
+        layerPairingOnboarding(
+          undefined,
+          [],
+          undefined,
+          ConnectionCredentialStore.layerMemory(token ? [[connectionId, credential]] : []),
+        ),
+      ),
+    );
+  });
 });
