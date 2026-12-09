@@ -249,8 +249,14 @@ fi
 
 # 6. Launch, detached from this session, with the bootstrap JSON on a pipe that closes after it.
 mkdir -p "$STATE_DIR"
-rm -f "$STATE_DIR/pid" "$LOG_FILE"
-(umask 077 && : >"$LOG_FILE")
+rm -f "$STATE_DIR/pid"
+# Keep earlier launches' logs: a stall is often noticed only after a restart. Rotate at
+# 20 MB to one older generation.
+if [ -f "$LOG_FILE" ] && [ "$(wc -c <"$LOG_FILE")" -gt 20971520 ]; then
+  mv -f "$LOG_FILE" "$LOG_FILE.1"
+fi
+(umask 077 && : >>"$LOG_FILE")
+printf '=== launch %s by %s, commit %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$NOT3_LAUNCHER_ID" "$NOT3_COMMIT" >>"$LOG_FILE"
 DETACH=""
 if command -v setsid >/dev/null 2>&1; then
   DETACH="setsid"
