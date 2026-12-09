@@ -122,6 +122,10 @@ pub const PINNED_LEDGER: &[(u32, &str)] = &[
     (117, "WorkflowMailSender"),
     (118, "WorkflowPools"),
     (119, "WorkflowRunSubject"),
+];
+
+/// Migrations after `PINNED_LEDGER` that the pinned Ferrum also opens, in order.
+pub const PINNED_LATER_MIGRATIONS: &[(u32, &str)] = &[
     (120, "PeerLinkReachabilityErrors"),
     (121, "AgentFeedbackErrorCode"),
 ];
