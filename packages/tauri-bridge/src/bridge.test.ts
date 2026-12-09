@@ -189,10 +189,32 @@ describe('createDesktopBridge', () => {
     await bridge.ensureSshEnvironment(target)
     await bridge.ensureSshEnvironment(target, { issuePairingToken: true })
 
+    // A target saved without a host-key policy goes to the shell as `strict`.
+    const sent = { ...target, hostKeyPolicy: 'strict' }
     expect(calls).toEqual([
-      ['ensure_ssh_environment', { target, issuePairingToken: false }],
-      ['ensure_ssh_environment', { target, issuePairingToken: true }],
+      ['ensure_ssh_environment', { target: sent, issuePairingToken: false }],
+      ['ensure_ssh_environment', { target: sent, issuePairingToken: true }],
     ])
+  })
+
+  it('sends a saved host-key policy to the shell unchanged', async () => {
+    const calls: unknown[] = []
+    mockIPC((command, payload) => {
+      calls.push([command, payload])
+      return null
+    })
+    const { bridge } = makeBridge(makeSnapshot())
+    const target = {
+      alias: 'build',
+      hostname: 'build',
+      username: null,
+      port: null,
+      hostKeyPolicy: 'ask' as const,
+    }
+
+    await bridge.disconnectSshEnvironment(target)
+
+    expect(calls).toEqual([['disconnect_ssh_environment', { target }]])
   })
 
   it('resolves a sign-in with the callback URL the shell received', async () => {

@@ -8,6 +8,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import {
   type DesktopDiscoveredSshHost,
   type DesktopSshEnvironmentTarget,
+  type DesktopSshHostKeyPolicy,
 } from "@t3tools/contracts";
 import {
   RelayConnectionRegistration,
@@ -43,6 +44,7 @@ import {
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { AnimatedHeight } from "../AnimatedHeight";
 import { environmentCatalog } from "~/connection/catalog";
 import {
@@ -131,6 +133,8 @@ export function AddEnvironmentDialog({
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
   const [savedBackendSshUsername, setSavedBackendSshUsername] = useState("");
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
+  const [savedBackendSshHostKeyPolicy, setSavedBackendSshHostKeyPolicy] =
+    useState<DesktopSshHostKeyPolicy>("strict");
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
@@ -173,6 +177,7 @@ export function AddEnvironmentDialog({
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
+      setSavedBackendSshHostKeyPolicy("strict");
     }
     onOpenChange(nextOpen);
   };
@@ -181,7 +186,7 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(true);
     onErrorChange(null);
     const result = await connectSshEnvironment({
-      target,
+      target: savedBackendSshHostKeyPolicy === "ask" ? { ...target, hostKeyPolicy: "ask" } : target,
       label: "",
       ...(routeTarget ? { expectedEnvironmentId: routeTarget.environmentId } : {}),
     });
@@ -642,6 +647,33 @@ export function AddEnvironmentDialog({
               spellCheck={false}
             />
           </label>
+        </div>
+        <div>
+          <span
+            id="saved-backend-ssh-host-key"
+            className="mb-1.5 block text-xs font-medium text-foreground"
+          >
+            <T>Host key</T>
+          </span>
+          <ToggleGroup
+            aria-labelledby="saved-backend-ssh-host-key"
+            value={[savedBackendSshHostKeyPolicy]}
+            disabled={isAddingSavedBackend}
+            onValueChange={(next) => {
+              const value = next[0];
+              if (value === "strict" || value === "ask") setSavedBackendSshHostKeyPolicy(value);
+            }}
+          >
+            <Toggle value="strict">{gt("Exact match")}</Toggle>
+            <Toggle value="ask">{gt("Ask when it changes")}</Toggle>
+          </ToggleGroup>
+          <span className="mt-1 block text-2xs text-muted-foreground">
+            {savedBackendSshHostKeyPolicy === "strict"
+              ? gt("Connecting stops when the host key differs from the one in {file}.", {
+                  file: "known_hosts",
+                })
+              : gt("A changed host key shows its new fingerprint so you can trust it.")}
+          </span>
         </div>
         {error || discoveredSshHostsError ? (
           <Alert variant="error">

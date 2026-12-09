@@ -1,6 +1,10 @@
 import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
+import type {
+  DesktopSshEnvironmentTarget,
+  DesktopSshHostKeyPolicy,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -59,6 +63,11 @@ export interface SshConnectionInput {
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 
+export interface SshHostKeyPolicyUpdateInput {
+  readonly environmentId: EnvironmentId;
+  readonly hostKeyPolicy: DesktopSshHostKeyPolicy;
+}
+
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -82,6 +91,10 @@ export class ConnectionOnboarding extends Context.Service<
     >;
     readonly updateBearer: (
       input: BearerConnectionUpdateInput,
+    ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
+    /** Applies to every SSH route of the environment. */
+    readonly updateSshHostKeyPolicy: (
+      input: SshHostKeyPolicyUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
     /** Whether `host` answers this device as `environmentId`. Nothing is sent but the question. */
     readonly reaches: (input: {
@@ -267,6 +280,40 @@ const updateBearerConnection = Effect.fn(
   yield* registry.register(registration);
 });
 
+const isSshProfile = Schema.is(SshConnectionProfile);
+const isBearerCredential = Schema.is(BearerConnectionCredential);
+
+const updateSshHostKeyPolicy = Effect.fn(
+  "clientRuntime.connection.onboarding.updateSshHostKeyPolicy",
+)(function* (input: SshHostKeyPolicyUpdateInput) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+  for (const route of saved === undefined ? [] : connectionRoutes(saved)) {
+    const profile = Option.getOrNull(route.profile);
+    if (route.target._tag !== "SshConnectionTarget" || profile === null || !isSshProfile(profile)) {
+      continue;
+    }
+    const credential = Option.getOrNull(yield* credentials.get(route.target.connectionId));
+    if (credential === null || !isBearerCredential(credential)) {
+      return yield* new ConnectionBlockedError({
+        reason: "authentication",
+        ...translatableDetail(msg("The saved SSH credential is unavailable.")),
+      });
+    }
+    yield* registry.register(
+      new SshConnectionRegistration({
+        target: route.target,
+        profile: new SshConnectionProfile({
+          ...profile,
+          target: { ...profile.target, hostKeyPolicy: input.hostKeyPolicy },
+        }),
+        credential,
+      }),
+    );
+  }
+});
+
 export const prepareBearerConnectionUpdate = Effect.fn(
   "clientRuntime.connection.onboarding.prepareBearerConnectionUpdate",
 )(function* (options: {
@@ -400,6 +447,13 @@ export const make = Effect.gen(function* () {
     updateBearer: Effect.fnUntraced(
       function* (input) {
         return yield* updateBearerConnection(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
+    ),
+    updateSshHostKeyPolicy: Effect.fnUntraced(
+      function* (input) {
+        return yield* updateSshHostKeyPolicy(input);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),

@@ -12,6 +12,7 @@ import type {
   DesktopPreviewBridge,
   DesktopPreviewWebviewConfig,
   DesktopSshEnvironmentBootstrap,
+  DesktopSshEnvironmentTarget,
   DesktopWslState,
   EditorId,
   ExecutionEnvironmentDescriptor,
@@ -27,6 +28,7 @@ import {
   type JsonValue,
   type MediaRead,
   type Result,
+  type SshTarget,
   type TabAction,
 } from './bindings.ts'
 import type { SnapshotStore } from './snapshot.ts'
@@ -45,6 +47,8 @@ export const BRIDGE_EVENTS = {
   updateState: 'update-state',
   sshPasswordPrompt: 'ssh-password-prompt',
   sshPasswordPromptSettled: 'ssh-password-prompt-settled',
+  sshHostKeyPrompt: 'ssh-host-key-prompt',
+  sshHostKeyPromptSettled: 'ssh-host-key-prompt-settled',
   previewTunnelAccessRequest: 'preview-tunnel-access-request',
   previewPortForwards: 'preview-port-forwards',
   previewAnnotationVoice: 'preview-annotation-voice',
@@ -56,6 +60,11 @@ export const BRIDGE_EVENTS = {
   dragEnter: 'tauri://drag-enter',
   dragDrop: 'tauri://drag-drop',
 } as const
+
+/** A target saved before host-key policies existed has none; Rust reads that as `strict`. */
+function sshTarget(target: DesktopSshEnvironmentTarget): SshTarget {
+  return { ...target, hostKeyPolicy: target.hostKeyPolicy ?? 'strict' }
+}
 
 export type Listen = <T>(
   event: string,
@@ -408,12 +417,12 @@ export function createDesktopBridge({
     ensureSshEnvironment: async (target, options) =>
       (await unwrap(
         commands.ensureSshEnvironment(
-          { ...target },
+          sshTarget(target),
           options?.issuePairingToken === true
         )
       )) as DesktopSshEnvironmentBootstrap,
     disconnectSshEnvironment: target =>
-      done(commands.disconnectSshEnvironment({ ...target })),
+      done(commands.disconnectSshEnvironment(sshTarget(target))),
     fetchSshEnvironmentDescriptor: async httpBaseUrl =>
       (await unwrap(
         commands.fetchSshEnvironmentDescriptor(httpBaseUrl)
@@ -433,6 +442,13 @@ export function createDesktopBridge({
       }),
     resolveSshPasswordPrompt: (requestId, password) =>
       done(commands.resolveSshPasswordPrompt(requestId, password)),
+    onSshHostKeyPrompt: onObject(BRIDGE_EVENTS.sshHostKeyPrompt),
+    onSshHostKeyPromptSettled: listener =>
+      listen<unknown>(BRIDGE_EVENTS.sshHostKeyPromptSettled, requestId => {
+        if (typeof requestId === 'string') listener(requestId)
+      }),
+    resolveSshHostKeyPrompt: (requestId, trust) =>
+      done(commands.resolveSshHostKeyPrompt(requestId, trust)),
 
     // serverExposure
     getServerExposureState: () => unwrap(commands.getServerExposureState()),

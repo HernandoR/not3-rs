@@ -402,11 +402,16 @@ export const DesktopEnvironmentBootstrapSchema = Schema.Struct({
   bootstrapToken: Schema.optionalKey(Schema.String),
 });
 
+/** "ask" offers to trust a changed host key; absent means "strict". */
+export const DesktopSshHostKeyPolicySchema = Schema.Literals(["strict", "ask"]);
+export type DesktopSshHostKeyPolicy = typeof DesktopSshHostKeyPolicySchema.Type;
+
 export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
   alias: Schema.String,
   hostname: Schema.String,
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
+  hostKeyPolicy: Schema.optionalKey(DesktopSshHostKeyPolicySchema),
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 
@@ -451,6 +456,15 @@ export interface DesktopSshPasswordPromptRequest {
   expiresAt: string;
 }
 
+export interface DesktopSshHostKeyPromptRequest {
+  requestId: string;
+  destination: string;
+  keyType: string;
+  fingerprint: string;
+  knownHostsFile: string;
+  expiresAt: string;
+}
+
 export const DesktopSshPasswordPromptCancelledType = "ssh-password-prompt-cancelled" as const;
 
 export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
@@ -489,6 +503,11 @@ export const DesktopSshBearerBootstrapInputSchema = Schema.Struct({
 export const DesktopSshPasswordPromptResolutionInputSchema = Schema.Struct({
   requestId: Schema.String,
   password: Schema.NullOr(Schema.String),
+});
+
+export const DesktopSshHostKeyPromptResolutionInputSchema = Schema.Struct({
+  requestId: Schema.String,
+  trust: Schema.Boolean,
 });
 
 export const PersistedSavedEnvironmentRecordSchema = Schema.Struct({
@@ -1226,6 +1245,10 @@ export interface DesktopBridge {
   /** Fires with a prompt's request id once it is answered, cancelled, expired or abandoned. */
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
+  onSshHostKeyPrompt: (listener: (request: DesktopSshHostKeyPromptRequest) => void) => () => void;
+  /** Fires with a prompt's request id once it is answered, cancelled, expired or abandoned. */
+  onSshHostKeyPromptSettled: (listener: (requestId: string) => void) => () => void;
+  resolveSshHostKeyPrompt: (requestId: string, trust: boolean) => Promise<void>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
   setTailscaleServeEnabled: (input: {

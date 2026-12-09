@@ -12778,5 +12778,43 @@
   "e1aedcf602637b97": "El servidor local se detuvo inesperadamente y no se reinició.",
   "c6462aa2684536d9": "Otro programa está usando el puerto {port}, así que el servidor local no pudo iniciarse.",
   "06fec4f44dd24472": "No se pudo iniciar el servidor local. {error}",
-  "3b1d3726df08dd46": "{brand} no pudo usar el almacén de credenciales del sistema. Los inicios de sesión guardados solo duran hasta que cierres {brand}."
+  "3b1d3726df08dd46": "{brand} no pudo usar el almacén de credenciales del sistema. Los inicios de sesión guardados solo duran hasta que cierres {brand}.",
+  "50063066be49ee93": "The saved SSH credential is unavailable.",
+  "710a997dda7eaa22": "Could not trust the new host key.",
+  "437e86a3d1679665": "SSH host key changed",
+  "a8ec93e013bb4cb6": [
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    " ",
+    "sent a host key that does not match the one saved in",
+    " ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "k": "_gt_value_4",
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "3eedff4a30ca3ed1": "A changed key can mean someone is intercepting the connection (a man-in-the-middle attack). Trust it only if you expect the change, such as after the machine was rebuilt.",
+  "04d5530529696f11": "Key type",
+  "74bff0f8a0b5f649": "New fingerprint",
+  "577a5b5e06902b8a": "This prompt expired. Try connecting again.",
+  "4c158f95668c40e6": "Trust new key",
+  "32c900f076b2e845": "Exact match",
+  "f3a35f2f7092cc5a": "Ask when it changes",
+  "78ca6b3fd5a7a79a": "Connecting stops when the host key differs from the one in {file}.",
+  "b341db270bbbee9c": "A changed host key shows its new fingerprint so you can trust it.",
+  "11edf733f4b3c362": "Host key",
+  "561e01c937f57de7": "SSH host key"
 }

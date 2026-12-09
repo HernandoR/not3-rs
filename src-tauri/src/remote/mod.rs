@@ -15,7 +15,7 @@ use artifacts::{Artifacts, Download};
 use install::{LaunchHooks, LaunchRequest};
 use serde::Serialize;
 use specta::Type;
-use ssh::{Prompt, Session, SshClient, SshTarget};
+use ssh::{HostKeyPrompt, Prompt, Session, SshClient, SshTarget};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -57,6 +57,7 @@ pub struct SshBootstrap {
 /// What a connect needs from the app.
 pub struct EnsureHooks<'a> {
     pub prompt: Prompt<'a>,
+    pub trust_host_key: HostKeyPrompt<'a>,
     pub confirm_stop_electron: &'a dyn Fn(&str) -> bool,
     pub download: Download<'a>,
     /// Told the host and the path of a database backup the launcher took there.
@@ -105,6 +106,7 @@ impl SshEnvironments {
         if target.port.is_some() {
             merged.port = target.port;
         }
+        merged.host_key_policy = target.host_key_policy;
         Ok((merged, resolved.identity_files))
     }
 
@@ -136,7 +138,13 @@ impl SshEnvironments {
             .take()
             .and_then(|previous| previous.session.secret.clone());
         let client = self.client()?;
-        let mut session = client.open(&resolved, identity_files, secret, hooks.prompt)?;
+        let mut session = client.open(
+            &resolved,
+            identity_files,
+            secret,
+            hooks.prompt,
+            hooks.trust_host_key,
+        )?;
         let pin = &self.artifacts.pin;
         let request = LaunchRequest {
             home: format!("\"$HOME/{}\"", crate::brand::HOME_DIR_NAME),
@@ -202,9 +210,11 @@ impl SshEnvironments {
 }
 
 /// The UI saves the returned target; a port `ssh -G` resolved would pin the alias's current one.
+/// A reused connection may predate a policy change, so the requested policy wins.
 fn target_for_ui(resolved: &SshTarget, requested: &SshTarget) -> SshTarget {
     SshTarget {
         port: requested.port,
+        host_key_policy: requested.host_key_policy,
         ..resolved.clone()
     }
 }
