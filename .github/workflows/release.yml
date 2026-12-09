@@ -75,10 +75,15 @@ jobs:
           rustup toolchain install
           rustup target add ${{ matrix.target }}
 
+      # A tag run can restore only caches saved on its own tag or on main, so caches saved by an
+      # earlier tag never help the next release. release-cache.yml fills these keys on main;
+      # tag runs only restore them and do not save (a tag-scoped copy is never read again).
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: release-${{ matrix.target }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux dependencies
         if: contains(matrix.target, 'linux')
