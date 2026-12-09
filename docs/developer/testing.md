@@ -6,10 +6,37 @@ Testing patterns for Rust and TypeScript, with focus on Tauri-specific mocking.
 
 ```bash
 pnpm run check:all      # All tests and checks
-pnpm run test           # TypeScript tests (watch mode)
-pnpm run test:run       # TypeScript tests (single run)
+pnpm run test           # Every package's TypeScript tests, then scripts/lib (single run)
+pnpm run test:packages  # The same without apps/web
+pnpm run test:web       # apps/web unit tests; extra args pass through (--shard=1/2)
 pnpm run rust:test      # Rust tests
 ```
+
+### Test Cache
+
+`test`, `test:packages` and `test:web` run each package's `test` script through
+`vp run --cache`. Vite Task records every file the test process reads (the package's
+source, the workspace packages it imports, `vite.config.ts`, tsconfigs, `package.json`
+files, `node_modules`) and the command line. When none of them changed since the last
+passing run, it replays that run's output instead of running the tests:
+
+```
+~/packages/contracts$ vp test run --config ../../vite.config.ts --dir . ◉ cache hit, replaying
+```
+
+- `vp run --cache -vv --filter <pkg> test` lists the inputs of a cached run;
+  `--dry-run` shows what would hit without running anything.
+- Tasks run in a clean environment. Only Vite Task's fixed pass-through list (`PATH`,
+  `HOME`, `CI`, ...) reaches a test, so a test that needs another variable gets it
+  through its own setup, not from your shell.
+- `packages/shared` defines `test` as a task in its own `vite.config.ts` with an explicit
+  input list. The file tracer behind automatic tracking crashes in a process whose working
+  directory was deleted, which one of its shell tests does on purpose. If shared starts
+  importing another workspace package, add that package to the list.
+- Failing runs are never cached. To force a rerun, use `vp run --no-cache ...` or
+  `vp cache clean` (deletes `node_modules/.vite/task-cache`).
+- CI keeps the same directory in the GitHub Actions cache (`.github/workflows/ci.yml`), so a
+  push reruns only the packages whose inputs changed.
 
 ## TypeScript Testing
 
