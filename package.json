@@ -12,7 +12,7 @@
     "lint": "vp lint --report-unused-disable-directives",
     "fmt": "vp fmt",
     "fmt:check": "vp fmt --check",
-    "test": "vp run -r test && cd scripts && vp test run --config ../vite.config.ts --dir lib",
+    "test": "vp run -r --parallel --concurrency-limit 4 test && cd scripts && vp test run --config ../vite.config.ts --dir lib",
     "test:scripts": "node --test scripts/*.test.ts",
     "ferrum:build": "node scripts/build-ferrum.ts",
     "npm:assemble": "node scripts/assemble-npm.ts",

@@ -1,6 +1,8 @@
 name: 'CI'
 
-# Every code check runs on one Linux runner. Platform builds happen only in release.yml.
+# Code checks run on Linux in two parallel jobs: `js` (typecheck, lint, JS tests) and `rust`
+# (Ferrum sidecar, fmt, clippy, Rust tests). The JS checks do not need the sidecar, so neither job
+# waits for the other. Platform builds happen only in release.yml.
 # All runs, fork PRs included, use a GitHub-hosted runner. `just setup` installs the toolchains.
 on:
   pull_request:
@@ -18,7 +20,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  check:
+  js:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -30,25 +32,6 @@ jobs:
       - name: Setup environment
         run: just setup
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: './src-tauri -> target'
-
-      # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
-      - name: Ferrum build cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/not3-ferrum/builds
-          key: ferrum-${{ runner.os }}-${{ runner.arch }}-host-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
-
-      # The shell crate needs the sidecar binary (externalBin) and regenerates the pinned ledger.
-      - name: Build Ferrum sidecar
-        run: pnpm run ferrum:build
-
-      - name: Pinned ledger is up to date
-        run: git diff --exit-code -- src-tauri/src/home/ledger_pin.rs
-
       - name: Typecheck
         run: pnpm run typecheck
 
@@ -59,17 +42,66 @@ jobs:
           pnpm run ast:lint
           pnpm run bridge:format:check
 
-      - name: Rust format
-        run: pnpm run rust:fmt:check
-
-      - name: Rust clippy
-        run: pnpm run rust:clippy
-
       - name: JS tests
         run: pnpm run test
 
       - name: Script tests
         run: pnpm run test:scripts
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install just
+        uses: extractions/setup-just@v3
+
+      - name: Setup environment
+        run: just setup
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
+      - name: Ferrum build cache
+        id: ferrum-binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/not3-ferrum/builds
+          key: ferrum-${{ runner.os }}-${{ runner.arch }}-host-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
+
+      # When the pin moves, the binary cache misses. Cargo's target directory from the newest main
+      # build then lets cargo recompile only what changed instead of all of Ferrum. Only main saves
+      # it, so branches do not fill the cache quota with copies of a large directory.
+      - name: Restore Ferrum target cache
+        if: steps.ferrum-binary.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/not3-ferrum/target
+          key: ferrum-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('ferrum.pin.toml') }}
+          restore-keys: ferrum-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+
+      # The shell crate needs the sidecar binary (externalBin) and regenerates the pinned ledger.
+      - name: Build Ferrum sidecar
+        run: FERRUM_TARGET_DIR="$HOME/.cache/not3-ferrum/target" pnpm run ferrum:build
+
+      - name: Save Ferrum target cache
+        if: github.ref == 'refs/heads/main' && steps.ferrum-binary.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/not3-ferrum/target
+          key: ferrum-target-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('ferrum.pin.toml') }}
+
+      - name: Pinned ledger is up to date
+        run: git diff --exit-code -- src-tauri/src/home/ledger_pin.rs
+
+      - name: Rust format
+        run: pnpm run rust:fmt:check
+
+      - name: Rust clippy
+        run: pnpm run rust:clippy
 
       - name: Rust tests
         run: pnpm run rust:test
