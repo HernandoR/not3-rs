@@ -12828,5 +12828,28 @@
   "78ca6b3fd5a7a79a": "Connecting stops when the host key differs from the one in {file}.",
   "b341db270bbbee9c": "A changed host key shows its new fingerprint so you can trust it.",
   "11edf733f4b3c362": "Host key",
-  "561e01c937f57de7": "SSH host key"
+  "561e01c937f57de7": "SSH host key",
+  "47eba178af2d3dfd": "Agenthistorik",
+  "4bfa336b0285f121": "{count, plural, one {Från {count} projekt.} other {Från {count} projekt.}}",
+  "d12eae3d8052e57c": "{count, plural, one {{count} projekt kunde inte importeras.} other {{count} projekt kunde inte importeras.}}",
+  "041bf54373c3df46": "Sök igen",
+  "3360b220b3d7e7aa": "{count, plural, one {Importera {count} projekt} other {Importera {count} projekt}}",
+  "63fe1b258864a1c3": [
+    "Lägg till projekt från din historik i ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " och importera deras trådar. Befintliga projekt importerar bara sessioner de inte redan har."
+  ],
+  "cc6c1b89d3f0960b": "Anslut en miljö för att importera dess agenthistorik.",
+  "f7a68f856105a69f": "Sök igen",
+  "e714da60f55052d1": "Letar efter projekt i agenthistoriken…",
+  "ee16286587b05651": "Inga projekt hittades i agenthistoriken.",
+  "de43c6133a0320a5": "Den här anslutningen kan inte importera projekt eller trådhistorik.",
+  "6fdc44179e39de35": "Välj nya",
+  "382dcc85d648b2df": "Import",
+  "c4f11af3a212d1a1": "Importera projekt och trådar",
+  "c5ebec6e89fff540": "importera projekt sessioner trådar historik claude code codex pi leverantör migrera"
 }

@@ -12821,5 +12821,28 @@
   "78ca6b3fd5a7a79a": "Connecting stops when the host key differs from the one in {file}.",
   "b341db270bbbee9c": "A changed host key shows its new fingerprint so you can trust it.",
   "11edf733f4b3c362": "Host key",
-  "561e01c937f57de7": "SSH host key"
+  "561e01c937f57de7": "SSH host key",
+  "47eba178af2d3dfd": "Agentenverlauf",
+  "4bfa336b0285f121": "{count, plural, one {Aus {count} Projekt.} other {Aus {count} Projekten.}}",
+  "d12eae3d8052e57c": "{count, plural, one {{count} Projekt konnte nicht importiert werden.} other {{count} Projekte konnten nicht importiert werden.}}",
+  "041bf54373c3df46": "Erneut suchen",
+  "3360b220b3d7e7aa": "{count, plural, one {{count} Projekt importieren} other {{count} Projekte importieren}}",
+  "63fe1b258864a1c3": [
+    "Füge Projekte aus dem Verlauf von ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " hinzu und importiere ihre Threads. Bestehende Projekte importieren nur Sitzungen, die ihnen noch fehlen."
+  ],
+  "cc6c1b89d3f0960b": "Verbinde eine Umgebung, um ihren Agentenverlauf zu importieren.",
+  "f7a68f856105a69f": "Erneut suchen",
+  "e714da60f55052d1": "Suche nach Projekten im Agentenverlauf…",
+  "ee16286587b05651": "Keine Projekte im Agentenverlauf gefunden.",
+  "de43c6133a0320a5": "Diese Verbindung kann keine Projekte oder Thread-Verläufe importieren.",
+  "6fdc44179e39de35": "Neue auswählen",
+  "382dcc85d648b2df": "Import",
+  "c4f11af3a212d1a1": "Projekte und Threads importieren",
+  "c5ebec6e89fff540": "importieren projekte sitzungen threads verlauf claude code codex pi anbieter migrieren"
 }

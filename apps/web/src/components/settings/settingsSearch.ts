@@ -20,6 +20,7 @@ import { BRAND_NAME, CLI_BIN_NAME } from "@t3tools/shared/brand";
 
 export type SettingsPath =
   | "/settings/projects"
+  | "/settings/import"
   | "/settings/general"
   | "/settings/diagnostics"
   | "/settings/voice"
@@ -96,6 +97,7 @@ export interface SettingsSearchAvailability {
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diagnostics": msg("Diagnostics"),
   "/settings/projects": msg("Projects"),
+  "/settings/import": msg("Import"),
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
@@ -161,7 +163,12 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Code"),
-    paths: ["/settings/projects", "/settings/source-control", "/settings/worktrees"],
+    paths: [
+      "/settings/projects",
+      "/settings/import",
+      "/settings/source-control",
+      "/settings/worktrees",
+    ],
   },
   {
     heading: msg("Connections"),
@@ -1458,6 +1465,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "import-agent-history",
+    title: msg("Import projects and threads"),
+    to: "/settings/import",
+    environmentOnly: true,
+    searchTerms: [
+      msg("import projects sessions threads history claude code codex pi provider migrate"),
+    ],
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1472,6 +1488,7 @@ const SEARCH_ITEMS_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id,
 const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScope | null>> = {
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
+  "/settings/import": null,
   "/settings/general": null,
   "/settings/voice": null,
   "/settings/appearance": null,
