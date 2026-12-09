@@ -17,8 +17,9 @@ themselves.
 - The same workflow publishes Ferrum to npm as `@not3code/not3` (`npx @not3code/not3`); see
   [npm-release.md](./npm-release.md).
 - `.github/workflows/ci.yml` runs every code check (typecheck, lint, JS, script and Rust tests,
-  clippy, format, pinned-ledger drift) on one `ubuntu-latest` runner for pull requests and pushes
-  to `main`.
+  clippy, format, pinned-ledger drift) on parallel `ubuntu-latest` jobs for pull requests and
+  pushes to `main`. JS tests replay unchanged packages from the Vite Task cache
+  ([testing.md](./testing.md#test-cache)).
 
 ## Runners
 
