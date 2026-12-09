@@ -1,9 +1,9 @@
 //! The SSH environment group: host discovery, connecting to the pinned Ferrum on a host, the
-//! password prompts `ssh` needs, and the few HTTP requests the UI sends through the forward
-//! before it opens its own connection.
+//! password and host-key prompts a sign-in needs, and the few HTTP requests the UI sends through
+//! the forward before it opens its own connection.
 
 use crate::commands::blocking;
-use crate::remote::ssh::{DiscoveredHost, PasswordRequest, SshTarget};
+use crate::remote::ssh::{DiscoveredHost, HostKeyTrustRequest, PasswordRequest, SshTarget};
 use crate::remote::{EnsureHooks, SshBootstrap, SshEnvironments};
 use serde::Serialize;
 use specta::Type;
@@ -15,6 +15,8 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
 pub const PROMPT_EVENT: &str = "ssh-password-prompt";
 pub const PROMPT_SETTLED_EVENT: &str = "ssh-password-prompt-settled";
+pub const HOST_KEY_PROMPT_EVENT: &str = "ssh-host-key-prompt";
+pub const HOST_KEY_PROMPT_SETTLED_EVENT: &str = "ssh-host-key-prompt-settled";
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// A prompt the UI shows (`DesktopSshPasswordPromptRequest`).
@@ -28,46 +30,77 @@ pub struct PasswordPromptEvent {
     pub expires_at: String,
 }
 
-/// Prompts waiting for the user. An answer lives only in memory, for the session that asked.
-#[derive(Default)]
-pub struct SshPasswordPrompts {
-    pending: Mutex<HashMap<String, mpsc::Sender<Option<String>>>>,
+/// A changed host key the UI asks about (`DesktopSshHostKeyPromptRequest`).
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKeyPromptEvent {
+    pub request_id: String,
+    pub destination: String,
+    pub key_type: String,
+    pub fingerprint: String,
+    pub known_hosts_file: String,
+    pub expires_at: String,
 }
 
+/// Prompts of one kind waiting for the user. An answer lives only in memory, for the session
+/// that asked.
+pub struct PendingPrompts<A> {
+    pending: Mutex<HashMap<String, mpsc::Sender<Option<A>>>>,
+    expired: &'static str,
+}
+
+/// The password or one-time code prompts.
+pub type SshPasswordPrompts = PendingPrompts<String>;
+/// The changed-host-key prompts; the answer is whether the user trusts the new key.
+pub type SshHostKeyPrompts = PendingPrompts<bool>;
+
 impl SshPasswordPrompts {
-    /// Shows the prompt and waits for the answer; `None` when the user cancels or it expires.
-    pub fn ask(
-        &self,
-        request: PasswordRequest,
-        show: impl FnOnce(PasswordPromptEvent),
-    ) -> Option<String> {
+    pub fn passwords() -> Self {
+        Self::new("SSH password prompt expired. Try connecting again.")
+    }
+}
+
+impl SshHostKeyPrompts {
+    pub fn host_keys() -> Self {
+        Self::new("SSH host key prompt expired. Try connecting again.")
+    }
+}
+
+impl<A> PendingPrompts<A> {
+    fn new(expired: &'static str) -> Self {
+        Self {
+            pending: Mutex::new(HashMap::new()),
+            expired,
+        }
+    }
+
+    /// Shows a prompt with a new request id and its expiry time, and waits for the answer;
+    /// `None` when the user cancels or it expires.
+    pub fn ask(&self, show: impl FnOnce(String, String)) -> Option<A> {
         let request_id = crate::utils::random_hex(16);
         let (sender, receiver) = mpsc::channel();
         self.lock().insert(request_id.clone(), sender);
         let expires_at = chrono::Utc::now()
             + chrono::Duration::from_std(PROMPT_TIMEOUT).expect("a short timeout");
-        show(PasswordPromptEvent {
-            request_id: request_id.clone(),
-            destination: request.destination,
-            username: request.username,
-            prompt: request.prompt,
-            expires_at: expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-        });
+        show(
+            request_id.clone(),
+            expires_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        );
         let answer = receiver.recv_timeout(PROMPT_TIMEOUT).ok().flatten();
         self.lock().remove(&request_id);
         answer
     }
 
-    pub fn resolve(&self, request_id: &str, password: Option<String>) -> Result<(), String> {
+    pub fn resolve(&self, request_id: &str, answer: Option<A>) -> Result<(), String> {
         let sender = self
             .lock()
             .remove(request_id)
-            .ok_or_else(|| "SSH password prompt expired. Try connecting again.".to_string())?;
-        let _ = sender.send(password);
+            .ok_or_else(|| self.expired.to_string())?;
+        let _ = sender.send(answer);
         Ok(())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, mpsc::Sender<Option<String>>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, mpsc::Sender<Option<A>>>> {
         self.pending.lock().expect("ssh prompts lock")
     }
 }
@@ -79,16 +112,53 @@ fn emit_to_main<S: Serialize + Clone>(app: &AppHandle, event: &str, payload: S) 
     }
 }
 
-fn prompt_user(app: &AppHandle, request: PasswordRequest) -> Option<String> {
-    let prompts = app.state::<SshPasswordPrompts>();
-    let mut request_id = String::new();
-    let answer = prompts.ask(request, |event| {
-        request_id.clone_from(&event.request_id);
+/// Shows one prompt in the main window and tells it when the prompt is settled.
+fn ask_in_main<A, E: Serialize + Clone>(
+    app: &AppHandle,
+    prompts: &PendingPrompts<A>,
+    (event, settled_event): (&str, &str),
+    payload: impl FnOnce(String, String) -> E,
+) -> Option<A> {
+    let mut asked = String::new();
+    let answer = prompts.ask(|request_id, expires_at| {
+        asked.clone_from(&request_id);
         crate::commands::window::reveal_main_window(app);
-        emit_to_main(app, PROMPT_EVENT, event);
+        emit_to_main(app, event, payload(request_id, expires_at));
     });
-    emit_to_main(app, PROMPT_SETTLED_EVENT, request_id);
+    emit_to_main(app, settled_event, asked);
     answer
+}
+
+fn prompt_user(app: &AppHandle, request: PasswordRequest) -> Option<String> {
+    ask_in_main(
+        app,
+        &app.state::<SshPasswordPrompts>(),
+        (PROMPT_EVENT, PROMPT_SETTLED_EVENT),
+        |request_id, expires_at| PasswordPromptEvent {
+            request_id,
+            destination: request.destination,
+            username: request.username,
+            prompt: request.prompt,
+            expires_at,
+        },
+    )
+}
+
+/// Cancel, an expired prompt and a closed window all answer `false`.
+fn ask_trust_host_key(app: &AppHandle, request: HostKeyTrustRequest) -> bool {
+    ask_in_main(
+        app,
+        &app.state::<SshHostKeyPrompts>(),
+        (HOST_KEY_PROMPT_EVENT, HOST_KEY_PROMPT_SETTLED_EVENT),
+        |request_id, expires_at| HostKeyPromptEvent {
+            request_id,
+            destination: request.destination,
+            key_type: request.key_type,
+            fingerprint: request.fingerprint,
+            known_hosts_file: request.known_hosts_file,
+            expires_at,
+        },
+    ) == Some(true)
 }
 
 pub(crate) fn confirm_stop_electron(app: &AppHandle, host: &str) -> bool {
@@ -152,6 +222,7 @@ pub async fn ensure_ssh_environment(
 ) -> Result<SshBootstrap, String> {
     blocking(move || {
         let prompt = |request| prompt_user(&app, request);
+        let trust_host_key = |request| ask_trust_host_key(&app, request);
         let confirm = |host: &str| confirm_stop_electron(&app, host);
         let backup = |host: &str, path: &str| tell_backup(&app, host, path);
         app.state::<SshEnvironments>().ensure(
@@ -159,6 +230,7 @@ pub async fn ensure_ssh_environment(
             issue_pairing_token,
             &EnsureHooks {
                 prompt: &prompt,
+                trust_host_key: &trust_host_key,
                 confirm_stop_electron: &confirm,
                 download: &crate::remote::artifacts::http_download,
                 backup_taken: &backup,
@@ -182,6 +254,16 @@ pub fn resolve_ssh_password_prompt(
     password: Option<String>,
 ) -> Result<(), String> {
     prompts.resolve(&request_id, password)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn resolve_ssh_host_key_prompt(
+    prompts: State<'_, SshHostKeyPrompts>,
+    request_id: String,
+    trust: bool,
+) -> Result<(), String> {
+    prompts.resolve(&request_id, Some(trust))
 }
 
 /// The UI's requests through a forward reach only this machine's loopback.
@@ -296,29 +378,20 @@ pub async fn fetch_ssh_session_state(
 mod tests {
     use super::*;
 
-    fn request() -> PasswordRequest {
-        PasswordRequest {
-            destination: "build".to_string(),
-            username: None,
-            prompt: "Enter the SSH password or verification code for build.".to_string(),
-        }
-    }
-
     #[test]
     fn a_prompt_returns_what_the_user_answers_and_then_expires() {
-        let prompts = std::sync::Arc::new(SshPasswordPrompts::default());
+        let prompts = std::sync::Arc::new(SshPasswordPrompts::passwords());
         let (shown, seen) = mpsc::channel();
         let asking = {
             let prompts = std::sync::Arc::clone(&prompts);
-            std::thread::spawn(move || prompts.ask(request(), |event| shown.send(event).unwrap()))
+            std::thread::spawn(move || prompts.ask(|request_id, _| shown.send(request_id).unwrap()))
         };
-        let event = seen.recv().unwrap();
-        assert_eq!(event.destination, "build");
+        let request_id = seen.recv().unwrap();
         prompts
-            .resolve(&event.request_id, Some("hunter2".to_string()))
+            .resolve(&request_id, Some("hunter2".to_string()))
             .unwrap();
         assert_eq!(asking.join().unwrap(), Some("hunter2".to_string()));
-        assert!(prompts.resolve(&event.request_id, None).is_err());
+        assert!(prompts.resolve(&request_id, None).is_err());
     }
 
     #[test]

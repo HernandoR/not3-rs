@@ -287,16 +287,27 @@ describe("ConnectionCatalogDocument", () => {
     expect(putRemoteDpopTokenInCatalog(otherRelay, REMOTE_TOKEN)).toBe(otherRelay);
   });
 
-  it("decodes a document written before the disabled list existed", () => {
+  it("decodes a document written before the disabled list and SSH host key policy existed", () => {
+    const sshTarget = { alias: "devbox", hostname: "devbox", username: null, port: null };
     const decoded = decodeCatalogDocument({
       schemaVersion: 1,
       targets: [],
-      profiles: [],
+      profiles: [
+        {
+          _tag: "SshConnectionProfile",
+          connectionId: "ssh-1",
+          environmentId: ENVIRONMENT_ID,
+          label: "SSH",
+          target: sshTarget,
+        },
+      ],
       credentials: [],
       remoteDpopTokens: [],
     });
 
     expect(decoded.disabledEnvironmentIds).toEqual([]);
+    expect(decoded.profiles[0]).toMatchObject({ target: sshTarget });
+    expect(decoded.profiles[0]).not.toHaveProperty("target.hostKeyPolicy");
   });
 
   it("switches a saved environment off and back on without touching its records", () => {
