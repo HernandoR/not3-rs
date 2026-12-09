@@ -17,7 +17,8 @@ const args = process.argv.slice(2);
 fs.writeFileSync(process.env.FAKE_CARGO_LOG, JSON.stringify({ args, cwd: process.cwd(), env: process.env }));
 const triple = args[args.indexOf("--target") + 1];
 const exe = triple.includes("windows") ? "t3code-server.exe" : "t3code-server";
-const dir = path.join(process.cwd(), "target", triple, "release");
+const targetDir = args.includes("--target-dir") ? args[args.indexOf("--target-dir") + 1] : path.join(process.cwd(), "target");
+const dir = path.join(targetDir, triple, "release");
 fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, exe), ${JSON.stringify(BINARY_BYTES)});
 `;
@@ -162,6 +163,18 @@ NodeTest.describe("build-ferrum", () => {
     const { env } = JSON.parse(NodeFS.readFileSync(log, "utf8"));
     NodeAssert.equal(env.T3CODE_BUILD_RELAY_URL, undefined);
     NodeAssert.equal(env.KEEP_ME, "yes");
+  });
+
+  NodeTest.it("builds into FERRUM_TARGET_DIR when it is set", () => {
+    const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+    const targetDir = NodePath.join(root, "shared-target");
+    const result = run({ FERRUM_TARGET_DIR: targetDir });
+    NodeAssert.equal(result.status, 0, result.stderr);
+    const call = JSON.parse(NodeFS.readFileSync(log, "utf8"));
+    NodeAssert.deepEqual(call.args.slice(5, 7), ["--target-dir", targetDir]);
+    NodeAssert.ok(NodeFS.existsSync(NodePath.join(targetDir, TRIPLE, "release", "t3code-server")));
+    const copied = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "binaries", `ferrum-${TRIPLE}`), "utf8");
+    NodeAssert.equal(copied, BINARY_BYTES);
   });
 
   NodeTest.it("appends .exe for windows targets", () => {
