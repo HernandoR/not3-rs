@@ -43,9 +43,38 @@ jobs:
           pnpm run ast:lint
           pnpm run bridge:format:check
 
+      # Vite Task's cache (`vp run --cache`) replays a package's tests when nothing they read has
+      # changed. Its fingerprint holds every file the test process read (the package's own source,
+      # the sibling packages it imports, vite.config.ts, tsconfigs, package.json files and the
+      # installed node_modules, including pnpm's copy of the lockfile), the command and its
+      # arguments. packages/shared lists its inputs instead (see its vite.config.ts). Tasks get a
+      # clean environment: only Vite Task's fixed pass-through list (PATH, HOME, CI, GITHUB_*, ...)
+      # reaches them, and no test reads a per-run value from it. Node.js comes from package.json
+      # "engines", which is an input. The Actions key therefore leaves inputs out and names only
+      # the job and runner; the commit makes each entry unique, and restore-keys picks the newest
+      # earlier entry. Restore after `just setup`, because the install writes node_modules.
+      - name: Restore Vite Task cache
+        id: vite-task-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: node_modules/.vite/task-cache
+          key: vite-task-js-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: vite-task-js-${{ runner.os }}-${{ runner.arch }}-
+
       # Every package except apps/web; web-tests runs that one in shards.
       - name: JS tests
         run: pnpm run test:packages
+
+      # Pull requests save too, unlike the Ferrum target cache: the entry is a few MB, a PR's
+      # later pushes restore it (other PRs cannot see it), and that is where skipping unchanged
+      # packages saves the most. Vite Task stores only passing runs, so a run whose tests failed
+      # still saves the packages that passed.
+      - name: Save Vite Task cache
+        if: ${{ !cancelled() && steps.vite-task-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: node_modules/.vite/task-cache
+          key: ${{ steps.vite-task-cache.outputs.cache-primary-key }}
 
       - name: Script tests
         run: pnpm run test:scripts
@@ -68,8 +97,25 @@ jobs:
       - name: Setup environment
         run: just setup
 
+      # Same Vite Task cache as the js job, one entry per shard. The shard argument is part of the
+      # fingerprint, so each shard only replays its own result.
+      - name: Restore Vite Task cache
+        id: vite-task-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: node_modules/.vite/task-cache
+          key: vite-task-web-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: vite-task-web-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Web unit tests
-        run: pnpm --filter @t3tools/web run test --shard=${{ matrix.shard }}/2
+        run: pnpm run test:web --shard=${{ matrix.shard }}/2
+
+      - name: Save Vite Task cache
+        if: ${{ !cancelled() && steps.vite-task-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: node_modules/.vite/task-cache
+          key: ${{ steps.vite-task-cache.outputs.cache-primary-key }}
 
   rust:
     runs-on: ubuntu-latest
