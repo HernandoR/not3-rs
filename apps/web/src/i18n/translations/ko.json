@@ -12750,5 +12750,27 @@
   "78ca6b3fd5a7a79a": "Connecting stops when the host key differs from the one in {file}.",
   "b341db270bbbee9c": "A changed host key shows its new fingerprint so you can trust it.",
   "11edf733f4b3c362": "Host key",
-  "561e01c937f57de7": "SSH host key"
+  "561e01c937f57de7": "SSH host key",
+  "47eba178af2d3dfd": "에이전트 기록",
+  "4bfa336b0285f121": "{count, plural, other {프로젝트 {count}개에서.}}",
+  "d12eae3d8052e57c": "{count, plural, other {프로젝트 {count}개를 가져오지 못했습니다.}}",
+  "041bf54373c3df46": "다시 검색",
+  "3360b220b3d7e7aa": "{count, plural, other {프로젝트 {count}개 가져오기}}",
+  "63fe1b258864a1c3": [
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    " 기록에서 찾은 프로젝트를 추가하고 스레드를 가져옵니다. 이미 있는 프로젝트는 아직 없는 세션만 가져옵니다."
+  ],
+  "cc6c1b89d3f0960b": "환경을 연결하면 에이전트 기록을 가져올 수 있습니다.",
+  "f7a68f856105a69f": "다시 검색",
+  "e714da60f55052d1": "에이전트 기록에서 프로젝트를 찾는 중…",
+  "ee16286587b05651": "에이전트 기록에서 프로젝트를 찾지 못했습니다.",
+  "de43c6133a0320a5": "이 연결에서는 프로젝트나 스레드 기록을 가져올 수 없습니다.",
+  "6fdc44179e39de35": "새 항목 선택",
+  "382dcc85d648b2df": "가져오기",
+  "c4f11af3a212d1a1": "프로젝트 및 스레드 가져오기",
+  "c5ebec6e89fff540": "가져오기 프로젝트 세션 스레드 기록 claude code codex pi 공급자 마이그레이션"
 }
