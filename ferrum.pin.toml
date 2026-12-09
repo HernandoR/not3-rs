@@ -7,10 +7,11 @@
 # (linked pull request snapshots reread on panel open, PR detail and every 5 minutes, with one
 # GitHub rate limiter; also offered upstream as ttulttul/Ferrum#489), and HernandoR/Ferrum#4
 # (a checkpoint never captured, as in a "No project" thread's scratch folder, sends the
-# reference's ref name instead of an empty ref). Move the pin by merging
+# reference's ref name instead of an empty ref), and HernandoR/Ferrum#5 (Claude Code refusing
+# Full access as root says why, and its startup stderr is logged at warn). Move the pin by merging
 # upstream into the fork, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "5ba6f8e0a286935ac3218421a98f90a39b0ec683"
+commit = "865e0121800f3f2873639ad31686d363e3ab465b"
 contract = "0.1.13"
 database_migration = 121
 
