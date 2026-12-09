@@ -2,6 +2,8 @@
 //! host. A session signs in once; on Unix it keeps a ControlMaster that later commands and the
 //! port forward reuse, so a one-time code is asked for only once. A password or code the user
 //! types reaches `ssh` through `SSH_ASKPASS`, which points at this app (see [`askpass_reply`]).
+//! A host key that no longer matches `known_hosts` stops the sign-in, unless the environment's
+//! [`HostKeyPolicy`] is `Ask` and the user trusts the new key.
 
 use super::install::Transport;
 use serde::{Deserialize, Serialize};
@@ -18,6 +20,24 @@ const ASKPASS_SECRET: &str = "NOT3_SSH_AUTH_SECRET";
 const MAX_PASSWORD_PROMPTS: usize = 2;
 const CONNECT_WAIT: Duration = Duration::from_secs(90);
 
+/// What a sign-in does when the host's key differs from the one in `known_hosts`
+/// (`DesktopSshHostKeyPolicy`). A target saved without one is `Strict`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum HostKeyPolicy {
+    /// Refuse, as `ssh` does.
+    #[default]
+    Strict,
+    /// Show the new key and, when the user trusts it, replace the old one and sign in again.
+    Ask,
+}
+
+impl HostKeyPolicy {
+    fn is_strict(&self) -> bool {
+        *self == Self::Strict
+    }
+}
+
 /// An SSH host as the UI saves it (`DesktopSshEnvironmentTarget`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 pub struct SshTarget {
@@ -25,6 +45,14 @@ pub struct SshTarget {
     pub hostname: String,
     pub username: Option<String>,
     pub port: Option<u16>,
+    /// Not part of [`SshTarget::key`]: changing it keeps the environment and its connection.
+    #[serde(
+        rename = "hostKeyPolicy",
+        default,
+        skip_serializing_if = "HostKeyPolicy::is_strict"
+    )]
+    #[specta(optional)]
+    pub host_key_policy: HostKeyPolicy,
 }
 
 impl SshTarget {
@@ -100,6 +128,7 @@ pub fn parse_ssh_g(alias: &str, stdout: &str) -> ResolvedHost {
             hostname: non_empty("hostname").unwrap_or_else(|| alias.to_string()),
             username: non_empty("user"),
             port: non_empty("port").and_then(|port| port.parse().ok()),
+            host_key_policy: HostKeyPolicy::Strict,
         },
         identity_files,
     }
@@ -236,6 +265,65 @@ fn is_agent_signing_failure(stderr: &str) -> bool {
     stderr.contains("sign_and_send_pubkey: signing failed")
 }
 
+/// A host key that differs from the one `known_hosts` holds, as `ssh` reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostKeyChange {
+    pub key_type: String,
+    /// The fingerprint of the key the host sent now.
+    pub fingerprint: String,
+    pub known_hosts_file: String,
+    /// The host as `known_hosts` names it (`[host]:port` for a port other than 22).
+    pub host_pattern: String,
+}
+
+/// Reads the "REMOTE HOST IDENTIFICATION HAS CHANGED" report. The file comes from the
+/// "Offending <type> key in <file>:<line>" line, because OpenSSH cuts the "Add correct host key
+/// in" line short; the host comes from the `-R '<host>'` of the `ssh-keygen` line it suggests.
+pub fn parse_host_key_change(stderr: &str) -> Option<HostKeyChange> {
+    if !stderr.contains("REMOTE HOST IDENTIFICATION HAS CHANGED") {
+        return None;
+    }
+    let lines: Vec<&str> = stderr.lines().map(str::trim).collect();
+    let (mut key_type, mut fingerprint, mut file, mut host) = (None, None, None, None);
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(sent) = line
+            .strip_prefix("The fingerprint for the ")
+            .and_then(|rest| rest.strip_suffix(" key sent by the remote host is"))
+        {
+            key_type = key_type.or(Some(sent));
+            let next = lines.get(index + 1).copied().unwrap_or_default();
+            fingerprint = fingerprint.or(Some(next.strip_suffix('.').unwrap_or(next)));
+        } else if let Some((_, location)) = line
+            .strip_prefix("Offending ")
+            .and_then(|rest| rest.split_once(" key in "))
+        {
+            let path = location
+                .rsplit_once(':')
+                .filter(|(_, number)| number.parse::<u64>().is_ok())
+                .map(|(path, _)| path);
+            file = file.or(path);
+        } else if line.starts_with("ssh-keygen ") {
+            let quoted = line.rsplit_once(" -R ").map(|(_, argument)| argument);
+            host = host.or(quoted.and_then(|argument| {
+                ['\'', '"']
+                    .into_iter()
+                    .find_map(|quote| argument.strip_prefix(quote)?.strip_suffix(quote))
+            }));
+        }
+    }
+    let word = |value: Option<&str>| {
+        value
+            .filter(|value| !value.is_empty() && !value.contains(char::is_whitespace))
+            .map(str::to_string)
+    };
+    Some(HostKeyChange {
+        key_type: word(key_type)?,
+        fingerprint: word(fingerprint)?,
+        known_hosts_file: file.filter(|file| !file.is_empty())?.to_string(),
+        host_pattern: host.filter(|host| !host.is_empty())?.to_string(),
+    })
+}
+
 fn failure_message(host: &str, stderr: &str, identity_files: &[String]) -> String {
     let stderr = stderr.trim();
     if stderr.contains("Host key verification failed") {
@@ -275,6 +363,19 @@ pub struct PasswordRequest {
 /// Asks the user; `None` when they cancel.
 pub type Prompt<'a> = &'a dyn Fn(PasswordRequest) -> Option<String>;
 
+/// What the UI is asked when the host's key changed and the policy is `Ask`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostKeyTrustRequest {
+    pub destination: String,
+    pub key_type: String,
+    pub fingerprint: String,
+    pub known_hosts_file: String,
+}
+
+/// Asks the user whether to trust a changed host key; `false` when they decline, the prompt
+/// expires or nobody can answer it.
+pub type HostKeyPrompt<'a> = &'a dyn Fn(HostKeyTrustRequest) -> bool;
+
 #[cfg(windows)]
 pub(super) fn hide_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
@@ -288,6 +389,8 @@ pub(super) fn hide_console(_command: &mut Command) {}
 #[derive(Clone, Debug)]
 pub struct SshClient {
     pub program: PathBuf,
+    /// `ssh-keygen`, which removes a host key the user no longer trusts.
+    pub keygen: PathBuf,
     /// The program `SSH_ASKPASS` names: this app's executable.
     pub askpass: PathBuf,
     /// Where ControlMaster sockets go; `None` where ssh has no ControlMaster (Windows).
@@ -300,6 +403,11 @@ impl SshClient {
             .map_err(|error| format!("Could not find this app's executable: {error}"))?;
         Ok(Self {
             program: PathBuf::from(if cfg!(windows) { "ssh.exe" } else { "ssh" }),
+            keygen: PathBuf::from(if cfg!(windows) {
+                "ssh-keygen.exe"
+            } else {
+                "ssh-keygen"
+            }),
             askpass,
             control_dir: if cfg!(windows) {
                 None
@@ -371,13 +479,15 @@ impl SshClient {
         hosts
     }
 
-    /// Signs in to `target`, asking for a password when keys and the agent are refused.
+    /// Signs in to `target`, asking for a password when keys and the agent are refused. Under
+    /// [`HostKeyPolicy::Ask`], a changed host key asks once whether to trust it.
     pub fn open(
         &self,
         target: &SshTarget,
         identity_files: Vec<String>,
         secret: Option<String>,
         prompt: Prompt<'_>,
+        trust_host_key: HostKeyPrompt<'_>,
     ) -> Result<Session, String> {
         let mut session = Session {
             client: self.clone(),
@@ -387,22 +497,57 @@ impl SshClient {
             secret,
             master: None,
             forward: None,
+            accept_new_host_key: false,
         };
         let mut prompts = 0;
+        let mut asked_host_key = false;
+        let mut forgotten: Option<HostKeyChange> = None;
         loop {
-            let stderr = match session.sign_in() {
+            let attempt = session.sign_in();
+            session.accept_new_host_key = false;
+            let stderr = match attempt {
                 Ok(()) => return Ok(session),
                 Err(stderr) => stderr,
             };
+            let ask = target.host_key_policy == HostKeyPolicy::Ask && !asked_host_key;
+            if let Some(change) = parse_host_key_change(&stderr).filter(|_| ask) {
+                asked_host_key = true;
+                let trusted = trust_host_key(HostKeyTrustRequest {
+                    destination: target.destination().to_string(),
+                    key_type: change.key_type.clone(),
+                    fingerprint: change.fingerprint.clone(),
+                    known_hosts_file: change.known_hosts_file.clone(),
+                });
+                log::info!(
+                    "SSH host key for {} changed ({} {}); trusted: {trusted}",
+                    change.host_pattern,
+                    change.key_type,
+                    change.fingerprint
+                );
+                if trusted {
+                    self.forget_host_key(&change)?;
+                    forgotten = Some(change);
+                    // Records whatever key the host presents on this attempt, which is not
+                    // checked against the fingerprint the user saw.
+                    session.accept_new_host_key = true;
+                    continue;
+                }
+            }
             if !is_auth_failure(&stderr)
                 || is_agent_signing_failure(&stderr)
                 || prompts >= MAX_PASSWORD_PROMPTS
             {
-                return Err(failure_message(
-                    &session.host,
-                    &stderr,
-                    &session.identity_files,
-                ));
+                let message = failure_message(&session.host, &stderr, &session.identity_files);
+                return Err(match &forgotten {
+                    // The next sign-in finds no key at all, which the Ask policy does not cover.
+                    Some(change) => format!(
+                        "The old host key for {} was removed from {}, but signing in with the new \
+                         key failed, so no key is saved for the host now. Run `ssh {}` in a \
+                         terminal to check and save its key.\n\n{message}",
+                        change.host_pattern, change.known_hosts_file, session.host
+                    ),
+                    None => message,
+                });
             }
             prompts += 1;
             let answer = prompt(PasswordRequest {
@@ -423,6 +568,35 @@ impl SshClient {
                 }
             }
         }
+    }
+}
+
+impl SshClient {
+    /// Removes the old key with `ssh-keygen -R`, run directly with the values `ssh` reported:
+    /// never through a shell, and never the command line `ssh` printed.
+    fn forget_host_key(&self, change: &HostKeyChange) -> Result<(), String> {
+        let mut command = Command::new(&self.keygen);
+        hide_console(&mut command);
+        let output = command
+            .arg("-f")
+            .arg(&change.known_hosts_file)
+            .arg("-R")
+            .arg(&change.host_pattern)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("Could not run ssh-keygen: {error}"))?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!(
+            "Could not remove the old host key for {} from {}.\n\n{}",
+            change.host_pattern,
+            change.known_hosts_file,
+            stderr.trim()
+        )
+        .trim_end()
+        .to_string())
     }
 }
 
@@ -458,6 +632,8 @@ pub struct Session {
     pub secret: Option<String>,
     master: Option<(Child, PathBuf)>,
     forward: Option<Child>,
+    /// Set for the one sign-in after the user trusted a changed host key.
+    accept_new_host_key: bool,
 }
 
 impl Session {
@@ -487,6 +663,9 @@ impl Session {
         ]
         .map(String::from)
         .to_vec();
+        if self.accept_new_host_key {
+            args.extend(["-o", "StrictHostKeyChecking=accept-new"].map(String::from));
+        }
         if let Some(port) = self.target.port {
             args.extend(["-p".to_string(), port.to_string()]);
         }

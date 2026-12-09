@@ -36,6 +36,15 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
     ),
 });
 
+export const updateSshHostKeyPolicy = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:update-ssh-host-key-policy",
+  scheduler: onboardingScheduler,
+  execute: (input: ConnectionOnboarding.SshHostKeyPolicyUpdateInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.updateSshHostKeyPolicy(input)),
+    ),
+});
+
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>

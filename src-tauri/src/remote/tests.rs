@@ -4,7 +4,9 @@
 
 use super::artifacts::{self, Artifacts, Pin};
 use super::install::{self, parse_steps, LaunchHooks, LaunchRequest, Launched, Step, Transport};
-use super::ssh::{self, PasswordRequest, SshClient, SshTarget};
+use super::ssh::{
+    self, HostKeyChange, HostKeyPolicy, HostKeyTrustRequest, PasswordRequest, SshClient, SshTarget,
+};
 use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -563,6 +565,7 @@ fn ssh_g_output_yields_the_host_user_port_and_identity_files() {
             hostname: "10.0.0.5".to_string(),
             username: Some("deploy".to_string()),
             port: Some(2222),
+            host_key_policy: HostKeyPolicy::Strict,
         }
     );
     assert_eq!(
@@ -731,6 +734,7 @@ fn fake_ssh_client(dir: &Path) -> SshClient {
     std::fs::create_dir_all(&control).unwrap();
     SshClient {
         program: dir.join("ssh"),
+        keygen: dir.join("ssh-keygen"),
         askpass: dir.join("askpass"),
         control_dir: Some(control),
     }
@@ -742,7 +746,12 @@ fn target() -> SshTarget {
         hostname: "build.example".to_string(),
         username: Some("deploy".to_string()),
         port: None,
+        host_key_policy: HostKeyPolicy::Strict,
     }
+}
+
+fn never_trusts(_: HostKeyTrustRequest) -> bool {
+    panic!("no host key changed")
 }
 
 #[test]
@@ -755,7 +764,9 @@ fn a_refused_sign_in_asks_for_a_password_and_later_commands_reuse_the_master() {
         Some("hunter2".to_string())
     };
 
-    let session = client.open(&target(), Vec::new(), None, &prompt).unwrap();
+    let session = client
+        .open(&target(), Vec::new(), None, &prompt, &never_trusts)
+        .unwrap();
     assert_eq!(
         requests.borrow().as_slice(),
         [PasswordRequest {
@@ -779,10 +790,257 @@ fn a_cancelled_password_prompt_fails_the_sign_in() {
     let client = fake_ssh_client(dir.path());
 
     let error = client
-        .open(&target(), Vec::new(), None, &|_| None)
+        .open(&target(), Vec::new(), None, &|_| None, &never_trusts)
         .err()
         .expect("the sign-in fails");
     assert_eq!(error, "SSH authentication cancelled for deploy@build.");
+}
+
+/// What OpenSSH 9.6 prints when `known_hosts` holds another key for the host.
+const CHANGED_HOST_KEY: &str = "\
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+Someone could be eavesdropping on you right now (man-in-the-middle attack)!
+It is also possible that a host key has just been changed.
+The fingerprint for the ED25519 key sent by the remote host is
+SHA256:RiMPp5GHmE8CcnuvA8bUB0YsEgnl+3wZC2OopciCfhs.
+Please contact your system administrator.
+Add correct host key in /Users/me/.ssh/kno to get rid of this message.
+Offending ED25519 key in /Users/me/.ssh/known_hosts:1
+  remove with:
+  ssh-keygen -f '/Users/me/.ssh/known_hosts' -R '[127.0.0.1]:22999'
+Host key for [127.0.0.1]:22999 has changed and you have requested strict checking.
+Host key verification failed.
+";
+
+#[test]
+fn a_changed_host_key_report_yields_the_new_key_the_file_and_the_host() {
+    assert_eq!(
+        ssh::parse_host_key_change(CHANGED_HOST_KEY),
+        Some(HostKeyChange {
+            key_type: "ED25519".to_string(),
+            fingerprint: "SHA256:RiMPp5GHmE8CcnuvA8bUB0YsEgnl+3wZC2OopciCfhs".to_string(),
+            known_hosts_file: "/Users/me/.ssh/known_hosts".to_string(),
+            host_pattern: "[127.0.0.1]:22999".to_string(),
+        })
+    );
+    assert_eq!(
+        ssh::parse_host_key_change("user@host: Permission denied (publickey,password)."),
+        None
+    );
+    let unknown_host = "No ED25519 host key is known for build and you have requested strict \
+                        checking.\nHost key verification failed.\n";
+    assert_eq!(ssh::parse_host_key_change(unknown_host), None);
+    let without_removal = CHANGED_HOST_KEY.replace("ssh-keygen -f", "ssh-keygen-f");
+    assert_eq!(ssh::parse_host_key_change(&without_removal), None);
+}
+
+#[test]
+fn a_saved_target_without_a_host_key_policy_is_strict_and_the_policy_is_not_its_key() {
+    let saved: SshTarget = serde_json::from_str(
+        r#"{"alias":"mewtant","hostname":"jcssh-hp.mewtant.io","username":null,"port":30096}"#,
+    )
+    .unwrap();
+    assert_eq!(saved.host_key_policy, HostKeyPolicy::Strict);
+    assert_eq!(
+        serde_json::to_value(&saved).unwrap(),
+        serde_json::json!({"alias":"mewtant","hostname":"jcssh-hp.mewtant.io","username":null,"port":30096})
+    );
+    let ask: SshTarget = serde_json::from_str(
+        r#"{"alias":"mewtant","hostname":"jcssh-hp.mewtant.io","username":null,"port":30096,"hostKeyPolicy":"ask"}"#,
+    )
+    .unwrap();
+    assert_eq!(ask.host_key_policy, HostKeyPolicy::Ask);
+    assert_eq!(ask.key(), saved.key());
+}
+
+/// A fake `ssh` that keeps one host key in `$dir/known`: "old" there makes it print OpenSSH's
+/// changed-key report, no key with `StrictHostKeyChecking=accept-new` records "new" and signs
+/// in, unless `$dir/retry-fails` exists. Every run appends its arguments to `$dir/ssh.log`.
+const HOST_KEY_SSH: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+echo "$*" >>"$dir/ssh.log"
+master=0; check=0; socket=""; accept_new=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -M) master=1 ;;
+    -O) check=1; shift ;;
+    -o) case "$2" in
+          ControlPath=*) socket="${2#ControlPath=}" ;;
+          StrictHostKeyChecking=accept-new) accept_new=1 ;;
+        esac; shift ;;
+    -p) shift ;;
+    --) break ;;
+  esac
+  shift
+done
+if [ "$check" = 1 ]; then [ -e "$socket" ]; exit; fi
+case "$(cat "$dir/known" 2>/dev/null)" in
+  old) cat "$dir/changed.txt" >&2; exit 255 ;;
+  "") if [ -e "$dir/retry-fails" ]; then
+        echo "ssh: connect to host build port 22: Connection timed out" >&2; exit 255
+      elif [ "$accept_new" = 1 ]; then echo new >"$dir/known"; else
+        echo "Host key verification failed." >&2; exit 255; fi ;;
+esac
+: >"$socket"
+trap 'exit 0' TERM
+while :; do sleep 1; done
+"#;
+
+/// A fake `ssh-keygen` that logs its arguments and forgets the key.
+const HOST_KEY_KEYGEN: &str = r#"#!/bin/sh
+dir="$(dirname "$0")"
+for argument in "$@"; do printf '%s\n' "$argument" >>"$dir/keygen.log"; done
+rm -f "$dir/known"
+"#;
+
+fn host_key_client(dir: &Path) -> SshClient {
+    let client = fake_ssh_client(dir);
+    write_executable(&dir.join("ssh"), HOST_KEY_SSH);
+    write_executable(&dir.join("ssh-keygen"), HOST_KEY_KEYGEN);
+    std::fs::write(dir.join("changed.txt"), CHANGED_HOST_KEY).unwrap();
+    std::fs::write(dir.join("known"), "old\n").unwrap();
+    client
+}
+
+fn read_log(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// The sign-ins `ssh` ran (the master starts), without the `-O check` probes.
+fn sign_ins(dir: &Path) -> Vec<String> {
+    read_log(&dir.join("ssh.log"))
+        .into_iter()
+        .filter(|line| line.contains(" -M "))
+        .collect()
+}
+
+fn asking_target() -> SshTarget {
+    SshTarget {
+        host_key_policy: HostKeyPolicy::Ask,
+        ..target()
+    }
+}
+
+#[test]
+fn a_trusted_changed_host_key_is_forgotten_and_the_sign_in_runs_once_more() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = host_key_client(dir.path());
+    let asked = RefCell::new(Vec::new());
+    let trust = |request: HostKeyTrustRequest| {
+        asked.borrow_mut().push(request);
+        true
+    };
+
+    let session = client
+        .open(&asking_target(), Vec::new(), None, &|_| None, &trust)
+        .unwrap();
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [HostKeyTrustRequest {
+            destination: "build".to_string(),
+            key_type: "ED25519".to_string(),
+            fingerprint: "SHA256:RiMPp5GHmE8CcnuvA8bUB0YsEgnl+3wZC2OopciCfhs".to_string(),
+            known_hosts_file: "/Users/me/.ssh/known_hosts".to_string(),
+        }]
+    );
+    assert_eq!(
+        read_log(&dir.path().join("keygen.log")),
+        [
+            "-f",
+            "/Users/me/.ssh/known_hosts",
+            "-R",
+            "[127.0.0.1]:22999"
+        ]
+    );
+    let sign_ins = sign_ins(dir.path());
+    assert_eq!(sign_ins.len(), 2, "{sign_ins:?}");
+    assert!(!sign_ins[0].contains("StrictHostKeyChecking"));
+    assert!(sign_ins[1].contains("StrictHostKeyChecking=accept-new"));
+    drop(session);
+    let commands = read_log(&dir.path().join("ssh.log"));
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|line| line.contains("StrictHostKeyChecking"))
+            .count(),
+        1,
+        "{commands:?}"
+    );
+}
+
+#[test]
+fn a_failed_retry_after_trusting_says_the_old_key_is_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = host_key_client(dir.path());
+    std::fs::write(dir.path().join("retry-fails"), "").unwrap();
+
+    let error = client
+        .open(&asking_target(), Vec::new(), None, &|_| None, &|_| true)
+        .err()
+        .expect("the sign-in fails");
+    assert!(
+        error.starts_with(
+            "The old host key for [127.0.0.1]:22999 was removed from /Users/me/.ssh/known_hosts"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("Connection timed out"), "{error}");
+    assert_eq!(sign_ins(dir.path()).len(), 2);
+}
+
+#[test]
+fn a_declined_changed_host_key_fails_as_under_exact_match() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = host_key_client(dir.path());
+    let asked = RefCell::new(0);
+    let decline = |_| {
+        *asked.borrow_mut() += 1;
+        false
+    };
+
+    let error = client
+        .open(&asking_target(), Vec::new(), None, &|_| None, &decline)
+        .err()
+        .expect("the sign-in fails");
+    assert_eq!(*asked.borrow(), 1);
+    assert!(
+        error.starts_with("SSH could not verify the host key for deploy@build."),
+        "{error}"
+    );
+    assert!(read_log(&dir.path().join("keygen.log")).is_empty());
+    assert_eq!(sign_ins(dir.path()).len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("known")).unwrap(),
+        "old\n"
+    );
+}
+
+#[test]
+fn exact_match_never_asks_about_a_changed_host_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = host_key_client(dir.path());
+    let strict = SshTarget {
+        host_key_policy: HostKeyPolicy::Strict,
+        ..target()
+    };
+
+    let error = client
+        .open(&strict, Vec::new(), None, &|_| None, &never_trusts)
+        .err()
+        .expect("the sign-in fails");
+    assert!(
+        error.contains("REMOTE HOST IDENTIFICATION HAS CHANGED"),
+        "{error}"
+    );
+    assert!(read_log(&dir.path().join("keygen.log")).is_empty());
+    assert_eq!(sign_ins(dir.path()).len(), 1);
 }
 
 #[test]

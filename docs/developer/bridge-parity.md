@@ -75,6 +75,13 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   then `ssh` runs again with the app executable as `SSH_ASKPASS`. The secret is kept in memory
   for that session only. On Linux and macOS one ControlMaster per host carries every command and
   the port forward; on Windows each command signs in again.
+- Each target has a host-key policy, `hostKeyPolicy` (`strict` when absent; not part of the
+  connection key). Under `strict` a key that differs from `known_hosts` fails the connection.
+  Under `ask`, the shell reads the file, host and new fingerprint from ssh's "REMOTE HOST
+  IDENTIFICATION HAS CHANGED" report, emits `ssh-host-key-prompt` and waits up to 3 minutes for
+  `resolve_ssh_host_key_prompt`. On trust it runs `ssh-keygen -f <file> -R <host>` as an argv
+  (no shell) and signs in once more with `StrictHostKeyChecking=accept-new`. That retry records
+  whatever key the host presents then; it is not pinned to the fingerprint the user saw.
 - `launcher.sh` goes to `sh -s` on stdin, so the bootstrap token never shows in a process list.
   It runs under a lock in `~/.not3`, probes `uname`, installs the pinned static musl Ferrum in
   `~/.not3/ferrum/versions/<commit>/` (pushed by the app, checked by sha256), backs up
@@ -290,6 +297,9 @@ methods this shell adds to the contract: the local server state behind the block
 | `resolveSshPasswordPrompt` | sshEnvironment | Implemented: Rust command |
 | `onSshPasswordPrompt` | sshEnvironment | Implemented: event the shell emits |
 | `onSshPasswordPromptSettled` | sshEnvironment | Implemented: event the shell emits |
+| `resolveSshHostKeyPrompt` | sshEnvironment | Implemented: Rust command |
+| `onSshHostKeyPrompt` | sshEnvironment | Implemented: event the shell emits |
+| `onSshHostKeyPromptSettled` | sshEnvironment | Implemented: event the shell emits |
 | `getServerExposureState` | serverExposure | Implemented: Rust command |
 | `setServerExposureMode` | serverExposure | Implemented: Rust command |
 | `setTailscaleServeEnabled` | serverExposure | Implemented: Rust command |

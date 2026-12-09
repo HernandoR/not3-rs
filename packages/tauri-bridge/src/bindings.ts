@@ -337,6 +337,14 @@ async resolveSshPasswordPrompt(requestId: string, password: string | null) : Pro
     else return { status: "error", error: e  as any };
 }
 },
+async resolveSshHostKeyPrompt(requestId: string, trust: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("resolve_ssh_host_key_prompt", { requestId, trust }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Receives ChatGPT's callback on this computer for a sign-in the UI started, then brings the
  * window back.
@@ -610,6 +618,19 @@ export type EndpointSource = "desktop-core" | "desktop-addon"
 export type EndpointStatus = "available" | "unavailable" | "unknown"
 export type ExposureMode = "local-only" | "network-accessible"
 export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | { kind: "restartsExhausted"; exitCode: number | null } | { kind: "portConflict"; port: number } | { kind: "spawnFailed"; error: string }
+/**
+ * What a sign-in does when the host's key differs from the one in `known_hosts`
+ * (`DesktopSshHostKeyPolicy`). A target saved without one is `Strict`.
+ */
+export type HostKeyPolicy = 
+/**
+ * Refuse, as `ssh` does.
+ */
+"strict" | 
+/**
+ * Show the new key and, when the user trusts it, replace the old one and sign in again.
+ */
+"ask"
 export type HostedHttpsCompatibility = "mixed-content-blocked" | "requires-configuration" | "unknown"
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type LocalEnvironmentBootstrap = { id: string; label: string; runningDistro: string | null; httpBaseUrl: string | null; wsBaseUrl: string | null; bootstrapToken?: string | null }
@@ -660,7 +681,11 @@ export type SshBootstrap = { target: SshTarget; httpBaseUrl: string; wsBaseUrl: 
 /**
  * An SSH host as the UI saves it (`DesktopSshEnvironmentTarget`).
  */
-export type SshTarget = { alias: string; hostname: string; username: string | null; port: number | null }
+export type SshTarget = { alias: string; hostname: string; username: string | null; port: number | null; 
+/**
+ * Not part of [`SshTarget::key`]: changing it keeps the environment and its connection.
+ */
+hostKeyPolicy: HostKeyPolicy }
 export type SystemSettingsPane = "full-disk-access"
 /**
  * The tab actions that take no argument.

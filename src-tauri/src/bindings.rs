@@ -60,6 +60,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         ssh_environment::bootstrap_ssh_bearer_session,
         ssh_environment::fetch_ssh_session_state,
         ssh_environment::resolve_ssh_password_prompt,
+        ssh_environment::resolve_ssh_host_key_prompt,
         provider_auth::receive_provider_auth_callback,
         provider_auth::cancel_provider_auth_callback,
         wsl::get_wsl_state,
