@@ -1,10 +1,7 @@
 name: 'CI'
 
 # Every code check runs on one Linux runner. Platform builds happen only in release.yml.
-# Pushes and PRs from branches of this repo run on the self-hosted OrbStack runner (ARM64).
-# PRs from forks run on a GitHub-hosted runner, so fork code never reaches our machine.
-# `just setup` installs the toolchains, so both runner kinds need only Ubuntu and sudo.
-# The fork PR approval setting (Settings -> Actions) is the real gate: a fork can edit this file.
+# All runs, fork PRs included, use a GitHub-hosted runner. `just setup` installs the toolchains.
 on:
   pull_request:
   push:
@@ -22,11 +19,7 @@ env:
 
 jobs:
   check:
-    runs-on: >-
-      ${{ (github.event_name == 'push'
-           || github.event.pull_request.head.repo.full_name == github.repository)
-          && fromJSON('["self-hosted","Linux","ARM64","orbstack"]')
-          || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
