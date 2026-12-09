@@ -198,15 +198,13 @@ function EnvironmentImportSection({
     if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
     setIsImporting(true);
     const totals: ImportTotals = { imported: 0, skipped: 0, failedProjects: 0 };
-    try {
-      for (const candidate of selected) {
-        if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) break;
-        await importOne(candidate, totals);
-      }
-    } finally {
-      setIsImporting(false);
-      scan.refresh();
+    // Atom commands resolve to a result instead of throwing, so no cleanup path is needed.
+    for (const candidate of selected) {
+      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) break;
+      await importOne(candidate, totals);
     }
+    setIsImporting(false);
+    scan.refresh();
     reportImport(totals, selected.length);
     setSelectedKeys(new Set());
   };
