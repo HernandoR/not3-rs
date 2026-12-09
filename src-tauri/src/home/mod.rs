@@ -10,8 +10,8 @@ mod release_map;
 #[cfg(test)]
 mod tests;
 
-use ledger_pin::PINNED_LEDGER;
 pub(crate) use ledger_pin::PINNED_MIGRATION;
+use ledger_pin::{PINNED_LATER_MIGRATIONS, PINNED_LEDGER};
 pub(crate) use ownership::SidecarRecord;
 use ownership::{process, OwnerLock};
 use serde::Serialize;
@@ -100,7 +100,9 @@ impl Preflight {
                 }
             }
         };
-        if let Some(found) = ledger::mismatched_head(&recorded, PINNED_LEDGER) {
+        if let Some(found) =
+            ledger::mismatched_head(&recorded, PINNED_LEDGER, PINNED_LATER_MIGRATIONS)
+        {
             // An older ledger is upgraded by the release at the pin; a newer one is opened only
             // by the release that wrote it.
             let opener = found.max(PINNED_MIGRATION);

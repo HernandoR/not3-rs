@@ -23,13 +23,19 @@ pub(super) fn read(database: &Path) -> rusqlite::Result<Vec<(u32, String)>> {
     rows.collect()
 }
 
-/// The recorded head when the ledger is not exactly the pinned one. Ferrum refuses any
-/// difference (older, newer, or a renamed migration), so the shell does too.
-pub(super) fn mismatched_head(recorded: &[(u32, String)], pinned: &[(u32, &str)]) -> Option<u32> {
-    let same = recorded.len() == pinned.len()
+/// The recorded head when the ledger is not one the pinned Ferrum opens: the pinned ledger,
+/// optionally followed by the first few of the `later` migrations it also accepts (in order,
+/// none skipped). Ferrum refuses anything else (older, newer, or a renamed migration), so the
+/// shell does too.
+pub(super) fn mismatched_head(
+    recorded: &[(u32, String)],
+    pinned: &[(u32, &str)],
+    later: &[(u32, &str)],
+) -> Option<u32> {
+    let opens = (pinned.len()..=pinned.len() + later.len()).contains(&recorded.len())
         && recorded
             .iter()
-            .zip(pinned)
+            .zip(pinned.iter().chain(later))
             .all(|((id, name), (pinned_id, pinned_name))| id == pinned_id && name == pinned_name);
-    (!same).then(|| recorded.iter().map(|(id, _)| *id).max().unwrap_or(0))
+    (!opens).then(|| recorded.iter().map(|(id, _)| *id).max().unwrap_or(0))
 }
