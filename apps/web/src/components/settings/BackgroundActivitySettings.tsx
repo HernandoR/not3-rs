@@ -109,6 +109,9 @@ function BackgroundActivityAdvancedDialog({
   const providerHealthRefreshIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.providerHealthRefreshInterval,
   );
+  const linkedPullRequestRefreshIntervalSeconds = durationToSeconds(
+    resolvedBackgroundActivity.linkedPullRequestRefreshInterval,
+  );
   const hostPowerMonitorActiveIntervalSeconds = durationToSeconds(
     resolvedBackgroundActivity.hostPowerMonitorActiveInterval,
   );
@@ -240,6 +243,45 @@ function BackgroundActivityAdvancedDialog({
                         settings.backgroundActivity,
                         resolvedBackgroundActivity,
                         { providerHealthRefreshInterval: Duration.seconds(seconds) },
+                      ),
+                      options,
+                    )
+                  }
+                />
+                <span className="text-xs text-muted-foreground">
+                  <T>seconds</T>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 border-t px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-1">
+                <div className="text-sm font-medium">
+                  <T>Linked pull request refresh</T>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  <T>
+                    Reread the pull requests linked to threads from their host. Values under 30
+                    seconds count as 30. 0 turns it off.
+                  </T>
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <IntervalSecondsField
+                  labels={{
+                    decrease: gt("Decrease linked pull request refresh interval"),
+                    input: gt("Linked pull request refresh interval in seconds"),
+                    increase: gt("Increase linked pull request refresh interval"),
+                  }}
+                  value={linkedPullRequestRefreshIntervalSeconds}
+                  min={0}
+                  step={30}
+                  onCommit={(seconds, options) =>
+                    updateSettings(
+                      backgroundActivityOverrideSettings(
+                        settings.backgroundActivity,
+                        resolvedBackgroundActivity,
+                        { linkedPullRequestRefreshInterval: Duration.seconds(seconds) },
                       ),
                       options,
                     )

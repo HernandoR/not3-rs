@@ -3,6 +3,7 @@ import {
   type BackgroundActivitySettings,
   DEFAULT_BACKGROUND_ACTIVITY_PROFILE,
   DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
+  DEFAULT_LINKED_PULL_REQUEST_REFRESH_INTERVAL,
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -12,6 +13,7 @@ export interface ResolvedBackgroundActivitySettings {
   readonly profile: BackgroundActivityProfile;
   readonly automaticGitFetchInterval: Duration.Duration;
   readonly providerHealthRefreshInterval: Duration.Duration;
+  readonly linkedPullRequestRefreshInterval: Duration.Duration;
   readonly hostPowerMonitorActiveInterval: Duration.Duration;
   readonly hostPowerMonitorIdleInterval: Duration.Duration;
   readonly pauseWhenHostLocked: boolean;
@@ -25,6 +27,7 @@ const PRESET_SETTINGS: Record<BackgroundActivityProfile, ResolvedBackgroundActiv
     profile: "performance",
     automaticGitFetchInterval: Duration.seconds(15),
     providerHealthRefreshInterval: Duration.minutes(1),
+    linkedPullRequestRefreshInterval: Duration.minutes(2),
     hostPowerMonitorActiveInterval: Duration.seconds(30),
     hostPowerMonitorIdleInterval: Duration.minutes(2),
     pauseWhenHostLocked: true,
@@ -36,6 +39,7 @@ const PRESET_SETTINGS: Record<BackgroundActivityProfile, ResolvedBackgroundActiv
     profile: "balanced",
     automaticGitFetchInterval: DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
     providerHealthRefreshInterval: DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+    linkedPullRequestRefreshInterval: DEFAULT_LINKED_PULL_REQUEST_REFRESH_INTERVAL,
     hostPowerMonitorActiveInterval: Duration.seconds(30),
     hostPowerMonitorIdleInterval: Duration.minutes(5),
     pauseWhenHostLocked: true,
@@ -47,6 +51,7 @@ const PRESET_SETTINGS: Record<BackgroundActivityProfile, ResolvedBackgroundActiv
     profile: "battery-saver",
     automaticGitFetchInterval: Duration.seconds(0),
     providerHealthRefreshInterval: Duration.minutes(15),
+    linkedPullRequestRefreshInterval: Duration.minutes(15),
     hostPowerMonitorActiveInterval: Duration.minutes(1),
     hostPowerMonitorIdleInterval: Duration.minutes(10),
     pauseWhenHostLocked: true,
@@ -83,6 +88,8 @@ export function resolveBackgroundActivitySettings(
       overrides.automaticGitFetchInterval ?? preset.automaticGitFetchInterval,
     providerHealthRefreshInterval:
       overrides.providerHealthRefreshInterval ?? preset.providerHealthRefreshInterval,
+    linkedPullRequestRefreshInterval:
+      overrides.linkedPullRequestRefreshInterval ?? preset.linkedPullRequestRefreshInterval,
     hostPowerMonitorActiveInterval:
       overrides.hostPowerMonitorActiveInterval ?? preset.hostPowerMonitorActiveInterval,
     hostPowerMonitorIdleInterval:
@@ -105,6 +112,7 @@ function resolvedSettingsEqual(
   return (
     durationsEqual(a.automaticGitFetchInterval, b.automaticGitFetchInterval) &&
     durationsEqual(a.providerHealthRefreshInterval, b.providerHealthRefreshInterval) &&
+    durationsEqual(a.linkedPullRequestRefreshInterval, b.linkedPullRequestRefreshInterval) &&
     durationsEqual(a.hostPowerMonitorActiveInterval, b.hostPowerMonitorActiveInterval) &&
     durationsEqual(a.hostPowerMonitorIdleInterval, b.hostPowerMonitorIdleInterval) &&
     a.pauseWhenHostLocked === b.pauseWhenHostLocked &&
@@ -153,6 +161,12 @@ export function normalizeBackgroundActivitySettings(
       preset.providerHealthRefreshInterval,
     )
       ? { providerHealthRefreshInterval: resolved.providerHealthRefreshInterval }
+      : {}),
+    ...(!durationsEqual(
+      resolved.linkedPullRequestRefreshInterval,
+      preset.linkedPullRequestRefreshInterval,
+    )
+      ? { linkedPullRequestRefreshInterval: resolved.linkedPullRequestRefreshInterval }
       : {}),
     ...(!durationsEqual(
       resolved.hostPowerMonitorActiveInterval,
@@ -249,6 +263,7 @@ export function normalizeServerBackgroundActivitySettings(
     overrides: {
       automaticGitFetchInterval: resolved.automaticGitFetchInterval,
       providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
+      linkedPullRequestRefreshInterval: resolved.linkedPullRequestRefreshInterval,
       hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
       hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
       pauseWhenHostLocked: resolved.pauseWhenHostLocked,

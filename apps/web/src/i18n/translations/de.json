@@ -12844,5 +12844,11 @@
   "6fdc44179e39de35": "Neue auswählen",
   "382dcc85d648b2df": "Import",
   "c4f11af3a212d1a1": "Projekte und Threads importieren",
-  "c5ebec6e89fff540": "importieren projekte sitzungen threads verlauf claude code codex pi anbieter migrieren"
+  "c5ebec6e89fff540": "importieren projekte sitzungen threads verlauf claude code codex pi anbieter migrieren",
+  "f84d1de90c6a7c2f": "Decrease linked pull request refresh interval",
+  "572134f3a039db30": "Linked pull request refresh interval in seconds",
+  "2ece0661a4fb54bc": "Increase linked pull request refresh interval",
+  "6f56b05f757e40d6": "Linked pull request refresh",
+  "193526bce0288b3d": "Reread the pull requests linked to threads from their host. Values under 30 seconds count as 30. 0 turns it off.",
+  "17e418fbf638f76e": "balanced performance battery saver advanced git fetch provider health refresh linked pull request refresh host power monitor idle policy"
 }
