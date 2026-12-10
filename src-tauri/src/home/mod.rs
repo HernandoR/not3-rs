@@ -42,7 +42,7 @@ pub enum PreflightOutcome {
         version: Option<String>,
     },
     /// The database ledger is not the pinned one. `electron_release` is the Electron Not3
-    /// release whose ledger matches the pin.
+    /// release that opens the home as it is, when one exists.
     #[serde(rename_all = "camelCase")]
     MigrationMismatch {
         found: u32,
@@ -103,13 +103,12 @@ impl Preflight {
         if let Some(found) =
             ledger::mismatched_head(&recorded, PINNED_LEDGER, PINNED_LATER_MIGRATIONS)
         {
-            // An older ledger is upgraded by the release at the pin; a newer one is opened only
-            // by the release that wrote it.
-            let opener = found.max(PINNED_MIGRATION);
+            // Nothing this app ships migrates a home, so the release named is the one that opens
+            // it at its own level: older or newer than the pin alike.
             return PreflightOutcome::MigrationMismatch {
                 found,
                 pinned: PINNED_MIGRATION,
-                electron_release: release_map::electron_release_for(opener),
+                electron_release: release_map::electron_release_for(found),
             };
         }
         match backup::ensure(&userdata, &database, PINNED_MIGRATION) {
