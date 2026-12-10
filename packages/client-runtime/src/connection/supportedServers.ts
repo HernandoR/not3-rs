@@ -7,5 +7,5 @@ export interface SupportedServer {
 
 /** Servers this client was verified against. Any other server is refused. */
 export const SUPPORTED_SERVERS: ReadonlyArray<SupportedServer> = [
-  { serverVersion: "0.1.13", orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION },
+  { serverVersion: "0.1.15", orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION },
 ];
