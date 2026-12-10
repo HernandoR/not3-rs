@@ -1,8 +1,8 @@
 # Copied UI
 
 The web UI (`apps/web`) and the client packages it needs are a hard fork of the Not3 Code Electron
-fork. This repo owns them now: there is no upstream sync, and edits go straight into the copied
-files.
+fork. This repo owns them: edits go straight into the copied files. Upstream T3 Code releases are
+merged in through the `vendor/t3code` branch (see "Syncing with upstream").
 
 ## Source
 
@@ -75,3 +75,34 @@ The app has no hosted relay (T3 Connect), no Clerk sign-in and no product teleme
 
 The relay discovery and session plumbing inside `client-runtime` is still there. With the
 disabled client it never lists a machine or opens a session, so its UI paths stay empty.
+
+## Syncing with upstream
+
+The `vendor/t3code` branch holds pristine upstream T3 Code snapshots, one commit per synced
+release, limited to the paths in `scripts/vendor-t3code.paths`. Its first commit is upstream
+`v0.1.13` (`bc0f04da94`), the release the copy is based on. It was merged into `main` with
+`git merge -s ours`, which records that `main` already contains it. Every later sync is then an
+ordinary merge: git applies upstream's changes since the last snapshot, files this repo never
+edited update cleanly, and conflicts appear only where both sides changed a file.
+
+```bash
+git clone https://github.com/pingdotgg/t3code.git ../t3code   # once
+git -C ../t3code fetch --tags origin
+scripts/vendor-t3code.sh ../t3code <ref>    # commits the snapshot to vendor/t3code
+wt switch --create feat/sync-t3code-<version>
+git merge vendor/t3code
+git push origin vendor/t3code               # with the sync PR
+```
+
+- Sync to the upstream commit the Ferrum pin's parity reference uses (`parity.yml` in Ferrum), so
+  the UI and the server speak the same contract.
+- Turn on `git config rerere.enabled true`: git then replays a conflict resolution the next time
+  the same conflict appears.
+- Cut features come back as modify/delete conflicts (upstream changed a file this repo deleted).
+  Keep the deletion (`git rm`) unless the feature is wanted now. Directories cut whole are left
+  out in the manifest (`!path`), so they never enter the snapshot.
+- A new upstream package the UI starts importing goes into the manifest, then a new snapshot.
+- `pnpm-lock.yaml` is not vendored: run `pnpm install` after the merge. The i18n catalogs are
+  vendored, but when upstream regenerates them wholesale, regenerate ours with the new toolchain
+  and redo the brand pass (see "Brand") instead of merging them line by line.
+- The vendor branch must never be rebased or force-pushed: every sync merges against its history.
