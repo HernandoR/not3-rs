@@ -130,6 +130,18 @@ async probeRemoteEditors() : Promise<Result<string[], string>> {
 async pasteAsText() : Promise<void> {
     await TAURI_INVOKE("paste_as_text");
 },
+/**
+ * Writes a base64 PNG to the system clipboard from the shell, which works while the window is
+ * unfocused, unlike the webview's clipboard.
+ */
+async writeClipboardPng(pngBase64: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("write_clipboard_png", { pngBase64 }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setLocalEnvironmentEnabled(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_local_environment_enabled", { enabled }) };
@@ -617,7 +629,12 @@ export type EndpointProvider = { id: string; label: string; kind: ProviderKind; 
 export type EndpointSource = "desktop-core" | "desktop-addon"
 export type EndpointStatus = "available" | "unavailable" | "unknown"
 export type ExposureMode = "local-only" | "network-accessible"
-export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | { kind: "restartsExhausted"; exitCode: number | null } | { kind: "portConflict"; port: number } | { kind: "spawnFailed"; error: string }
+export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | { kind: "restartsExhausted"; exitCode: number | null } | { kind: "portConflict"; port: number } | { kind: "spawnFailed"; error: string } | 
+/**
+ * The start that was to migrate the home from `from` to `to` stopped before it answered.
+ * Migrations it finished are kept; `backup` holds the home from before them.
+ */
+{ kind: "migrationFailed"; from: number; to: number; backup: string; exitCode: number | null }
 /**
  * What a sign-in does when the host's key differs from the one in `known_hosts`
  * (`DesktopSshHostKeyPolicy`). A target saved without one is `Strict`.
@@ -649,12 +666,17 @@ export type PreflightOutcome =
  */
 { kind: "ready"; backup: string | null } | 
 /**
+ * Ferrum may start and must migrate the home from migration `from` to `to` first.
+ * `backup` is the copy of the home taken just now, before any of it.
+ */
+{ kind: "migrate"; from: number; to: number; backup: string } | 
+/**
  * Another server holds the home. `pid` and `version` come from its runtime record.
  */
 { kind: "ownedByOther"; pid: number | null; version: string | null } | 
 /**
  * The database ledger is not the pinned one. `electron_release` is the Electron Not3
- * release whose ledger matches the pin.
+ * release that opens the home as it is, when one exists.
  */
 { kind: "migrationMismatch"; found: number; pinned: number; electronRelease: string | null } | 
 /**

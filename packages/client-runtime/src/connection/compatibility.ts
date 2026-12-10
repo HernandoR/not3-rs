@@ -30,15 +30,7 @@ export function orchestrationProtocolCompatibilityError(
   const supportedProtocol = SUPPORTED_SERVERS.map(
     (supported) => supported.orchestrationProtocolVersion,
   ).join(", ");
-  const versions = msg(
-    "Server version {serverVersion} (orchestration protocol {serverProtocol}) is not supported. This client supports version {supportedVersion} (orchestration protocol {supportedProtocol}).",
-    {
-      serverVersion: descriptor.serverVersion,
-      serverProtocol: serverProtocolVersion,
-      supportedVersion,
-      supportedProtocol,
-    },
-  );
+  const versions = msg`Server version ${{ serverVersion: descriptor.serverVersion }} (orchestration protocol ${{ serverProtocol: serverProtocolVersion }}) is not supported. This client supports version ${{ supportedVersion }} (orchestration protocol ${{ supportedProtocol }}).`;
   const versionFields = {
     serverVersion: descriptor.serverVersion,
     supportedServerVersion: supportedVersion,
@@ -47,9 +39,7 @@ export function orchestrationProtocolCompatibilityError(
     return new ConnectionBlockedError({
       reason: "unsupported",
       ...translatableDetail(
-        msg("The server at {host} is not a version this client supports.", {
-          host: descriptor.label,
-        }),
+        msg`The server at ${{ host: descriptor.label }} is not a version this client supports.`,
         versions,
       ),
       ...versionFields,
@@ -59,10 +49,7 @@ export function orchestrationProtocolCompatibilityError(
     ? new ConnectionBlockedError({
         reason: "unsupported",
         ...translatableDetail(
-          msg(
-            "This client is not supported by this server. Update your app or use a compatible release to connect to {host}.",
-            { host: descriptor.label },
-          ),
+          msg`This client is not supported by this server. Update your app or use a compatible release to connect to ${{ host: descriptor.label }}.`,
           versions,
         ),
         ...versionFields,
@@ -70,10 +57,7 @@ export function orchestrationProtocolCompatibilityError(
     : new ConnectionBlockedError({
         reason: "unsupported",
         ...translatableDetail(
-          msg("This client requires a newer server. Update {brand} on {host} to connect.", {
-            brand: BRAND_NAME,
-            host: descriptor.label,
-          }),
+          msg`This client requires a newer server. Update ${{ brand: BRAND_NAME }} on ${{ host: descriptor.label }} to connect.`,
           versions,
         ),
         ...versionFields,

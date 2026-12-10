@@ -1,6 +1,6 @@
 //! `launcher.sh` runs here against a temporary home with a fake Ferrum: a shell script that
-//! reads the bootstrap JSON to its end, publishes a runtime record as Ferrum does, and runs
-//! until it is stopped.
+//! records its arguments, reads the bootstrap JSON to its end, publishes a runtime record as
+//! Ferrum does, and runs until it is stopped.
 
 use super::artifacts::{self, Artifacts, Pin};
 use super::install::{self, parse_steps, LaunchHooks, LaunchRequest, Launched, Step, Transport};
@@ -20,10 +20,12 @@ const OTHER_LAUNCHER: &str = "fedcba9876543210fedcba9876543210";
 /// Publishes the runtime record after `FAKE_FERRUM_DELAY` seconds, like a server that answers.
 pub(super) const FAKE_FERRUM: &str = r#"#!/bin/sh
 home=""
-while [ $# -gt 0 ]; do
-  [ "$1" = "--base-dir" ] && home="$2"
-  shift
+previous=""
+for argument in "$@"; do
+  [ "$previous" = "--base-dir" ] && home="$argument"
+  previous="$argument"
 done
+printf '%s\n' "$@" >"$home/arguments"
 [ -f "$home/userdata/tauri-backup-119.done" ] && : >"$home/backup-existed-at-start"
 cat >"$home/bootstrap.json"
 sleep "${FAKE_FERRUM_DELAY:-0}"
@@ -91,6 +93,7 @@ impl Home {
             commit: COMMIT.to_string(),
             launcher_id: launcher_id.to_string(),
             migration: 119,
+            migrate: false,
             bootstrap_token: token.to_string(),
             needs_pairing: false,
             stop_electron: false,
@@ -177,6 +180,10 @@ impl Home {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("the other server published no record");
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        self.read("arguments").lines().map(String::from).collect()
     }
 
     fn read(&self, relative: &str) -> String {
@@ -426,11 +433,163 @@ fn backs_up_the_database_before_the_first_launch_only() {
     assert!(userdata.join("tauri-backup-119.done").is_file());
     assert!(home.not3().join("backup-existed-at-start").is_file());
 
+    assert!(!home
+        .arguments()
+        .iter()
+        .any(|argument| argument == "--migrate-database"));
+
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     std::thread::sleep(Duration::from_millis(1500));
     let second = home.launch(&home.request(LAUNCHER, "token"), &[]);
     second.ready();
     assert!(!second.has(|step| matches!(step, Step::Backup { .. })));
+}
+
+fn backup_step(run: &Run) -> Option<String> {
+    run.steps.iter().find_map(|step| match step {
+        Step::Backup { path } => Some(path.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    let request = LaunchRequest {
+        migrate: true,
+        ..home.request(LAUNCHER, "token")
+    };
+
+    let first = home.launch(&request, &[]);
+    let (pid, _) = first.ready();
+    let backup = backup_step(&first).expect("a backup step");
+    let arguments = home.arguments();
+    let flags = arguments
+        .iter()
+        .position(|argument| argument == "--migrate-database")
+        .expect("--migrate-database");
+    assert_eq!(
+        arguments[flags + 1..],
+        ["--database-backup", backup.as_str()]
+    );
+
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+    let second = home.launch(&request, &[]);
+    second.ready();
+    assert_eq!(backup_step(&second), None);
+    let arguments = home.arguments();
+    assert_eq!(
+        arguments.last().map(String::as_str),
+        Some("--migrate-database")
+    );
+}
+
+#[test]
+fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    let request = LaunchRequest {
+        migrate: true,
+        ..home.request(LAUNCHER, "token")
+    };
+    // One tick is 0.2 s: one second to answer, or ten while migrating; the fake takes two.
+    let slow = [
+        ("NOT3_READY_WAIT_TICKS", "5"),
+        ("NOT3_MIGRATE_WAIT_TICKS", "50"),
+        ("FAKE_FERRUM_DELAY", "2"),
+    ];
+
+    let (pid, _) = home.launch(&request, &slow).ready();
+    assert!(userdata.join("tauri-opened-119.done").is_file());
+
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+    let second = home.launch(&request, &slow);
+    assert!(!second.success);
+    assert!(
+        second.stderr.contains("did not become ready"),
+        "{}",
+        second.stderr
+    );
+}
+
+#[test]
+fn a_failed_backup_copy_leaves_no_file_under_the_final_name_and_no_partial() {
+    let mut home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    std::fs::write(userdata.join("statev2.sqlite-wal"), "wal").unwrap();
+    // A copy that writes part of the file, then fails, as a full disk does.
+    let shims = home.dir.path().join("shims");
+    write_executable(
+        &shims.join("cp"),
+        "#!/bin/sh\nfor last; do :; done\nprintf 'part' >\"$last\"\ncase \"$last\" in *-wal.partial) exit 1 ;; esac\n",
+    );
+    home.path_prefix = Some(shims);
+
+    let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+
+    assert!(!run.success);
+    assert!(run.stderr.contains("Could not copy"), "{}", run.stderr);
+    let left: Vec<String> = std::fs::read_dir(userdata.join("backups"))
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!userdata.join("tauri-backup-119.done").exists());
+}
+
+#[test]
+fn waits_for_a_ferrum_that_is_still_migrating_instead_of_starting_a_second_one() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let first = home.launch(&home.request(LAUNCHER, "token"), &[]);
+    let (first_pid, _) = first.ready();
+    unsafe { libc::kill(first_pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+
+    // The same binary, started by an earlier launch that is still waiting on it: no runtime
+    // record yet, a log in progress.
+    let binary = home.not3().join(format!("ferrum/versions/{COMMIT}/ferrum"));
+    let state = home.not3().join("ferrum/server");
+    let log = home.not3().join("ferrum/server.log");
+    std::fs::write(&log, "migration 125 done\n").unwrap();
+    std::fs::remove_file(home.not3().join("arguments")).unwrap();
+    let child = Command::new(&binary)
+        .args(["--base-dir", home.not3().to_str().unwrap()])
+        .env("FAKE_FERRUM_DELAY", "2")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    home.pids.lock().unwrap().push(pid);
+    std::mem::forget(child);
+    std::fs::write(state.join("pid"), format!("{pid}\n")).unwrap();
+    std::fs::write(state.join("launcher"), format!("{LAUNCHER}\n")).unwrap();
+    std::fs::write(state.join("commit"), format!("{COMMIT}\n")).unwrap();
+
+    let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+
+    assert_eq!(run.ready(), (pid, true));
+    assert!(alive(pid));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "migration 125 done\n"
+    );
+    assert_eq!(home.read("ferrum/server/pid").trim(), pid.to_string());
 }
 
 #[test]

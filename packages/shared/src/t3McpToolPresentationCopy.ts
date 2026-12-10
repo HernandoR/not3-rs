@@ -1,11 +1,11 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { resolveT3McpToolDefinition, type T3McpToolPresentation } from "./t3McpToolPresentation.ts";
 import { BRAND_NAME } from "./brand.ts";
 
 // Same English as each tool's displayName; a name missing here shows as authored.
-const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
+const DISPLAY_NAMES: ReadonlyMap<string, string | Msg> = new Map<string, string | Msg>([
   ["Link a pull request", msg("Link a pull request")],
   ["Link pull requests", msg("Link pull requests")],
   ["Unlink a pull request", msg("Unlink a pull request")],
@@ -17,6 +17,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Read a review guide", msg("Read a review guide")],
   ["Read a pull request", msg("Read a pull request")],
   ["List pull requests", msg("List pull requests")],
+  ["Search pull requests", msg("Search pull requests")],
   ["Open a pull request", msg("Open a pull request")],
   ["Update a pull request", msg("Update a pull request")],
   ["Respond on a pull request", msg("Respond on a pull request")],
@@ -41,15 +42,15 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update a scheduled task", msg("Update a scheduled task")],
   ["Delete a scheduled task", msg("Delete a scheduled task")],
   ["Ask for a secret", msg("Ask for a secret")],
-  [`Create ${BRAND_NAME} threads`, msg("Create {brand} threads", { brand: BRAND_NAME })],
-  [`Start a ${BRAND_NAME} thread`, msg("Start a {brand} thread", { brand: BRAND_NAME })],
-  [`List ${BRAND_NAME} threads`, msg("List {brand} threads", { brand: BRAND_NAME })],
-  [`Read a ${BRAND_NAME} thread`, msg("Read a {brand} thread", { brand: BRAND_NAME })],
-  [`Send to a ${BRAND_NAME} thread`, msg("Send to a {brand} thread", { brand: BRAND_NAME })],
-  [`Wait for a ${BRAND_NAME} thread`, msg("Wait for a {brand} thread", { brand: BRAND_NAME })],
+  [`Create ${BRAND_NAME} threads`, msg`Create ${{ brand: BRAND_NAME }} threads`],
+  [`Start a ${BRAND_NAME} thread`, msg`Start a ${{ brand: BRAND_NAME }} thread`],
+  [`List ${BRAND_NAME} threads`, msg`List ${{ brand: BRAND_NAME }} threads`],
+  [`Read a ${BRAND_NAME} thread`, msg`Read a ${{ brand: BRAND_NAME }} thread`],
+  [`Send to a ${BRAND_NAME} thread`, msg`Send to a ${{ brand: BRAND_NAME }} thread`],
+  [`Wait for a ${BRAND_NAME} thread`, msg`Wait for a ${{ brand: BRAND_NAME }} thread`],
   ["Stop a workflow", msg("Stop a workflow")],
   ["Update background waits", msg("Update background waits")],
-  [`Interrupt a ${BRAND_NAME} thread`, msg("Interrupt a {brand} thread", { brand: BRAND_NAME })],
+  [`Interrupt a ${BRAND_NAME} thread`, msg`Interrupt a ${{ brand: BRAND_NAME }} thread`],
   ["Hand off thread to a git worktree", msg("Hand off thread to a git worktree")],
   ["Get thread worktree status", msg("Get thread worktree status")],
   ["Get preview browser status", msg("Get preview browser status")],
@@ -96,10 +97,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Search thread content", msg("Search thread content")],
   ["Read thread transfers", msg("Read thread transfers")],
   ["Organize a thread", msg("Organize a thread")],
-  [
-    `Update ${BRAND_NAME} thread metadata`,
-    msg("Update {brand} thread metadata", { brand: BRAND_NAME }),
-  ],
+  [`Update ${BRAND_NAME} thread metadata`, msg`Update ${{ brand: BRAND_NAME }} thread metadata`],
   ["List workspace branches", msg("List workspace branches")],
   ["List preview tabs", msg("List preview tabs")],
   ["Close a preview tab", msg("Close a preview tab")],
@@ -110,6 +108,9 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Update environment preferences", msg("Update environment preferences")],
   ["Read themes", msg("Read themes")],
   ["Set the theme", msg("Set the theme")],
+  ["List MCP servers", msg("List MCP servers")],
+  ["Set up an MCP server", msg("Set up an MCP server")],
+  ["Remove an MCP server", msg("Remove an MCP server")],
   ["Launch a project thread", msg("Launch a project thread")],
   ["List projects", msg("List projects")],
   ["Read a project", msg("Read a project")],
@@ -129,7 +130,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
 export function resolveT3McpToolPresentation(
   toolName: string | null | undefined,
   input?: unknown,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): T3McpToolPresentation | null {
   const definition = resolveT3McpToolDefinition(toolName, input);
   if (definition === null) return null;

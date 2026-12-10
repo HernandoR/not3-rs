@@ -16,7 +16,7 @@ class DesktopCliCommandUnavailableError extends Schema.TaggedError<DesktopCliCom
   {},
 ) {
   override get message(): string {
-    return m(msg("The {cli} command is unavailable.", { cli: CLI_BIN_NAME }));
+    return m(msg`The ${{ cli: CLI_BIN_NAME }} command is unavailable.`);
   }
 }
 
@@ -25,7 +25,7 @@ class DesktopCliCommandLoadError extends Schema.TaggedError<DesktopCliCommandLoa
   { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return m(msg("Failed to load the {cli} command state.", { cli: CLI_BIN_NAME }));
+    return m(msg`Failed to load the ${{ cli: CLI_BIN_NAME }} command state.`);
   }
 }
 

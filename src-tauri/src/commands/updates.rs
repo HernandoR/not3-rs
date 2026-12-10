@@ -21,9 +21,15 @@ use tauri_plugin_updater::UpdaterExt;
 
 /// The event that carries each new [`UpdateState`] to the main webview.
 pub const UPDATE_STATE_EVENT: &str = "update-state";
-/// The `latest.json` field, written by the release workflow from `ferrum.pin.toml`, that holds
-/// the database migration of the update's Ferrum.
+/// The `latest.json` field, written by the release workflow, that holds the oldest database
+/// migration the update's Ferrum opens a home at: the migration it migrates from
+/// (`PINNED_MIGRATES_FROM`), or its own migration when it never migrates. Builds up to v0.1.7 read
+/// this field as "the update's migration" and offer the update only when it is not above their
+/// own, so an update that migrates their home forward must state the level it migrates from here.
 pub const FERRUM_MIGRATION_FIELD: &str = "ferrumMigration";
+/// The `latest.json` field, written by the release workflow from `ferrum.pin.toml`, that holds the
+/// database migration of the update's Ferrum: the newest home it opens. Absent before v0.1.8.
+pub const FERRUM_DATABASE_MIGRATION_FIELD: &str = "ferrumDatabaseMigration";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "kebab-case")]
@@ -107,8 +113,10 @@ pub struct UpdateActionResult {
 /// An update the feed offered: the updater plugin's, or a fake in tests.
 pub trait PendingUpdate: Send + Sync + 'static {
     fn version(&self) -> &str;
-    /// The database migration of the Ferrum the update bundles, as the feed states it.
+    /// The oldest database migration the update's Ferrum opens a home at, as the feed states it.
     fn ferrum_migration(&self) -> Option<u32>;
+    /// The database migration of the update's Ferrum, the newest it opens, when the feed states it.
+    fn ferrum_database_migration(&self) -> Option<u32>;
     /// Installs the downloaded bytes. On Windows the installer takes over and the app exits.
     fn install(&self, bytes: &[u8]) -> Result<(), String>;
 }
@@ -326,19 +334,34 @@ fn refused(state: &UpdateState) -> UpdateActionResult {
     }
 }
 
-/// Why an update the feed offers is not offered to the user.
+/// Why an update the feed offers is not offered to the user. The update must open a home at this
+/// build's migration: it opens (or migrates) homes from `ferrumMigration` up to
+/// `ferrumDatabaseMigration`, which an older feed leaves out.
 fn refusal(update: &impl PendingUpdate) -> Option<String> {
     let version = update.version();
-    match update.ferrum_migration() {
-        Some(migration) if migration <= PINNED_MIGRATION => None,
-        Some(migration) => Some(format!(
-            "Update {version} needs database migration {migration}, past the {PINNED_MIGRATION} \
-             this build is pinned to, so it is not offered."
-        )),
-        None => Some(format!(
+    let Some(oldest) = update.ferrum_migration() else {
+        return Some(format!(
             "Update {version} does not state its database migration, so it is not offered."
-        )),
+        ));
+    };
+    if oldest > PINNED_MIGRATION {
+        return Some(format!(
+            "Update {version} needs database migration {oldest}, past the {PINNED_MIGRATION} \
+             this build is pinned to, so it is not offered."
+        ));
     }
+    match update.ferrum_database_migration() {
+        Some(newest) if newest < PINNED_MIGRATION => Some(format!(
+            "Update {version} opens databases up to migration {newest}, older than the \
+             {PINNED_MIGRATION} this build is pinned to, so it is not offered."
+        )),
+        _ => None,
+    }
+}
+
+fn migration_field(update: &tauri_plugin_updater::Update, field: &str) -> Option<u32> {
+    let migration = update.raw_json.get(field)?.as_u64()?;
+    u32::try_from(migration).ok()
 }
 
 impl PendingUpdate for tauri_plugin_updater::Update {
@@ -347,8 +370,11 @@ impl PendingUpdate for tauri_plugin_updater::Update {
     }
 
     fn ferrum_migration(&self) -> Option<u32> {
-        let migration = self.raw_json.get(FERRUM_MIGRATION_FIELD)?.as_u64()?;
-        u32::try_from(migration).ok()
+        migration_field(self, FERRUM_MIGRATION_FIELD)
+    }
+
+    fn ferrum_database_migration(&self) -> Option<u32> {
+        migration_field(self, FERRUM_DATABASE_MIGRATION_FIELD)
     }
 
     fn install(&self, bytes: &[u8]) -> Result<(), String> {

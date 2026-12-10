@@ -10,6 +10,7 @@ type Log = Arc<Mutex<Vec<&'static str>>>;
 struct FakeUpdate {
     version: String,
     ferrum_migration: Option<u32>,
+    ferrum_database_migration: Option<u32>,
     log: Log,
 }
 
@@ -20,6 +21,10 @@ impl PendingUpdate for FakeUpdate {
 
     fn ferrum_migration(&self) -> Option<u32> {
         self.ferrum_migration
+    }
+
+    fn ferrum_database_migration(&self) -> Option<u32> {
+        self.ferrum_database_migration
     }
 
     fn install(&self, _bytes: &[u8]) -> Result<(), String> {
@@ -40,7 +45,15 @@ fn update(log: &Log, ferrum_migration: Option<u32>) -> FakeUpdate {
     FakeUpdate {
         version: "0.2.0".to_string(),
         ferrum_migration,
+        ferrum_database_migration: None,
         log: Arc::clone(log),
+    }
+}
+
+fn migrating_update(log: &Log, from: u32, to: u32) -> FakeUpdate {
+    FakeUpdate {
+        ferrum_database_migration: Some(to),
+        ..update(log, Some(from))
     }
 }
 
@@ -96,12 +109,40 @@ fn refuses_an_update_whose_ferrum_migration_is_past_the_pinned_ledger() {
 }
 
 #[test]
-fn the_release_workflow_writes_the_migration_field_the_check_reads() {
+fn offers_an_update_that_migrates_this_builds_home_forward() {
+    let log = Log::default();
+    let updates = updates();
+
+    let update = migrating_update(&log, PINNED_MIGRATION - 2, PINNED_MIGRATION + 12);
+    let checked = updates.finish_check(Ok(Some(update)), "now");
+
+    assert_eq!(checked.state.status, UpdateStatus::Available);
+}
+
+#[test]
+fn refuses_an_update_that_cannot_open_this_builds_home() {
+    let log = Log::default();
+    let updates = updates();
+    let older = PINNED_MIGRATION - 2;
+
+    let update = migrating_update(&log, older - 2, older);
+    let checked = updates.finish_check(Ok(Some(update)), "now");
+
+    assert_eq!(checked.state.status, UpdateStatus::Error);
+    let message = checked.state.message.expect("the refusal is reported");
+    assert!(message.contains(&older.to_string()), "{message}");
+    assert!(updates.begin_download().is_err());
+}
+
+#[test]
+fn the_release_workflow_writes_the_migration_fields_the_check_reads() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows/release.yml");
     let workflow = std::fs::read_to_string(path).expect("read release.yml");
-    assert!(
-        workflow.contains(&format!(".{FERRUM_MIGRATION_FIELD} = $migration")),
-        "release.yml no longer writes {FERRUM_MIGRATION_FIELD} into latest.json"
-    );
+    for field in [FERRUM_MIGRATION_FIELD, FERRUM_DATABASE_MIGRATION_FIELD] {
+        assert!(
+            workflow.contains(&format!(".{field} = $")),
+            "release.yml no longer writes {field} into latest.json"
+        );
+    }
 }

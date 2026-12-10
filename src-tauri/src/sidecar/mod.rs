@@ -1,5 +1,7 @@
 //! The local Ferrum server: started on the home once the pre-flight allows it, watched until it
-//! answers its environment descriptor, restarted within bounds, and stopped on quit.
+//! answers its environment descriptor, restarted within bounds, and stopped on quit. A home the
+//! pre-flight hands over for migrating is migrated by that start, and is not restarted when it
+//! stops before it answers.
 
 mod bootstrap;
 mod orphan;
@@ -31,6 +33,9 @@ const RESTART_DELAYS: [Duration; 3] = [
 const STABLE_UPTIME: Duration = Duration::from_secs(60);
 /// A large database can take over a minute to become ready.
 const READINESS_TIMEOUT: Duration = Duration::from_secs(180);
+/// Migrating rewrites every stored tool output that holds an image, and a stop part of the way
+/// throws away the migration in progress, so a migrating start gets far longer.
+const MIGRATION_READINESS_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const READINESS_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -56,6 +61,15 @@ pub enum FailureReason {
     },
     SpawnFailed {
         error: String,
+    },
+    /// The start that was to migrate the home from `from` to `to` stopped before it answered.
+    /// Migrations it finished are kept; `backup` holds the home from before them.
+    #[serde(rename_all = "camelCase")]
+    MigrationFailed {
+        from: u32,
+        to: u32,
+        backup: PathBuf,
+        exit_code: Option<i32>,
     },
 }
 
@@ -110,6 +124,8 @@ pub struct SidecarConfig {
     pub bootstrap_token: String,
     pub(crate) inherited_env: Vec<(OsString, OsString)>,
     pub(crate) pause: Pause,
+    /// The oldest migration `binary` migrates from; see [`Preflight::migrating_from`].
+    pub(crate) migrates_from: Option<u32>,
 }
 
 impl SidecarConfig {
@@ -123,6 +139,7 @@ impl SidecarConfig {
             bootstrap_token: bootstrap::new_token(),
             inherited_env: std::env::vars_os().collect(),
             pause: Pause::Real,
+            migrates_from: crate::home::PINNED_MIGRATES_FROM,
         }
     }
 
@@ -207,6 +224,24 @@ impl Sidecar {
     }
 }
 
+/// A start that migrates the home first.
+struct Migration {
+    from: u32,
+    to: u32,
+    backup: PathBuf,
+}
+
+impl Migration {
+    /// Ferrum's flags to migrate, with the copy the pre-flight took so it does not take another.
+    fn arguments(&self) -> [OsString; 3] {
+        [
+            "--migrate-database".into(),
+            "--database-backup".into(),
+            self.backup.clone().into_os_string(),
+        ]
+    }
+}
+
 enum Ended {
     Stopped,
     Exited {
@@ -239,8 +274,22 @@ impl Supervisor {
         let mut restarts = 0;
         loop {
             self.emit(SidecarState::Preflight);
-            let backup = match Preflight::new(&self.config.home).run() {
-                PreflightOutcome::Ready { backup } => backup,
+            let preflight =
+                Preflight::new(&self.config.home).migrating_from(self.config.migrates_from);
+            let (backup, migration) = match preflight.run() {
+                PreflightOutcome::Ready { backup } => (backup, None),
+                PreflightOutcome::Migrate { from, to, backup } => {
+                    log::info!(
+                        "Ferrum migrates the home from {from} to {to}; backup {}",
+                        backup.display()
+                    );
+                    let migration = Migration {
+                        from,
+                        to,
+                        backup: backup.clone(),
+                    };
+                    (Some(backup), Some(migration))
+                }
                 outcome => return self.emit(SidecarState::Blocked { outcome }),
             };
             let port = match port::choose(self.config.preferred_port, self.config.exposed) {
@@ -248,7 +297,12 @@ impl Supervisor {
                 Err(reason) => return self.emit(SidecarState::Failed { reason }),
             };
             self.emit(SidecarState::Starting { port, backup });
-            let child = match self.spawn(port, shell_environment_prepared, &environment) {
+            let child = match self.spawn(
+                port,
+                shell_environment_prepared,
+                &environment,
+                migration.as_ref(),
+            ) {
                 Ok(child) => child,
                 Err(error) => {
                     let reason = FailureReason::SpawnFailed {
@@ -257,13 +311,33 @@ impl Supervisor {
                     return self.emit(SidecarState::Failed { reason });
                 }
             };
-            let (code, ready_for) = match self.watch(child, port) {
+            let readiness_timeout = match migration {
+                Some(_) => MIGRATION_READINESS_TIMEOUT,
+                None => READINESS_TIMEOUT,
+            };
+            let (code, ready_for) = match self.watch(child, port, readiness_timeout) {
                 Ended::Stopped => return self.emit(SidecarState::Stopped),
                 Ended::Exited { code, ready_for } => (code, ready_for),
             };
             let reason = match code {
                 Some(EXIT_HOME_OWNED) => Some(FailureReason::HomeOwned),
                 Some(EXIT_MANAGED_POLICY) => Some(FailureReason::ManagedPolicy),
+                // A failed migration fails the same way again; each retry would copy the home
+                // once more.
+                _ if ready_for.is_none() && migration.is_some() => migration.map(
+                    |Migration { from, to, backup }| FailureReason::MigrationFailed {
+                        from,
+                        to,
+                        // The oldest copy holds the home from before the upgrade; the one
+                        // just used may hold a part-way level an earlier attempt left.
+                        backup: crate::home::original_backup_before_migration(
+                            &self.config.home,
+                            to,
+                        )
+                        .unwrap_or(backup),
+                        exit_code: code,
+                    },
+                ),
                 _ if ready_for.is_some_and(|uptime| uptime >= STABLE_UPTIME) => {
                     restarts = 0;
                     None
@@ -311,6 +385,7 @@ impl Supervisor {
         port: u16,
         shell_environment_prepared: bool,
         environment: &[(OsString, OsString)],
+        migration: Option<&Migration>,
     ) -> std::io::Result<Child> {
         let host = if self.config.exposed {
             IpAddr::V4(Ipv4Addr::UNSPECIFIED)
@@ -327,6 +402,7 @@ impl Supervisor {
         let mut command = Command::new(&self.config.binary);
         command
             .args(self.config.arguments())
+            .args(migration.into_iter().flat_map(Migration::arguments))
             .env_clear()
             .envs(environment.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::piped())
@@ -354,8 +430,8 @@ impl Supervisor {
         Ok(child)
     }
 
-    fn watch(&self, mut child: Child, port: u16) -> Ended {
-        let readiness_deadline = Instant::now() + READINESS_TIMEOUT;
+    fn watch(&self, mut child: Child, port: u16, readiness_timeout: Duration) -> Ended {
+        let readiness_deadline = Instant::now() + readiness_timeout;
         let mut ready_since: Option<Instant> = None;
         loop {
             if let Ok(Some(status)) = child.try_wait() {
@@ -369,7 +445,7 @@ impl Supervisor {
                     ready_since = Some(Instant::now());
                     self.emit(SidecarState::Ready { port });
                 } else if Instant::now() >= readiness_deadline {
-                    log::error!("Ferrum did not become ready within {READINESS_TIMEOUT:?}");
+                    log::error!("Ferrum did not become ready within {readiness_timeout:?}");
                     stop_child(&mut child);
                     return Ended::Exited {
                         code: None,

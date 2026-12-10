@@ -139,7 +139,7 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
           environmentId: ENVIRONMENT_ID,
           label: "Compatible environment",
           platform: { os: "linux", arch: "x64" },
-          serverVersion: options?.descriptorServerVersion?.() ?? "0.1.13",
+          serverVersion: options?.descriptorServerVersion?.() ?? "0.1.15",
           ...(options?.descriptorProtocolVersion === undefined
             ? { orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION }
             : options.descriptorProtocolVersion === null
@@ -215,8 +215,8 @@ describe("ConnectionResolver", () => {
         const error = yield* prepareWith("0.1.14");
         expect(error).toMatchObject({ reason: "unsupported" });
         expect(error.message).toContain("0.1.14");
-        expect(error.message).toContain("0.1.13");
-        expect(error).toMatchObject({ serverVersion: "0.1.14", supportedServerVersion: "0.1.13" });
+        expect(error.message).toContain("0.1.15");
+        expect(error).toMatchObject({ serverVersion: "0.1.14", supportedServerVersion: "0.1.15" });
       }),
     );
 
@@ -229,7 +229,7 @@ describe("ConnectionResolver", () => {
 
     it.effect("refuses a different protocol and names the protocol versions", () =>
       Effect.gen(function* () {
-        const error = yield* prepareWith("0.1.13", ORCHESTRATION_PROTOCOL_VERSION + 1);
+        const error = yield* prepareWith("0.1.15", ORCHESTRATION_PROTOCOL_VERSION + 1);
         expect(error).toMatchObject({ reason: "unsupported" });
         expect(error.message).toContain(String(ORCHESTRATION_PROTOCOL_VERSION + 1));
         expect(error.message).toContain(String(ORCHESTRATION_PROTOCOL_VERSION));
@@ -238,18 +238,18 @@ describe("ConnectionResolver", () => {
 
     it.effect("accepts the supported server", () =>
       Effect.gen(function* () {
-        const layerBroker = yield* makeDependencies({ descriptorServerVersion: () => "0.1.13" });
+        const layerBroker = yield* makeDependencies({ descriptorServerVersion: () => "0.1.15" });
         const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
           Effect.provide(layerBroker),
         );
         const prepared = yield* broker.prepare(catalogEntry(target));
-        expect(prepared.descriptor?.serverVersion).toBe("0.1.13");
+        expect(prepared.descriptor?.serverVersion).toBe("0.1.15");
       }),
     );
 
     it.effect("refuses a reconnect after the server restarts on another version", () =>
       Effect.gen(function* () {
-        let version = "0.1.13";
+        let version = "0.1.15";
         const layerBroker = yield* makeDependencies({ descriptorServerVersion: () => version });
         const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
           Effect.provide(layerBroker),
@@ -286,7 +286,7 @@ describe("ConnectionResolver", () => {
           environmentId: ENVIRONMENT_ID,
           label: "Compatible environment",
           platform: { os: "linux", arch: "x64" },
-          serverVersion: "0.1.13",
+          serverVersion: "0.1.15",
           orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
           capabilities: { repositoryIdentity: true },
         },

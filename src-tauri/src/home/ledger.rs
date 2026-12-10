@@ -39,3 +39,21 @@ pub(super) fn mismatched_head(
             .all(|((id, name), (pinned_id, pinned_name))| id == pinned_id && name == pinned_name);
     (!opens).then(|| recorded.iter().map(|(id, _)| *id).max().unwrap_or(0))
 }
+
+/// The recorded head when the pinned Ferrum migrates the home to the pin: the ledger is the
+/// start of the pinned one, stops short of its end, and reaches `oldest` (the oldest migration
+/// that Ferrum migrates from). Ferrum checks the same before it migrates anything.
+pub(super) fn migratable_head(
+    recorded: &[(u32, String)],
+    pinned: &[(u32, &str)],
+    oldest: Option<u32>,
+) -> Option<u32> {
+    let oldest = oldest?;
+    let head = recorded.last()?.0;
+    let prefix = recorded.len() < pinned.len()
+        && recorded
+            .iter()
+            .zip(pinned)
+            .all(|((id, name), (pinned_id, pinned_name))| id == pinned_id && name == pinned_name);
+    (prefix && head >= oldest).then_some(head)
+}

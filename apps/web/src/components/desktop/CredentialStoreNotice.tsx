@@ -26,16 +26,13 @@ export function CredentialStoreNotice() {
       <Alert variant="warning" surface="glass" className="max-w-lg" role="status">
         <TriangleAlertIcon />
         <AlertDescription>
-          {gt(
-            "{brand} could not use the system credential store. Saved sign-ins last only until {brand} quits.",
-            { brand: BRAND_NAME },
-          )}
+          {gt`${{ brand: BRAND_NAME }} could not use the system credential store. Saved sign-ins last only until ${{ brand: BRAND_NAME }} quits.`}
         </AlertDescription>
         <AlertAction>
           <Button
             variant="ghost"
             size="icon-xs"
-            aria-label={gt("Dismiss")}
+            aria-label={gt`Dismiss`}
             onClick={() => setDismissed(true)}
           >
             <XIcon />

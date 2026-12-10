@@ -46,6 +46,26 @@ it("says the Electron app may hold the data when another server owns it", async 
   expect(plainText(dialog.element())).toContain("the Electron version of Not3 Code");
 });
 
+it("names both migration levels and the backup when the migration fails", async () => {
+  using _bridge = bridgeWith({
+    state: "failed",
+    reason: {
+      kind: "migrationFailed",
+      from: 121,
+      to: 133,
+      backup: "/home/me/.not3/userdata/backups/statev2-before-migration-121-to-133.sqlite",
+      exitCode: 1,
+    },
+  });
+  await using screen = await render(<LocalServerBlockingScreen />);
+
+  const dialog = screen.getByRole("alertdialog");
+  await expect.element(dialog).toBeVisible();
+  const text = plainText(dialog.element());
+  expect(text).toContain("from migration 121 to 133");
+  expect(text).toContain("statev2-before-migration-121-to-133.sqlite");
+});
+
 it("stays out of the way while the server runs", async () => {
   using _bridge = bridgeWith({ state: "ready", port: 3773 });
   await using screen = await render(<LocalServerBlockingScreen />);

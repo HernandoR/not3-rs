@@ -19,10 +19,7 @@ export function LocalServerBlockingScreen() {
 
   const brand = BRAND_NAME;
   const ownedByOther = () =>
-    gt(
-      "Another app is using your {brand} data, such as the Electron version of {brand}. Quit it, then restart {brand}.",
-      { brand },
-    );
+    gt`Another app is using your ${{ brand }} data, such as the Electron version of ${{ brand }}. Quit it, then restart ${{ brand }}.`;
   let message: string;
   if (state.state === "blocked") {
     const outcome = state.outcome;
@@ -33,31 +30,14 @@ export function LocalServerBlockingScreen() {
       case "migrationMismatch":
         message =
           outcome.electronRelease === null
-            ? gt(
-                "Your {brand} data is at database migration {found}, but this version opens only migration {pinned}. No data was changed.",
-                { brand, found: outcome.found, pinned: outcome.pinned },
-              )
-            : gt(
-                "Your {brand} data is at database migration {found}, but this version opens only migration {pinned}. No data was changed. Open it with {brand} {release} (Electron) instead.",
-                {
-                  brand,
-                  found: outcome.found,
-                  pinned: outcome.pinned,
-                  release: outcome.electronRelease,
-                },
-              );
+            ? gt`Your ${{ brand }} data is at database migration ${{ found: outcome.found }}, but this version opens only migration ${{ pinned: outcome.pinned }}. No data was changed.`
+            : gt`Your ${{ brand }} data is at database migration ${{ found: outcome.found }}, but this version opens only migration ${{ pinned: outcome.pinned }}. No data was changed. Open it with ${{ brand }} ${{ release: outcome.electronRelease }} (Electron) instead.`;
         break;
       case "v1Only":
-        message = gt(
-          "Your {brand} data is from an older version that this app cannot open. No data was changed.",
-          { brand },
-        );
+        message = gt`Your ${{ brand }} data is from an older version that this app cannot open. No data was changed.`;
         break;
       case "backupFailed":
-        message = gt(
-          "{brand} could not back up your database, so it did not start the server. {error}",
-          { brand, error: outcome.error },
-        );
+        message = gt`${{ brand }} could not back up your database, so it did not start the server. ${{ error: outcome.error }}`;
         break;
     }
   } else {
@@ -67,19 +47,19 @@ export function LocalServerBlockingScreen() {
         message = ownedByOther();
         break;
       case "managedPolicy":
-        message = gt("A managed policy file stopped the local server from starting.");
+        message = gt`A managed policy file stopped the local server from starting.`;
         break;
       case "restartsExhausted":
-        message = gt("The local server stopped unexpectedly and did not restart.");
+        message = gt`The local server stopped unexpectedly and did not restart.`;
         break;
       case "portConflict":
-        message = gt(
-          "Port {port} is in use by another program, so the local server could not start.",
-          { port: reason.port },
-        );
+        message = gt`Port ${{ port: reason.port }} is in use by another program, so the local server could not start.`;
         break;
       case "spawnFailed":
-        message = gt("The local server could not be started. {error}", { error: reason.error });
+        message = gt`The local server could not be started. ${{ error: reason.error }}`;
+        break;
+      case "migrationFailed":
+        message = gt`${{ brand }} could not upgrade your database from migration ${{ from: reason.from }} to ${{ to: reason.to }}. Your data from before the upgrade is copied to ${{ backup: reason.backup }}. Restart ${{ brand }} to try again.`;
         break;
     }
   }
@@ -93,7 +73,7 @@ export function LocalServerBlockingScreen() {
     >
       <div className="flex max-w-lg flex-col gap-3 text-center">
         <h1 id="local-server-blocking-title" className="text-lg font-semibold text-foreground">
-          {gt("{brand} could not start its local server", { brand })}
+          {gt`${{ brand }} could not start its local server`}
         </h1>
         <p className="text-sm text-muted-foreground">{message}</p>
       </div>
