@@ -42,12 +42,15 @@ export_dir=$(mktemp -d)
 index=$(mktemp)
 trap 'rm -rf "$export_dir" "$index"' EXIT
 
-sources=("${includes[@]}")
-for map in "${maps[@]}"; do sources+=("${map%% => *}"); done
-for source in "${sources[@]}"; do
-  if [[ -z $(git -C "$upstream" ls-tree --name-only "$sha" -- "$source") ]]; then
-    echo "error: $source is not in $describe; update $manifest" >&2
-    exit 1
+# A path upstream deleted is left out of the snapshot, so the merge deletes it here too.
+candidates=("${includes[@]}")
+for map in "${maps[@]}"; do candidates+=("${map%% => *}"); done
+sources=()
+for source in "${candidates[@]}"; do
+  if [[ -n $(git -C "$upstream" ls-tree --name-only "$sha" -- "$source") ]]; then
+    sources+=("$source")
+  else
+    echo "warning: upstream $describe has no $source; remove it from the manifest after this sync" >&2
   fi
 done
 
@@ -55,6 +58,7 @@ git -C "$upstream" archive "$sha" -- "${sources[@]}" | tar -x -C "$export_dir"
 for exclude in "${excludes[@]}"; do rm -rf "${export_dir:?}/$exclude"; done
 for map in "${maps[@]}"; do
   from=${map%% => *} to=${map##* => }
+  [[ -e $export_dir/$from ]] || continue
   mkdir -p "$(dirname "$export_dir/$to")"
   mv "$export_dir/$from" "$export_dir/$to"
 done
