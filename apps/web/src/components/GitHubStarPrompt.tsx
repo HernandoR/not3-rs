@@ -32,12 +32,12 @@ import { serverEnvironment } from "../state/server";
 import { environmentSession, sessionHasScope } from "../state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { toastManager } from "./ui/toast";
-import { BRAND_NAME } from "@t3tools/shared/brand";
+import { BRAND_NAME, REPOSITORY_URL } from "@t3tools/shared/brand";
 
 // Separate keys so a count written by another tab can never undo a dismissal.
 const SENT_KEY = "t3code:github-star-prompt:sent";
 const DISMISSED_KEY = "t3code:github-star-prompt:dismissed";
-const REPOSITORY = "pingdotgg/t3code";
+const REPOSITORY = new URL(REPOSITORY_URL).pathname.slice(1);
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.

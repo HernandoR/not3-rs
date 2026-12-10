@@ -1,9 +1,9 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
-import { BRAND_NAME } from "@t3tools/shared/brand";
+import { BRAND_NAME, REPOSITORY_URL } from "@t3tools/shared/brand";
 
 const DOWNLOAD_URL = `${CLI_RELEASES_PAGE_URL}/latest`;
-const ISSUE_URL = "https://github.com/pingdotgg/t3code/issues/new";
+const ISSUE_URL = `${REPOSITORY_URL}/issues/new`;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
