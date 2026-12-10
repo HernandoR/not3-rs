@@ -9,6 +9,9 @@ merged in through the `vendor/t3code` branch (see "Syncing with upstream").
 - Repository: `HernandoR/not3code`
 - Commit: `a7d29e975eea70055ef1f30715e4f12065ffe3bc`
 - Only files tracked by git at that commit were copied.
+- Upstream sync: T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b`, the commit Ferrum's
+  v0.1.15 parity reference uses, merged from `vendor/t3code` on top of that copy (base
+  `bc0f04da94`). Its server reports version `0.1.15`, the only one `SUPPORTED_SERVERS` accepts.
 
 ## What was copied
 
@@ -39,11 +42,14 @@ Everything the app calls itself lives in `packages/shared/src/brand.ts`: `BRAND_
 `REPOSITORY_URL`.
 
 - User-visible copy in `apps/web/src`, `packages/client-runtime/src` and the shared copy modules
-  reads `BRAND_NAME`. Translated strings are ICU messages with a `{brand}` argument
-  (`gt("Restart {brand}", { brand: BRAND_NAME })`); `<T>` text wraps it in `<Var>`.
-- Upstream's short name ("T3 home", "T3 server") maps to the full `BRAND_NAME`.
-- The 10 catalogs in `apps/web/src/i18n/translations` were migrated once: each brand message got
-  its new key, and its translations had the brand replaced with `{brand}`.
+  reads `BRAND_NAME`. Translated strings are General Translation tagged templates with a `brand`
+  variable (``gt`Restart ${{ brand: BRAND_NAME }}` ``); `<T>` text wraps it in `<Var>`. The CLI
+  name is a `cli` variable read from `CLI_BIN_NAME`.
+- Upstream's short name ("T3 home", "T3 server", "T3 team") maps to the full `BRAND_NAME`.
+- The 11 catalogs in `apps/web/src/i18n/translations` come from upstream. After `gt generate`,
+  each brand message has a new key; its translations were taken from upstream's message with the
+  brand text replaced by the variable. `brandCatalogs.test.ts` fails when a catalog names
+  upstream's product.
 - Not brand, and left as they are: the `@t3tools/*` package scope, `T3CODE_*` environment
   variables, the "T3 Chat" and "T3 Connect" product names,
   `t3code:*` storage keys, translator `$context` notes, and the `t3code://pair` pairing link.
@@ -64,6 +70,11 @@ The app has no hosted relay (T3 Connect), no Clerk sign-in and no product teleme
   install dialog, and the "Use in another app (MCP)" wizard, which needs a T3 Connect tunnel.
 - Settings: the T3 Connect rows and their search entries, the Guest links Labs row, the
   privacy-policy row, and the webhook "held while offline" note.
+- Settings, from the v0.1.15 sync: the T3 Connect devices section, its revoke dialog and the
+  device approval toasts, the "Add T3 Connect" fallback route, the app-access suggestion after a
+  clone, and upstream documentation links (the multiple-accounts FAQ, the workflows guide).
+  Relay route and machine labels read "Relay"; with the disabled relay client they never show.
+  Webhook address notes no longer suggest linking T3 Connect.
 - Welcome page: the phone setup section and the usage-data notice.
 - GitHub app sign-in: upstream's "T3 Code for GitHub" app. The GitHub definition declares no
   `appSignIn`, the `github_app_client_id` feature flag is gone, and so are the GitHub app server
@@ -75,6 +86,19 @@ The app has no hosted relay (T3 Connect), no Clerk sign-in and no product teleme
 
 The relay discovery and session plumbing inside `client-runtime` is still there. With the
 disabled client it never lists a machine or opens a session, so its UI paths stay empty.
+
+## The v0.1.15 sync
+
+Every upstream change to the copied paths between `bc0f04da94` and `d6af543d` was merged, except
+what "What was cut" lists. Notable for this repo:
+
+- i18n moved to General Translation 12 (`gt-react`, `gt`, `gt-i18n`): messages are tagged
+  templates, catalogs store keyed arrays, and Polish (`pl`) is a new catalog.
+- `packages/provider-grok` is gone upstream and here.
+- New desktop bridge members: `writeClipboardPng` is the `write_clipboard_png` Rust command,
+  `preview.readArtifact` is refused like the other preview capture actions, and
+  `releaseSshTunnelClaim` does nothing because the shell returns no tunnel claim. See
+  `bridge-parity.md`.
 
 ## Syncing with upstream
 
