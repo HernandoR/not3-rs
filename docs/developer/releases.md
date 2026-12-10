@@ -166,18 +166,25 @@ killall Dock
 ## The update feed and the database migration
 
 `tauri-action` merges each platform's entry into the release's `latest.json`. A last job,
-`updater-feed`, then adds `ferrumMigration`: the `database_migration` of `ferrum.pin.toml` that
-the release bundles.
+`updater-feed`, then adds two fields about the Ferrum the release bundles:
 
-The app offers an update only when `ferrumMigration` is present and not above the migration the
-running build is pinned to (`PINNED_MIGRATION`). Otherwise the check ends in an error that names
-the update and both migration levels. That guard dates from a Ferrum that never migrated a home,
-when such an update could not open the `~/.not3` the running build uses.
+- `ferrumMigration`: the oldest home migration that Ferrum opens. That is the level it migrates
+  from (`PINNED_MIGRATES_FROM` in `src-tauri/src/home/ledger_pin.rs`), or its own
+  `database_migration` when it never migrates.
+- `ferrumDatabaseMigration`: its `database_migration` from `ferrum.pin.toml`, the newest home it
+  opens. Feeds before v0.1.8 do not have it.
 
-So a release that bumps the Ferrum pin to a higher migration is not delivered by the updater to
-builds pinned lower. Lifting that guard is part of the bump that raises the migration level, and
-is decided with that bump. The feed would need the oldest migration the new Ferrum migrates from
-(next to `ferrumMigration`) for a build to tell a home the update migrates from one it refuses.
+The app offers an update only when it can open the home the running build uses: `ferrumMigration`
+is present and not above the running build's `PINNED_MIGRATION`, and `ferrumDatabaseMigration`,
+when present, is not below it. Otherwise the check ends in an error that names the update and the
+migration levels.
+
+Builds up to v0.1.7 read only `ferrumMigration`, as "the update's migration", and require it to be
+at most their own (121). Publishing the oldest level the update opens there is what lets them
+update to a release that migrates their home forward: v0.1.8 bundles Ferrum at 133 that migrates
+from 119, so its feed says `ferrumMigration: 119, ferrumDatabaseMigration: 133`, and v0.1.7 offers
+it. The first start of the new build backs the home up and migrates it (below). After that the home
+is at the new level, so going back to the earlier build means restoring that backup.
 
 ### Migrating a home to the pinned migration
 
@@ -239,7 +246,7 @@ The workflow then:
    build waits for them and writes their sha256 into the `[sha256]` table of `ferrum.pin.toml`
    before compiling, because the app refuses to install a remote binary whose digest it does
    not carry;
-3. adds `ferrumMigration` to `latest.json`.
+3. adds `ferrumMigration` and `ferrumDatabaseMigration` to `latest.json`.
 
 Check the draft release, then publish it. `releases/latest` only follows published releases.
 
