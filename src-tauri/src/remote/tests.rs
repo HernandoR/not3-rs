@@ -1,6 +1,6 @@
 //! `launcher.sh` runs here against a temporary home with a fake Ferrum: a shell script that
-//! reads the bootstrap JSON to its end, publishes a runtime record as Ferrum does, and runs
-//! until it is stopped.
+//! records its arguments, reads the bootstrap JSON to its end, publishes a runtime record as
+//! Ferrum does, and runs until it is stopped.
 
 use super::artifacts::{self, Artifacts, Pin};
 use super::install::{self, parse_steps, LaunchHooks, LaunchRequest, Launched, Step, Transport};
@@ -20,10 +20,12 @@ const OTHER_LAUNCHER: &str = "fedcba9876543210fedcba9876543210";
 /// Publishes the runtime record after `FAKE_FERRUM_DELAY` seconds, like a server that answers.
 pub(super) const FAKE_FERRUM: &str = r#"#!/bin/sh
 home=""
-while [ $# -gt 0 ]; do
-  [ "$1" = "--base-dir" ] && home="$2"
-  shift
+previous=""
+for argument in "$@"; do
+  [ "$previous" = "--base-dir" ] && home="$argument"
+  previous="$argument"
 done
+printf '%s\n' "$@" >"$home/arguments"
 [ -f "$home/userdata/tauri-backup-119.done" ] && : >"$home/backup-existed-at-start"
 cat >"$home/bootstrap.json"
 sleep "${FAKE_FERRUM_DELAY:-0}"
@@ -91,6 +93,7 @@ impl Home {
             commit: COMMIT.to_string(),
             launcher_id: launcher_id.to_string(),
             migration: 119,
+            migrate: false,
             bootstrap_token: token.to_string(),
             needs_pairing: false,
             stop_electron: false,
@@ -177,6 +180,10 @@ impl Home {
             std::thread::sleep(Duration::from_millis(50));
         }
         panic!("the other server published no record");
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        self.read("arguments").lines().map(String::from).collect()
     }
 
     fn read(&self, relative: &str) -> String {
@@ -426,11 +433,92 @@ fn backs_up_the_database_before_the_first_launch_only() {
     assert!(userdata.join("tauri-backup-119.done").is_file());
     assert!(home.not3().join("backup-existed-at-start").is_file());
 
+    assert!(!home
+        .arguments()
+        .iter()
+        .any(|argument| argument == "--migrate-database"));
+
     unsafe { libc::kill(pid as i32, libc::SIGTERM) };
     std::thread::sleep(Duration::from_millis(1500));
     let second = home.launch(&home.request(LAUNCHER, "token"), &[]);
     second.ready();
     assert!(!second.has(|step| matches!(step, Step::Backup { .. })));
+}
+
+fn backup_step(run: &Run) -> Option<String> {
+    run.steps.iter().find_map(|step| match step {
+        Step::Backup { path } => Some(path.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    let request = LaunchRequest {
+        migrate: true,
+        ..home.request(LAUNCHER, "token")
+    };
+
+    let first = home.launch(&request, &[]);
+    let (pid, _) = first.ready();
+    let backup = backup_step(&first).expect("a backup step");
+    let arguments = home.arguments();
+    let flags = arguments
+        .iter()
+        .position(|argument| argument == "--migrate-database")
+        .expect("--migrate-database");
+    assert_eq!(
+        arguments[flags + 1..],
+        ["--database-backup", backup.as_str()]
+    );
+
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+    let second = home.launch(&request, &[]);
+    second.ready();
+    assert_eq!(backup_step(&second), None);
+    let arguments = home.arguments();
+    assert_eq!(
+        arguments.last().map(String::as_str),
+        Some("--migrate-database")
+    );
+}
+
+#[test]
+fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    let request = LaunchRequest {
+        migrate: true,
+        ..home.request(LAUNCHER, "token")
+    };
+    // One tick is 0.2 s: one second to answer, or ten while migrating; the fake takes two.
+    let slow = [
+        ("NOT3_READY_WAIT_TICKS", "5"),
+        ("NOT3_MIGRATE_WAIT_TICKS", "50"),
+        ("FAKE_FERRUM_DELAY", "2"),
+    ];
+
+    let (pid, _) = home.launch(&request, &slow).ready();
+    assert!(userdata.join("tauri-opened-119.done").is_file());
+
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+    let second = home.launch(&request, &slow);
+    assert!(!second.success);
+    assert!(
+        second.stderr.contains("did not become ready"),
+        "{}",
+        second.stderr
+    );
 }
 
 #[test]

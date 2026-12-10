@@ -11807,6 +11807,18 @@
     " est utilisé par un autre programme ; le serveur local n’a donc pas pu démarrer."
   ],
   "da44725439d399fc": ["Le serveur local n’a pas pu être démarré. ", ["error"]],
+  "059b0501b88f4ff6": [
+    ["brand"],
+    " n’a pas pu mettre à niveau votre base de données de la migration ",
+    ["from"],
+    " à la migration ",
+    ["to"],
+    ". Vos données d’avant la mise à niveau sont copiées dans ",
+    ["backup"],
+    ". Redémarrez ",
+    ["brand"],
+    " pour réessayer."
+  ],
   "d20c7a7746a5c49c": [["brand"], " n’a pas pu démarrer son serveur local"],
   "558601d482b1febd": "La fenêtre capturée est trop volumineuse pour être jointe.",
   "93fbb6b070dc4427": "Retirez une pièce jointe, puis relancez cette capture.",

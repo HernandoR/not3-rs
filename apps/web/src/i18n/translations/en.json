@@ -11517,6 +11517,18 @@
     " is in use by another program, so the local server could not start."
   ],
   "da44725439d399fc": ["The local server could not be started. ", ["error"]],
+  "059b0501b88f4ff6": [
+    ["brand"],
+    " could not upgrade your database from migration ",
+    ["from"],
+    " to ",
+    ["to"],
+    ". Your data from before the upgrade is copied to ",
+    ["backup"],
+    ". Restart ",
+    ["brand"],
+    " to try again."
+  ],
   "d20c7a7746a5c49c": [["brand"], " could not start its local server"],
   "558601d482b1febd": "The captured window is too large to attach.",
   "93fbb6b070dc4427": "Remove an attachment, then try this capture again.",

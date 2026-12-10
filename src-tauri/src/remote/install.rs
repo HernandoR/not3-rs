@@ -15,6 +15,8 @@ pub struct LaunchRequest {
     pub commit: String,
     pub launcher_id: String,
     pub migration: u32,
+    /// Whether the pinned Ferrum migrates an older home to `migration`.
+    pub migrate: bool,
     pub bootstrap_token: String,
     pub needs_pairing: bool,
     pub stop_electron: bool,
@@ -33,6 +35,7 @@ impl LaunchRequest {
             ("NOT3_COMMIT", quoted(&self.commit)),
             ("NOT3_LAUNCHER_ID", quoted(&self.launcher_id)),
             ("NOT3_MIGRATION", self.migration.to_string()),
+            ("NOT3_MIGRATE", flag(self.migrate).to_string()),
             ("NOT3_BOOTSTRAP_TOKEN", quoted(&self.bootstrap_token)),
             ("NOT3_NEEDS_PAIRING", flag(self.needs_pairing).to_string()),
             ("NOT3_STOP_ELECTRON", flag(self.stop_electron).to_string()),

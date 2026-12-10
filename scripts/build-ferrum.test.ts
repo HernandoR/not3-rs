@@ -130,6 +130,28 @@ NodeTest.describe("build-ferrum", () => {
     NodeAssert.match(ledger, /\(2, "Second's"\)/);
     NodeAssert.doesNotMatch(ledger, /\(3,/);
     NodeAssert.match(ledger, /PINNED_LATER_MIGRATIONS: &\[\(u32, &str\)\] = &\[\s*\];/);
+    NodeAssert.match(ledger, /PINNED_MIGRATES_FROM: Option<u32> = None;/);
+  });
+
+  NodeTest.it("records the oldest migration the pinned Ferrum migrates from", () => {
+    const { root, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "ferrum-checkout", "src", "statev2", "migrate.rs"),
+      "pub const OLDEST_MIGRATABLE: i64 = 1;\n",
+    );
+    const result = run();
+    NodeAssert.equal(result.status, 0, result.stderr);
+    const ledger = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"), "utf8");
+    NodeAssert.match(ledger, /PINNED_MIGRATES_FROM: Option<u32> = Some\(1\);/);
+  });
+
+  NodeTest.it("builds nothing when the pinned Ferrum's migrator names no oldest migration", () => {
+    const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+    NodeFS.writeFileSync(NodePath.join(root, "ferrum-checkout", "src", "statev2", "migrate.rs"), "// moved\n");
+    const result = run();
+    NodeAssert.notEqual(result.status, 0);
+    NodeAssert.match(result.stderr, /OLDEST_MIGRATABLE/);
+    NodeAssert.throws(() => NodeFS.readFileSync(log));
   });
 
   NodeTest.it("lists the later migrations the pinned Ferrum also opens", () => {

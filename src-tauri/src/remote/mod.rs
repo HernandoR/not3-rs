@@ -151,6 +151,7 @@ impl SshEnvironments {
             commit: pin.commit.clone(),
             launcher_id: launcher_id(&self.userdata)?,
             migration: crate::home::PINNED_MIGRATION,
+            migrate: crate::home::PINNED_MIGRATES_FROM.is_some(),
             bootstrap_token: random_hex(32),
             needs_pairing: issue_pairing,
             stop_electron: false,

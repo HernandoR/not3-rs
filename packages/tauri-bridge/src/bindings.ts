@@ -629,7 +629,12 @@ export type EndpointProvider = { id: string; label: string; kind: ProviderKind; 
 export type EndpointSource = "desktop-core" | "desktop-addon"
 export type EndpointStatus = "available" | "unavailable" | "unknown"
 export type ExposureMode = "local-only" | "network-accessible"
-export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | { kind: "restartsExhausted"; exitCode: number | null } | { kind: "portConflict"; port: number } | { kind: "spawnFailed"; error: string }
+export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | { kind: "restartsExhausted"; exitCode: number | null } | { kind: "portConflict"; port: number } | { kind: "spawnFailed"; error: string } | 
+/**
+ * The start that was to migrate the home from `from` to `to` stopped before it answered.
+ * Migrations it finished are kept; `backup` holds the home from before them.
+ */
+{ kind: "migrationFailed"; from: number; to: number; backup: string; exitCode: number | null }
 /**
  * What a sign-in does when the host's key differs from the one in `known_hosts`
  * (`DesktopSshHostKeyPolicy`). A target saved without one is `Strict`.
@@ -660,6 +665,11 @@ export type PreflightOutcome =
  * Ferrum may start. `backup` is the copy taken by this run, if any.
  */
 { kind: "ready"; backup: string | null } | 
+/**
+ * Ferrum may start and must migrate the home from migration `from` to `to` first.
+ * `backup` is the copy of the home taken just now, before any of it.
+ */
+{ kind: "migrate"; from: number; to: number; backup: string } | 
 /**
  * Another server holds the home. `pid` and `version` come from its runtime record.
  */
