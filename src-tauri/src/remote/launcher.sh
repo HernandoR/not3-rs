@@ -153,6 +153,32 @@ STARTED_PID="$(cat "$STATE_DIR/pid" 2>/dev/null || true)"
 STARTED_BY="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
 STARTED_COMMIT="$(cat "$STATE_DIR/commit" 2>/dev/null || true)"
 
+# A Ferrum that is migrating holds the home's lock but writes its runtime record only once it
+# answers. One this launcher or another started, still running with no record yet, is a launch in
+# progress: its pid file and log stay, and this run waits for it as long as a migration takes
+# rather than starting a second Ferrum that fails on the lock.
+if [ -z "$OWNER_PID" ] && running "$STARTED_PID"; then
+  case "$(command_line "$STARTED_PID")" in
+    *"$VERSIONS_DIR/"*)
+      TICKS=0
+      while [ "$(runtime_field pid)" != "$STARTED_PID" ] && running "$STARTED_PID"; do
+        [ "$TICKS" -lt "$MIGRATE_WAIT_TICKS" ] ||
+          fail "Ferrum with pid $STARTED_PID is still starting. It was left running. Its log is $LOG_FILE."
+        TICKS=$((TICKS + 1))
+        nap
+      done
+      if [ "$(runtime_field pid)" = "$STARTED_PID" ]; then
+        OWNER_PID="$STARTED_PID"
+        OWNER_PORT="$(runtime_field port)"
+        OWNER_VERSION="$(runtime_field serverVersion)"
+        if [ "${NOT3_MIGRATE:-0}" = "1" ] && [ "$STARTED_COMMIT" = "$NOT3_COMMIT" ]; then
+          : >"$USERDATA/tauri-opened-$NOT3_MIGRATION.done"
+        fi
+      fi
+      ;;
+  esac
+fi
+
 prune_versions() {
   for VERSION_DIR in "$VERSIONS_DIR"/*; do
     [ -d "$VERSION_DIR" ] || continue
@@ -240,12 +266,31 @@ BACKUP=""
 if [ -f "$DATABASE" ] && [ ! -f "$MARKER" ]; then
   BACKUP="$USERDATA/backups/statev2-$(date -u +%Y%m%d-%H%M%S).sqlite"
   mkdir -p "$USERDATA/backups"
-  cp -p "$DATABASE" "$BACKUP"
+  # Each file is written under a .partial name, flushed, then renamed, the database last: a name
+  # without .partial is a whole copy, and a copy that fails leaves none.
+  drop_partial_backup() {
+    rm -f "$BACKUP.partial" "$BACKUP-wal.partial" "$BACKUP-shm.partial"
+    [ -f "$BACKUP" ] || rm -f "$BACKUP-wal" "$BACKUP-shm"
+  }
+  flush() {
+    sync -f "$1" 2>/dev/null || sync
+  }
+  copy_partial() {
+    cp -p "$1" "$2.partial" && flush "$2.partial"
+  }
+  copy_partial "$DATABASE" "$BACKUP" || { drop_partial_backup; fail "Could not copy $DATABASE to $BACKUP."; }
   for SUFFIX in -wal -shm; do
     if [ -f "$DATABASE$SUFFIX" ]; then
-      cp -p "$DATABASE$SUFFIX" "$BACKUP$SUFFIX"
+      copy_partial "$DATABASE$SUFFIX" "$BACKUP$SUFFIX" ||
+        { drop_partial_backup; fail "Could not copy $DATABASE$SUFFIX to $BACKUP$SUFFIX."; }
     fi
   done
+  for SUFFIX in -wal -shm; do
+    if [ -f "$BACKUP$SUFFIX.partial" ]; then
+      mv "$BACKUP$SUFFIX.partial" "$BACKUP$SUFFIX" || { drop_partial_backup; fail "Could not finish $BACKUP$SUFFIX."; }
+    fi
+  done
+  mv "$BACKUP.partial" "$BACKUP" || { drop_partial_backup; fail "Could not finish $BACKUP."; }
   printf '%s\n' "$BACKUP" >"$MARKER"
   printf '{"step":"backup","path":"%s"}\n' "$(json_string "$BACKUP")"
 fi

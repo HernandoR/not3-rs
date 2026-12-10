@@ -328,7 +328,13 @@ impl Supervisor {
                     |Migration { from, to, backup }| FailureReason::MigrationFailed {
                         from,
                         to,
-                        backup,
+                        // The oldest copy holds the home from before the upgrade; the one
+                        // just used may hold a part-way level an earlier attempt left.
+                        backup: crate::home::original_backup_before_migration(
+                            &self.config.home,
+                            to,
+                        )
+                        .unwrap_or(backup),
                         exit_code: code,
                     },
                 ),

@@ -360,28 +360,81 @@ fn a_home_part_of_the_way_to_the_pin_is_copied_and_handed_over_to_migrate() {
     }
 }
 
+/// A copy is told from the database it copies by modification time; let a tick pass.
+fn tick() {
+    std::thread::sleep(Duration::from_millis(50));
+}
+
+fn migrate_backup(fixture: &Fixture) -> PathBuf {
+    let PreflightOutcome::Migrate { backup, .. } = fixture.migrating_preflight() else {
+        panic!("expected a migration");
+    };
+    backup
+}
+
 #[test]
-fn every_attempt_to_migrate_gets_a_fresh_copy_which_also_serves_the_migrated_home() {
+fn a_repeated_attempt_on_an_unchanged_home_reuses_the_copy_which_also_serves_the_migrated_home() {
     let fixture = Fixture::new();
     fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+    tick();
 
-    let PreflightOutcome::Migrate { backup: first, .. } = fixture.migrating_preflight() else {
-        panic!("expected a migration");
-    };
-    let PreflightOutcome::Migrate { backup: second, .. } = fixture.migrating_preflight() else {
-        panic!("expected a migration");
-    };
+    let first = migrate_backup(&fixture);
+    let second = migrate_backup(&fixture);
 
-    assert_ne!(first, second);
-    assert_eq!(fixture.backups().len(), 2);
-    // Once Ferrum has migrated the home, the last copy is the one of the pinned level.
+    assert_eq!(first, second);
+    assert_eq!(fixture.backups(), vec![first]);
+    // Once Ferrum has migrated the home, the copy is the one of the pinned level.
     std::fs::remove_file(fixture.database()).unwrap();
     fixture.write_database(&ledger_up_to(PINNED_MIGRATION));
     assert_eq!(
         fixture.migrating_preflight(),
         PreflightOutcome::Ready { backup: None }
     );
+    assert_eq!(fixture.backups().len(), 1);
+}
+
+#[test]
+fn a_home_changed_since_the_copy_gets_a_fresh_one() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+    tick();
+    let first = migrate_backup(&fixture);
+    tick();
+    Connection::open(fixture.database())
+        .unwrap()
+        .execute(
+            "INSERT INTO projection_threads (id, title) VALUES ('new', 'new')",
+            [],
+        )
+        .unwrap();
+
+    let second = migrate_backup(&fixture);
+
+    assert_ne!(first, second);
     assert_eq!(fixture.backups().len(), 2);
+    assert_eq!(thread_count(&second), thread_count(&fixture.database()));
+}
+
+#[test]
+fn a_copy_of_another_level_is_not_reused() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+    tick();
+    let first = migrate_backup(&fixture);
+    tick();
+    std::fs::remove_file(fixture.database()).unwrap();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM + 1));
+    tick();
+
+    let second = migrate_backup(&fixture);
+
+    assert_ne!(first, second);
+    assert_eq!(fixture.backups().len(), 2);
+    // The copy of the home from before the upgrade, not the part-way one.
+    assert_eq!(
+        backup::oldest_before_migration(&fixture.userdata(), PINNED_MIGRATION),
+        Some(first)
+    );
 }
 
 #[test]

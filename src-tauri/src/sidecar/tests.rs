@@ -387,6 +387,30 @@ fn a_migrating_start_that_exits_before_it_answers_fails_without_a_restart() {
     assert_eq!(harness.runs(), 1);
 }
 
+#[test]
+fn a_failed_migration_names_the_oldest_copy_not_the_one_this_attempt_used() {
+    let harness = Harness::new();
+    harness.write_database(MIGRATES_FROM + 1);
+    let backups = harness.home().join("userdata/backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    let original = backups.join(format!(
+        "statev2-before-migration-{MIGRATES_FROM}-to-{}-20200101-000000.sqlite",
+        crate::home::PINNED_MIGRATION
+    ));
+    std::fs::write(&original, b"the home before the upgrade").unwrap();
+    let sidecar = harness.start_migrating("exit1");
+    let failed = harness.wait_for(is_failed);
+    sidecar.stop();
+
+    let SidecarState::Failed {
+        reason: FailureReason::MigrationFailed { backup, .. },
+    } = failed
+    else {
+        panic!("expected a migration failure: {failed:?}");
+    };
+    assert_eq!(backup, original);
+}
+
 /// Helper mode: a parent that starts a sidecar and waits to be killed.
 #[test]
 #[ignore]
