@@ -171,12 +171,19 @@ the release bundles.
 
 The app offers an update only when `ferrumMigration` is present and not above the migration the
 running build is pinned to (`PINNED_MIGRATION`). Otherwise the check ends in an error that names
-the update and both migration levels. Installing such an update would migrate `~/.not3` past
-what this build, and the Electron Not3 release that matches its pin, can open.
+the update and both migration levels. Ferrum's `statev2` opens only a home at exactly its own
+migration and never migrates one, so such an update could not open the `~/.not3` the running
+build uses.
 
 So a release that bumps the Ferrum pin to a higher migration is not delivered by the updater to
 builds pinned lower. Lifting that guard is part of the bump that raises the migration level, and
 is decided with that bump.
+
+v0.1.8 moves the pin from migration 121 to 133. Builds up to v0.1.7 (121) are not offered it, and
+that behavior cannot change in builds already shipped. A v0.1.8 installed by hand on a home at
+121 starts no server: the blocking screen says the data is at 121, this version opens only 133,
+nothing was changed, and names the Electron release that opens the home as it is. Nothing in this
+app or in Ferrum applies migrations 122 to 133.
 
 ## Version rule
 
