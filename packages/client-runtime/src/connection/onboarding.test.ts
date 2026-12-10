@@ -85,7 +85,7 @@ function layerPairingHttp(
             os: "linux",
             arch: "x64",
           },
-          serverVersion: "0.1.13",
+          serverVersion: "0.1.15",
           orchestrationProtocolVersion: options?.protocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
           capabilities: {
             repositoryIdentity: true,
