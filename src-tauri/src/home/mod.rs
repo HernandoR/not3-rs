@@ -178,6 +178,12 @@ impl Preflight {
     }
 }
 
+/// The copy that holds the home as it was before the upgrade to `to` began: the oldest taken,
+/// not the latest, which a failed attempt part of the way through may have made.
+pub(crate) fn original_backup_before_migration(home: &Path, to: u32) -> Option<PathBuf> {
+    backup::oldest_before_migration(&home.join("userdata"), to)
+}
+
 /// Writes through a temporary file and a rename, so readers never see a partial file.
 pub(crate) fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     write_atomic_with(path, contents, |from, to| std::fs::rename(from, to))

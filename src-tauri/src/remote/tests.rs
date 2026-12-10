@@ -522,6 +522,77 @@ fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
 }
 
 #[test]
+fn a_failed_backup_copy_leaves_no_file_under_the_final_name_and_no_partial() {
+    let mut home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    std::fs::write(userdata.join("statev2.sqlite-wal"), "wal").unwrap();
+    // A copy that writes part of the file, then fails, as a full disk does.
+    let shims = home.dir.path().join("shims");
+    write_executable(
+        &shims.join("cp"),
+        "#!/bin/sh\nfor last; do :; done\nprintf 'part' >\"$last\"\ncase \"$last\" in *-wal.partial) exit 1 ;; esac\n",
+    );
+    home.path_prefix = Some(shims);
+
+    let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+
+    assert!(!run.success);
+    assert!(run.stderr.contains("Could not copy"), "{}", run.stderr);
+    let left: Vec<String> = std::fs::read_dir(userdata.join("backups"))
+        .map(|entries| {
+            entries
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+    assert!(!userdata.join("tauri-backup-119.done").exists());
+}
+
+#[test]
+fn waits_for_a_ferrum_that_is_still_migrating_instead_of_starting_a_second_one() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let first = home.launch(&home.request(LAUNCHER, "token"), &[]);
+    let (first_pid, _) = first.ready();
+    unsafe { libc::kill(first_pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+
+    // The same binary, started by an earlier launch that is still waiting on it: no runtime
+    // record yet, a log in progress.
+    let binary = home.not3().join(format!("ferrum/versions/{COMMIT}/ferrum"));
+    let state = home.not3().join("ferrum/server");
+    let log = home.not3().join("ferrum/server.log");
+    std::fs::write(&log, "migration 125 done\n").unwrap();
+    std::fs::remove_file(home.not3().join("arguments")).unwrap();
+    let child = Command::new(&binary)
+        .args(["--base-dir", home.not3().to_str().unwrap()])
+        .env("FAKE_FERRUM_DELAY", "2")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    home.pids.lock().unwrap().push(pid);
+    std::mem::forget(child);
+    std::fs::write(state.join("pid"), format!("{pid}\n")).unwrap();
+    std::fs::write(state.join("launcher"), format!("{LAUNCHER}\n")).unwrap();
+    std::fs::write(state.join("commit"), format!("{COMMIT}\n")).unwrap();
+
+    let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+
+    assert_eq!(run.ready(), (pid, true));
+    assert!(alive(pid));
+    assert_eq!(
+        std::fs::read_to_string(&log).unwrap(),
+        "migration 125 done\n"
+    );
+    assert_eq!(home.read("ferrum/server/pid").trim(), pid.to_string());
+}
+
+#[test]
 fn prunes_version_directories_no_process_runs_from() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
