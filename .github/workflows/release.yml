@@ -393,6 +393,14 @@ jobs:
           fi
           migration=$(sed -n 's/^database_migration = \([0-9][0-9]*\)$/\1/p' ferrum.pin.toml)
           test -n "$migration"
-          jq --argjson migration "$migration" '.ferrumMigration = $migration' latest.json > latest.json.new
+          # ferrumMigration is the oldest home migration the bundled Ferrum opens (it migrates from
+          # PINNED_MIGRATES_FROM), which builds up to v0.1.7 compare with their own migration.
+          oldest=$(sed -n 's/^pub const PINNED_MIGRATES_FROM: Option<u32> = Some(\([0-9][0-9]*\));$/\1/p' src-tauri/src/home/ledger_pin.rs)
+          if [ -z "$oldest" ]; then
+            grep -q '^pub const PINNED_MIGRATES_FROM: Option<u32> = None;$' src-tauri/src/home/ledger_pin.rs
+            oldest=$migration
+          fi
+          jq --argjson oldest "$oldest" --argjson migration "$migration" \
+            '.ferrumMigration = $oldest | .ferrumDatabaseMigration = $migration' latest.json > latest.json.new
           mv latest.json.new latest.json
           gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
