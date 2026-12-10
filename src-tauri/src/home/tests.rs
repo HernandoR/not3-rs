@@ -215,7 +215,7 @@ fn an_older_ledger_is_refused_unchanged() {
         PreflightOutcome::MigrationMismatch {
             found: older,
             pinned: PINNED_MIGRATION,
-            electron_release: release_map::electron_release_for(PINNED_MIGRATION),
+            electron_release: release_map::electron_release_for(older),
         }
     );
     assert_eq!(std::fs::read(fixture.database()).unwrap(), before);
@@ -227,7 +227,7 @@ fn a_newer_ledger_is_refused() {
     let fixture = Fixture::new();
     fixture.write_database(&ledger_up_to(PINNED_MIGRATION + 1));
 
-    // The release named is the one that wrote the newer ledger, not the one at the pin: that
+    // The release named is the one that opens the newer ledger, not the one at the pin: that
     // one cannot open it either.
     assert_eq!(
         fixture.preflight(),

@@ -14,10 +14,17 @@ pub(crate) fn electron_release_for(migration: u32) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ledger_pin::PINNED_MIGRATION;
+    /// The levels that earlier releases of this app pinned. A home one of them wrote stays
+    /// openable by an Electron release when a later pin refuses it.
+    const EARLIER_PINS: [u32; 2] = [119, 121];
 
     #[test]
-    fn the_pinned_level_names_an_electron_release() {
-        assert!(super::electron_release_for(PINNED_MIGRATION).is_some());
+    fn a_home_an_earlier_release_wrote_names_an_electron_release() {
+        for level in EARLIER_PINS {
+            assert!(
+                super::electron_release_for(level).is_some(),
+                "no Electron release opens migration {level}"
+            );
+        }
     }
 }

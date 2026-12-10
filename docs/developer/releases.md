@@ -35,7 +35,7 @@ Apple's tools are required.
 | `latest.json` feed, CI checks | `ubuntu-latest` | |
 
 Rust toolchain: one channel for everything, `1.100.1`, set in the root `rust-toolchain.toml`.
-Ferrum's own `rust-toolchain.toml` (our fork, `rust-1.100` branch) pins the same channel, and
+Ferrum's own `rust-toolchain.toml` (our fork, `main` branch) pins the same channel, and
 `scripts/build-ferrum.ts` refuses to build when the two differ. It also installs that channel with
 rustup and sets `RUSTUP_TOOLCHAIN` for the Ferrum build, so a mise or system `cargo` first on PATH
 cannot swap the version. Workflows install Rust with `rustup toolchain install`, which reads the
