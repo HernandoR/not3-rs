@@ -15,7 +15,10 @@ vi.mock("../hooks/useSettings", () => ({
 afterEach(() => vi.unstubAllGlobals());
 
 it("starts in the language the desktop host saved, before the settings load", async () => {
-  vi.stubGlobal("window", { desktopBridge: { getSavedLanguage: () => "de" } });
+  vi.stubGlobal("window", {
+    addEventListener: () => {},
+    desktopBridge: { getSavedLanguage: () => "de", getPreferredSystemLanguages: () => [] },
+  });
   vi.stubGlobal("document", { documentElement: { lang: "" } });
   vi.stubGlobal("navigator", { languages: ["en-US"] });
   const { getI18nSnapshot, startI18n, whenLocaleReady } = await import("./runtime");

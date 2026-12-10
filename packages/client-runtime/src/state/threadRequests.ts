@@ -20,7 +20,7 @@ import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
 export type ApprovalResponder = (
@@ -153,7 +153,7 @@ export interface ApprovalTextLimit {
 // both are bounded: measured in Chromium, the web card at these limits renders in about 100 ms,
 // and past them the time grows in step with the text. The end comes out of the same 100,000
 // units (some 1,250 full lines, 50 of them the end) and adds at most a tenth to the elements.
-export const APPROVAL_TEXT_LIMIT: ApprovalTextLimit = {
+const APPROVAL_TEXT_LIMIT: ApprovalTextLimit = {
   length: 100_000,
   namedRuns: 2_000,
   tailLength: 4_000,
@@ -299,13 +299,13 @@ export interface ApprovalDetailRow {
 /** What a push hooks approval names: the branch, then each hook the push would run. */
 export function pushHooksApprovalRows(
   pushHooks: ProviderApprovalPushHooks,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<ApprovalDetailRow> {
   return [
-    { label: resolve(msg("Branch", { $context: "field label" })), code: pushHooks.branch },
+    { label: resolve(msg({ context: "field label" })`Branch`), code: pushHooks.branch },
     ...pushHooks.files.map((file) => ({ label: resolve(msg("Hook file")), code: file })),
     ...pushHooks.commands.map(({ name, command }) => ({
-      label: resolve(msg("Configured hook", { $context: "a hook Git's configuration defines" })),
+      label: resolve(msg({ context: "a hook Git's configuration defines" })`Configured hook`),
       name,
       code: command,
     })),
@@ -316,7 +316,7 @@ export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return override === "ask_rule"
     ? resolve(
@@ -325,10 +325,7 @@ export function fullAccessOverrideExplanation(
         ),
       )
     : resolve(
-        msg(
-          "Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. {brand} can't turn these off, so check the request and approve it if it's what you expect.",
-          { brand: BRAND_NAME },
-        ),
+        msg`Full access skips approvals, but the agent still stops for a few safety checks of its own that no setting can skip, such as a delete whose path it can't verify. ${{ brand: BRAND_NAME }} can't turn these off, so check the request and approve it if it's what you expect.`,
       );
 }
 

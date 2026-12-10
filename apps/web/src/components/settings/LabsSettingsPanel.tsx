@@ -1,4 +1,4 @@
-import { msg, Var } from "gt-react";
+import { msg, type Msg, Var } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
@@ -32,12 +32,13 @@ export function LabsSettingsPanel() {
   const gt = useGT();
   return (
     <SettingsPageContainer>
-      <SettingsSection id="beta" title={gt("Beta")}>
+      <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
+        <McpGatewayRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
@@ -55,14 +56,12 @@ function BoringSidebarRow() {
     <SettingsRow
       {...searchableSetting("boring-sidebar")}
       devicePreference
-      description={gt(
-        "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
-      )}
+      description={gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
       control={
         <Switch
           checked={settings.boringSidebarEnabled}
           onCheckedChange={(checked) => updateSettings({ boringSidebarEnabled: Boolean(checked) })}
-          aria-label={gt("Boring sidebar (group by project)")}
+          aria-label={gt`Boring sidebar (group by project)`}
         />
       }
     >
@@ -85,16 +84,14 @@ function BoringSidebarMultilineRow() {
       {...searchableSetting("boring-sidebar-multiline")}
       devicePreference
       className="px-0 py-2 sm:px-0"
-      description={gt(
-        "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
-      )}
+      description={gt`Show folder threads on two lines: the title, then the items you place on the sidebar thread card in Appearance.`}
       control={
         <Switch
           checked={settings.boringSidebarMultilineRows}
           onCheckedChange={(checked) =>
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
-          aria-label={gt("Two-line folder rows")}
+          aria-label={gt`Two-line folder rows`}
         />
       }
     />
@@ -128,7 +125,7 @@ function LinkedEnvironmentsRow() {
           onCheckedChange={(checked) =>
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
-          aria-label={gt("Linked environments")}
+          aria-label={gt`Linked environments`}
         />
       }
     />
@@ -145,16 +142,13 @@ function WorkflowsRow() {
       serverScoped
       {...searchableSetting("workflows-beta")}
       settingKeys={["workflowsEnabled"]}
-      description={gt(
-        "Run multi-step workflows from files in the workflows folder of this server's {brand} home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.",
-        { brand: BRAND_NAME },
-      )}
+      description={gt`Run multi-step workflows from files in the workflows folder of this server's ${{ brand: BRAND_NAME }} home. Open them from the command palette. While off, nothing in that folder runs; runs wait until it is on again.`}
       control={
         <ScopedSwitch
           settingKeys={["workflowsEnabled"]}
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
-          aria-label={gt("Workflows")}
+          aria-label={gt`Workflows`}
         />
       }
     />
@@ -163,7 +157,7 @@ function WorkflowsRow() {
 
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 
-export function WorkflowSkippedRunsRow() {
+function WorkflowSkippedRunsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -176,13 +170,11 @@ export function WorkflowSkippedRunsRow() {
       serverScoped
       {...searchableSetting("workflow-skipped-runs")}
       settingKeys={["workflowSkippedRunsKept"]}
-      description={gt(
-        "How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.",
-      )}
+      description={gt`How many skipped runs each workflow keeps in its history. Older skipped runs are deleted; runs that did something are always kept.`}
       resetAction={
         mixed || kept !== DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT ? (
           <SettingResetButton
-            ariaLabel={gt("Reset skipped runs kept to default")}
+            ariaLabel={gt`Reset skipped runs kept to default`}
             onClick={() =>
               updateSettings({ workflowSkippedRunsKept: DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT })
             }
@@ -204,8 +196,8 @@ export function WorkflowSkippedRunsRow() {
           >
             <NumberFieldGroup>
               <NumberFieldInput
-                aria-label={gt("Skipped runs kept")}
-                placeholder={mixed ? gt("Mixed") : undefined}
+                aria-label={gt`Skipped runs kept`}
+                placeholder={mixed ? gt`Mixed` : undefined}
                 onKeyDown={commitNumberFieldOnEnter}
               />
             </NumberFieldGroup>
@@ -226,9 +218,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...searchableSetting("prompt-suggestions-beta")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt(
-        "Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.",
-      )}
+      description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
       control={
         <ScopedSwitch
           settingKeys={["promptSuggestionsEnabled"]}
@@ -236,7 +226,30 @@ function PromptSuggestionsRow() {
           onCheckedChange={(checked) =>
             updateSettings({ promptSuggestionsEnabled: Boolean(checked) })
           }
-          aria-label={gt("Suggest next prompt")}
+          aria-label={gt`Suggest next prompt`}
+        />
+      }
+    />
+  );
+}
+
+function McpGatewayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("mcp-gateway-beta")}
+      settingKeys={["mcpGatewayEnabled"]}
+      description={gt`Agents reach HTTP MCP servers through ${{ brand: BRAND_NAME }}, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["mcpGatewayEnabled"]}
+          checked={settings.mcpGatewayEnabled}
+          onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
+          aria-label={gt`MCP gateway`}
         />
       }
     />
@@ -278,7 +291,7 @@ function SimlockHostsRow() {
           onCheckedChange={(checked) =>
             updateSettings({ simlockDeviceHostsEnabled: Boolean(checked) })
           }
-          aria-label={gt("Simlock device hosts")}
+          aria-label={gt`Simlock device hosts`}
         />
       }
     />
@@ -307,16 +320,13 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt(
-        "On a Mac, clone new worktrees from a checkout cached in the {brand} home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-        { brand: BRAND_NAME },
-      )}
+      description={gt`On a Mac, clone new worktrees from a checkout cached in the ${{ brand: BRAND_NAME }} home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}
           checked={settings.fastWorktreeCheckout}
           onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
-          aria-label={gt("Fast worktree checkout")}
+          aria-label={gt`Fast worktree checkout`}
         />
       }
     />
@@ -330,16 +340,10 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
   "on-request": msg("When I ask"),
   auto: msg("Automatic"),
 };
-const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
-  off: msg("Agents send no feedback to the {brand} team.", { brand: BRAND_NAME }),
-  "on-request": msg(
-    "When you ask, agents show you a short report about {brand} and send it to the {brand} team if you approve.",
-    { brand: BRAND_NAME },
-  ),
-  auto: msg(
-    "Agents also report {brand} problems they hit on their own, such as a {brand} tool that failed.",
-    { brand: BRAND_NAME },
-  ),
+const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string | Msg> = {
+  off: msg`Agents send no feedback to the ${{ brand: BRAND_NAME }} team.`,
+  "on-request": msg`When you ask, agents show you a short report about ${{ brand: BRAND_NAME }} and send it to the ${{ brand: BRAND_NAME }} team if you approve.`,
+  auto: msg`Agents also report ${{ brand: BRAND_NAME }} problems they hit on their own, such as a ${{ brand: BRAND_NAME }} tool that failed.`,
 };
 
 function AgentFeedbackRow() {
@@ -366,7 +370,7 @@ function AgentFeedbackRow() {
       settingKeys={["agentFeedback"]}
       description={
         mixed
-          ? gt("The selected machines use different agent feedback modes.")
+          ? gt`The selected machines use different agent feedback modes.`
           : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
       }
       control={
@@ -376,10 +380,10 @@ function AgentFeedbackRow() {
             if (mode !== null) updateSettings({ agentFeedback: { mode } });
           }}
         >
-          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt("Agent feedback")}>
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Agent feedback`}>
             <SelectValue>
               {(mode: AgentFeedbackMode | null) =>
-                mode === null ? gt("Mixed") : m(AGENT_FEEDBACK_MODE_LABELS[mode])
+                mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
               }
             </SelectValue>
           </SelectTrigger>

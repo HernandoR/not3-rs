@@ -64,7 +64,7 @@ export function useStartTriage() {
     // A null result means the user went elsewhere; only a throw is a failure.
     await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
       prompt: prepared.value.prompt,
-    }).catch(() => fail(m(msg("{brand} could not open a new thread.", { brand: BRAND_NAME }))));
+    }).catch(() => fail(m(msg`${{ brand: BRAND_NAME }} could not open a new thread.`)));
   };
 
   return async (environmentId: EnvironmentId) => {

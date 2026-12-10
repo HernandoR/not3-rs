@@ -105,6 +105,14 @@ const done = async (result: Promise<Result<null, string>>): Promise<void> => {
   await unwrap(result)
 }
 
+function encodeBase64(data: Uint8Array): string {
+  let binary = ''
+  for (let index = 0; index < data.length; index += 0x8000) {
+    binary += String.fromCharCode(...data.subarray(index, index + 0x8000))
+  }
+  return btoa(binary)
+}
+
 function decodeMedia(read: MediaRead): DesktopMediaRead {
   const binary = atob(read.dataBase64)
   const data = new Uint8Array(binary.length)
@@ -268,6 +276,7 @@ export function createPreviewBridge(listen: Listen): DesktopPreviewBridge {
     captureScreenshot: () => Promise.resolve(unavailableCapture('screenshot')),
     revealArtifact: unsupported('Preview captures'),
     copyArtifactToClipboard: unsupported('Preview captures'),
+    readArtifact: unsupported('Preview captures'),
     pictureInPicture: {
       open: unsupported('Popping out a preview'),
       close: nothing,
@@ -374,6 +383,8 @@ export function createDesktopBridge({
     probeRemoteEditors: async () =>
       (await unwrap(commands.probeRemoteEditors())) as EditorId[],
     pasteAsText: () => commands.pasteAsText(),
+    writeClipboardPng: png =>
+      done(commands.writeClipboardPng(encodeBase64(png))),
     onMenuAction: listener =>
       listen<unknown>(BRIDGE_EVENTS.menuAction, action => {
         if (typeof action === 'string') listener(action)
@@ -421,6 +432,8 @@ export function createDesktopBridge({
           options?.issuePairingToken === true
         )
       )) as DesktopSshEnvironmentBootstrap,
+    // The shell returns no tunnel claim, so there is never one to release.
+    releaseSshTunnelClaim: nothing,
     disconnectSshEnvironment: target =>
       done(commands.disconnectSshEnvironment(sshTarget(target))),
     fetchSshEnvironmentDescriptor: async httpBaseUrl =>

@@ -212,13 +212,15 @@ export const createOxlintRuleHarness = (
       const index = batch.add(source);
       test(name, (it) => {
         it.effect("passes", () =>
-          batch.result(index).pipe(
-            Effect.flatMap(({ hasErrors, output }) =>
-              hasErrors
-                ? Effect.fail(new OxlintFixtureUnexpectedFailure({ ruleName, output }))
-                : Effect.void,
+          batch
+            .result(index)
+            .pipe(
+              Effect.flatMap(({ hasErrors, output }) =>
+                hasErrors
+                  ? Effect.fail(new OxlintFixtureUnexpectedFailure({ ruleName, output }))
+                  : Effect.void,
+              ),
             ),
-          ),
         );
       });
     },
