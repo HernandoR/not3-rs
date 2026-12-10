@@ -1,6 +1,6 @@
 [package]
 name = "not3code"
-version = "0.1.7"
+version = "0.1.8"
 description = "Not3 Code desktop app"
 authors = ["HernandoR"]
 edition = "2021"
