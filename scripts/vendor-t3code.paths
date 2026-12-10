@@ -1,0 +1,63 @@
+# Upstream T3 Code paths that scripts/vendor-t3code.sh snapshots onto the vendor/t3code branch.
+# See docs/developer/copied-ui.md ("Syncing with upstream").
+#
+#   <upstream path>                  copy the file or directory to the same path
+#   <upstream path> => <local path>  copy it to another path
+#   !<upstream path>                 leave it out (cut features this repo never carries)
+#
+# Add a path here when the UI starts to need a new upstream package; remove one this repo drops.
+
+apps/web
+!apps/web/vercel.ts
+!apps/web/src/components/clerk
+!apps/web/src/components/cloud
+!apps/web/src/components/mcp
+
+packages/client-runtime
+packages/contracts
+packages/effect-acp
+packages/issue-tracker-linear
+packages/provider-acp
+packages/provider-acp-registry
+packages/provider-core
+packages/provider-cursor
+packages/provider-fx
+packages/provider-grok
+packages/provider-kiro
+packages/provider-muse
+packages/provider-opencode
+packages/provider-pi
+packages/provider-testing
+packages/secret-provider-core
+packages/secret-provider-definitions
+packages/secret-provider-onepassword
+packages/shared
+packages/source-control-azure-devops
+packages/source-control-bitbucket
+packages/source-control-core
+packages/source-control-cursor-origin
+packages/source-control-definitions
+packages/source-control-forgejo
+packages/source-control-gitcafe
+packages/source-control-github
+packages/source-control-gitlab
+packages/source-control-tanstack-source
+packages/source-control-testing
+
+oxlint-plugin-t3code
+scripts/lib/public-config.ts
+scripts/lib/public-config.test.ts
+scripts/lib/tagged-source-version.ts
+scripts/lib/tagged-source-version.test.ts
+scripts/lib/third-party-licenses.ts
+scripts/lib/third-party-licenses.test.ts
+apps/server/src/device/deviceToolVersions.json => scripts/lib/deviceToolVersions.json
+third-party-licenses/spdx
+third-party-licenses.config.json
+native/libghostty-vt/include
+native/libghostty-vt/LICENSE
+native/libghostty-vt/VERSION
+tsconfig.base.json
+tsconfig.effect.json
+patches
+pnpm-workspace.yaml
