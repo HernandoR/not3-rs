@@ -5,6 +5,7 @@
 #   NOT3_COMMIT           the pinned Ferrum commit, which names its version directory
 #   NOT3_LAUNCHER_ID      this app install's id, recorded beside each server it starts
 #   NOT3_MIGRATION        the database migration the pinned Ferrum runs, which names the backup marker
+#   NOT3_MIGRATE          1 when the pinned Ferrum migrates an older home to NOT3_MIGRATION
 #   NOT3_BOOTSTRAP_TOKEN  the token a newly started server accepts for 24 hours
 #   NOT3_NEEDS_PAIRING    1 when the app holds no session for this host
 #   NOT3_STOP_ELECTRON    1 when the user agreed to stop Electron Not3's server
@@ -26,6 +27,7 @@ RUNTIME_FILE="$USERDATA/server-runtime.json"
 BINARY="$VERSIONS_DIR/$NOT3_COMMIT/ferrum"
 LOCK_WAIT_SECONDS="${NOT3_LOCK_WAIT_SECONDS:-300}"
 READY_WAIT_TICKS="${NOT3_READY_WAIT_TICKS:-300}"
+MIGRATE_WAIT_TICKS="${NOT3_MIGRATE_WAIT_TICKS:-18000}"
 STOP_WAIT_TICKS=50
 
 json_string() {
@@ -234,6 +236,7 @@ fi
 # 5. Backup: before the first Ferrum launch on a data folder that already has a database.
 DATABASE="$USERDATA/statev2.sqlite"
 MARKER="$USERDATA/tauri-backup-$NOT3_MIGRATION.done"
+BACKUP=""
 if [ -f "$DATABASE" ] && [ ! -f "$MARKER" ]; then
   BACKUP="$USERDATA/backups/statev2-$(date -u +%Y%m%d-%H%M%S).sqlite"
   mkdir -p "$USERDATA/backups"
@@ -247,7 +250,23 @@ if [ -f "$DATABASE" ] && [ ! -f "$MARKER" ]; then
   printf '{"step":"backup","path":"%s"}\n' "$(json_string "$BACKUP")"
 fi
 
-# 6. Launch, detached from this session, with the bootstrap JSON on a pipe that closes after it.
+# 6. Migrate: Ferrum migrates a home part of the way to NOT3_MIGRATION and refuses any other, so
+# the flag goes to every launch. It is handed the copy just taken, or takes its own. Until a server
+# at this migration has answered once, it gets far longer to answer: a stop part of the way throws
+# away the migration in progress.
+OPENED="$USERDATA/tauri-opened-$NOT3_MIGRATION.done"
+set --
+if [ "${NOT3_MIGRATE:-0}" = "1" ]; then
+  set -- --migrate-database
+  if [ -n "$BACKUP" ]; then
+    set -- "$@" --database-backup "$BACKUP"
+  fi
+  if [ -f "$DATABASE" ] && [ ! -f "$OPENED" ]; then
+    READY_WAIT_TICKS="$MIGRATE_WAIT_TICKS"
+  fi
+fi
+
+# 7. Launch, detached from this session, with the bootstrap JSON on a pipe that closes after it.
 mkdir -p "$STATE_DIR"
 rm -f "$STATE_DIR/pid" "$LOG_FILE"
 (umask 077 && : >"$LOG_FILE")
@@ -259,7 +278,7 @@ printf '{"host":"127.0.0.1","port":0,"desktopBootstrapToken":"%s"}\n' "$NOT3_BOO
   exec 3<&0
   # A background command reads /dev/null unless it is told otherwise, hence <&3.
   $DETACH nohup "$BINARY" --bootstrap-fd 0 --base-dir "$NOT3_HOME" --mode desktop --no-browser true \
-    <&3 3<&- >>"$LOG_FILE" 2>&1 &
+    "$@" <&3 3<&- >>"$LOG_FILE" 2>&1 &
   printf '%s\n' "$!" >"$STATE_DIR/pid"
 }
 SERVER_PID="$(cat "$STATE_DIR/pid")"
@@ -283,6 +302,9 @@ until [ "$(runtime_field pid)" = "$SERVER_PID" ]; do
   TICKS=$((TICKS + 1))
   nap
 done
+if [ "${NOT3_MIGRATE:-0}" = "1" ]; then
+  : >"$OPENED"
+fi
 prune_versions
 printf '{"step":"ready","kind":"managed","port":%s,"pid":%s,"reused":false}\n' \
   "$(runtime_field port)" "$SERVER_PID"

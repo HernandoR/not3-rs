@@ -16,7 +16,7 @@ const STUB_DIR: &str = "NOT3_STUB_DIR";
 const PARENT_TEST: &str = "sidecar::tests::sidecar_parent_process";
 const PARENT_DIR: &str = "NOT3_PARENT_DIR";
 
-/// `#!/bin/sh` wrapper that drops Ferrum's arguments and runs the stub test.
+/// `#!/bin/sh` wrapper that records Ferrum's arguments, one per line, and runs the stub test.
 fn stub_binary() -> &'static Path {
     static STUB: OnceLock<PathBuf> = OnceLock::new();
     STUB.get_or_init(|| {
@@ -25,7 +25,7 @@ fn stub_binary() -> &'static Path {
         let path = dir.join("ferrum-stub");
         let test_binary = std::env::current_exe().unwrap();
         let script = format!(
-            "#!/bin/sh\nexec '{}' --exact {STUB_TEST} --ignored --nocapture --test-threads 1\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >\"${STUB_DIR}/args\"\nexec '{}' --exact {STUB_TEST} --ignored --nocapture --test-threads 1\n",
             test_binary.display()
         );
         std::fs::write(&path, script).unwrap();
@@ -93,6 +93,35 @@ impl Harness {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    /// A home whose ledger is the pinned one up to `head`.
+    fn write_database(&self, head: u32) {
+        let userdata = self.home().join("userdata");
+        std::fs::create_dir_all(&userdata).unwrap();
+        let conn = rusqlite::Connection::open(userdata.join("statev2.sqlite")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
+        )
+        .unwrap();
+        for (id, name) in crate::home::PINNED_LEDGER
+            .iter()
+            .filter(|(id, _)| *id <= head)
+        {
+            conn.execute(
+                "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (?1, ?2)",
+                rusqlite::params![id, name],
+            )
+            .unwrap();
+        }
+    }
+
+    fn arguments(&self) -> Vec<String> {
+        std::fs::read_to_string(self.stub_dir().join("args"))
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect()
     }
 
     fn runs(&self) -> usize {
@@ -274,6 +303,88 @@ fn the_sidecar_dies_with_a_killed_parent() {
         assert!(Instant::now() < deadline, "the sidecar outlived its parent");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The oldest migration the migrating tests let the stub "migrate" from.
+const MIGRATES_FROM: u32 = 119;
+
+impl Harness {
+    fn start_migrating(&self, mode: &str) -> Sidecar {
+        let states = self.states.clone();
+        let mut config = self.config(mode);
+        config.migrates_from = Some(MIGRATES_FROM);
+        Sidecar::start(config, move |state| {
+            states.lock().unwrap().push(state.clone())
+        })
+    }
+
+    fn starting_backup(&self) -> PathBuf {
+        let starting = self.wait_for(|state| matches!(state, SidecarState::Starting { .. }));
+        let SidecarState::Starting {
+            backup: Some(backup),
+            ..
+        } = starting
+        else {
+            panic!("a migrating start names its backup: {starting:?}");
+        };
+        backup
+    }
+}
+
+#[test]
+fn a_home_to_migrate_is_started_with_the_flag_and_the_copy_just_taken() {
+    let harness = Harness::new();
+    harness.write_database(MIGRATES_FROM + 2);
+    let sidecar = harness.start_migrating("serve");
+    harness.wait_for(is_ready);
+    sidecar.stop();
+
+    let backup = harness.starting_backup();
+    assert!(backup.is_file(), "{}", backup.display());
+    let arguments = harness.arguments();
+    let flags = arguments
+        .iter()
+        .position(|argument| argument == "--migrate-database")
+        .expect("--migrate-database");
+    assert_eq!(arguments[flags + 1], "--database-backup");
+    assert_eq!(Path::new(&arguments[flags + 2]), backup);
+}
+
+#[test]
+fn a_home_at_the_pin_is_started_without_the_flag() {
+    let harness = Harness::new();
+    harness.write_database(crate::home::PINNED_MIGRATION);
+    let sidecar = harness.start_migrating("serve");
+    harness.wait_for(is_ready);
+    sidecar.stop();
+
+    assert!(!harness
+        .arguments()
+        .iter()
+        .any(|argument| argument.starts_with("--migrate") || argument == "--database-backup"));
+}
+
+#[test]
+fn a_migrating_start_that_exits_before_it_answers_fails_without_a_restart() {
+    let harness = Harness::new();
+    harness.write_database(MIGRATES_FROM);
+    let sidecar = harness.start_migrating("exit1");
+    let failed = harness.wait_for(is_failed);
+    sidecar.stop();
+
+    assert_eq!(
+        failed,
+        SidecarState::Failed {
+            reason: FailureReason::MigrationFailed {
+                from: MIGRATES_FROM,
+                to: crate::home::PINNED_MIGRATION,
+                backup: harness.starting_backup(),
+                exit_code: Some(1),
+            }
+        }
+    );
+    assert!(harness.pauses.lock().unwrap().is_empty());
+    assert_eq!(harness.runs(), 1);
 }
 
 /// Helper mode: a parent that starts a sidecar and waits to be killed.

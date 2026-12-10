@@ -1165,7 +1165,8 @@ export type DesktopLocalServerFailure =
   | { kind: "managedPolicy" }
   | { kind: "restartsExhausted"; exitCode: number | null }
   | { kind: "portConflict"; port: number }
-  | { kind: "spawnFailed"; error: string };
+  | { kind: "spawnFailed"; error: string }
+  | { kind: "migrationFailed"; from: number; to: number; backup: string; exitCode: number | null };
 
 /** The desktop shell's local server, from its home pre-flight to its exit. */
 export type DesktopLocalServerState =

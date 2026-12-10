@@ -11718,6 +11718,18 @@
     ", así que el servidor local no pudo iniciarse."
   ],
   "da44725439d399fc": ["No se pudo iniciar el servidor local. ", ["error"]],
+  "059b0501b88f4ff6": [
+    ["brand"],
+    " no pudo actualizar tu base de datos de la migración ",
+    ["from"],
+    " a la ",
+    ["to"],
+    ". Tus datos de antes de la actualización están copiados en ",
+    ["backup"],
+    ". Reinicia ",
+    ["brand"],
+    " para volver a intentarlo."
+  ],
   "d20c7a7746a5c49c": [["brand"], " no pudo iniciar su servidor local"],
   "558601d482b1febd": "La ventana capturada es demasiado grande para adjuntarla.",
   "93fbb6b070dc4427": "Quita un adjunto y vuelve a intentar esta captura.",

@@ -11688,6 +11688,18 @@
     " används av ett annat program, så den lokala servern kunde inte starta."
   ],
   "da44725439d399fc": ["Den lokala servern kunde inte startas. ", ["error"]],
+  "059b0501b88f4ff6": [
+    ["brand"],
+    " kunde inte uppgradera din databas från migrering ",
+    ["from"],
+    " till ",
+    ["to"],
+    ". Dina data från före uppgraderingen finns kopierade i ",
+    ["backup"],
+    ". Starta om ",
+    ["brand"],
+    " för att försöka igen."
+  ],
   "d20c7a7746a5c49c": [["brand"], " kunde inte starta sin lokala server"],
   "558601d482b1febd": "Det inspelade fönstret är för stort för att bifogas.",
   "93fbb6b070dc4427": "Ta bort en bilaga och försök sedan med inspelningen igen.",

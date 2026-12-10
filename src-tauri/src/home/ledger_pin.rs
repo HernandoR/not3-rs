@@ -140,3 +140,7 @@ pub const PINNED_LEDGER: &[(u32, &str)] = &[
 
 /// Migrations after `PINNED_LEDGER` that the pinned Ferrum also opens, in order.
 pub const PINNED_LATER_MIGRATIONS: &[(u32, &str)] = &[];
+
+/// The oldest migration from which the pinned Ferrum, given `--migrate-database`, migrates a
+/// home whose ledger is a prefix of `PINNED_LEDGER`. `None` when it never migrates.
+pub const PINNED_MIGRATES_FROM: Option<u32> = None;

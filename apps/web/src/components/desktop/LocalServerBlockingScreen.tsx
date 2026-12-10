@@ -58,6 +58,9 @@ export function LocalServerBlockingScreen() {
       case "spawnFailed":
         message = gt`The local server could not be started. ${{ error: reason.error }}`;
         break;
+      case "migrationFailed":
+        message = gt`${{ brand }} could not upgrade your database from migration ${{ from: reason.from }} to ${{ to: reason.to }}. Your data from before the upgrade is copied to ${{ backup: reason.backup }}. Restart ${{ brand }} to try again.`;
+        break;
     }
   }
 

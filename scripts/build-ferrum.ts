@@ -82,7 +82,24 @@ function readLaterMigrations(source: string): Array<[number, string]> {
   return [...block[1]!.matchAll(/\((\d+),\s*"((?:[^"\\]|\\.)*)"\)/g)].map(([, id, name]) => [Number(id), name!]);
 }
 
-function writeLedger(ledger: Array<[number, string]>, later: Array<[number, string]>, migration: number) {
+/**
+ * The oldest migration from which the pinned Ferrum migrates a home to its own when asked
+ * (`OLDEST_MIGRATABLE` in src/statev2/migrate.rs). None when that Ferrum never migrates.
+ */
+function readOldestMigratable(source: string): number | undefined {
+  const file = NodePath.join(source, "src", "statev2", "migrate.rs");
+  if (!NodeFS.existsSync(file)) return undefined;
+  const match = /pub const OLDEST_MIGRATABLE:\s*i64\s*=\s*(\d+);/.exec(NodeFS.readFileSync(file, "utf8"));
+  if (!match) fail("OLDEST_MIGRATABLE not found in src/statev2/migrate.rs");
+  return Number(match[1]);
+}
+
+function writeLedger(
+  ledger: Array<[number, string]>,
+  later: Array<[number, string]>,
+  migration: number,
+  migratesFrom: number | undefined,
+) {
   // rustfmt writes an empty slice as `&[]`, so the generated file passes `cargo fmt --check`.
   const slice = (entries: Array<[number, string]>) =>
     entries.length === 0
@@ -96,6 +113,10 @@ pub const PINNED_LEDGER: &[(u32, &str)] = ${slice(ledger)};
 
 /// Migrations after \`PINNED_LEDGER\` that the pinned Ferrum also opens, in order.
 pub const PINNED_LATER_MIGRATIONS: &[(u32, &str)] = ${slice(later)};
+
+/// The oldest migration from which the pinned Ferrum, given \`--migrate-database\`, migrates a
+/// home whose ledger is a prefix of \`PINNED_LEDGER\`. \`None\` when it never migrates.
+pub const PINNED_MIGRATES_FROM: Option<u32> = ${migratesFrom === undefined ? "None" : `Some(${migratesFrom})`};
 `;
   const file = NodePath.join(repoRoot, "src-tauri", "src", "home", "ledger_pin.rs");
   NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
@@ -124,7 +145,7 @@ function main() {
       `Ferrum reports DATABASE_MIGRATION ${actual} but ferrum.pin.toml pins ${pin.databaseMigration}; update database_migration in the pin together with the commit`,
     );
   }
-  writeLedger(readLedger(source), readLaterMigrations(source), actual);
+  writeLedger(readLedger(source), readLaterMigrations(source), actual, readOldestMigratable(source));
 
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("T3CODE_BUILD_")),

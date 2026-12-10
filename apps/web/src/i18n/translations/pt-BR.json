@@ -11773,6 +11773,19 @@
     " está em uso por outro programa, então o servidor local não pôde iniciar."
   ],
   "da44725439d399fc": ["Não foi possível iniciar o servidor local. ", ["error"]],
+  "059b0501b88f4ff6": [
+    "O ",
+    ["brand"],
+    " não conseguiu atualizar seu banco de dados da migração ",
+    ["from"],
+    " para a ",
+    ["to"],
+    ". Seus dados de antes da atualização foram copiados para ",
+    ["backup"],
+    ". Reinicie o ",
+    ["brand"],
+    " para tentar novamente."
+  ],
   "d20c7a7746a5c49c": ["O ", ["brand"], " não conseguiu iniciar seu servidor local"],
   "558601d482b1febd": "A janela capturada é grande demais para anexar.",
   "93fbb6b070dc4427": "Remova um anexo e tente esta captura novamente.",

@@ -521,6 +521,7 @@ impl WslBackend {
             commit: pin.commit.clone(),
             launcher_id: launcher_id(&self.userdata)?,
             migration: crate::home::PINNED_MIGRATION,
+            migrate: crate::home::PINNED_MIGRATES_FROM.is_some(),
             bootstrap_token: random_hex(32),
             // The token lives only in this process, so a server left from an earlier run restarts.
             needs_pairing: true,

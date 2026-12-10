@@ -11835,6 +11835,18 @@
     " wird von einem anderen Programm verwendet, daher konnte der lokale Server nicht starten."
   ],
   "da44725439d399fc": ["Der lokale Server konnte nicht gestartet werden. ", ["error"]],
+  "059b0501b88f4ff6": [
+    ["brand"],
+    " konnte deine Datenbank nicht von Migration ",
+    ["from"],
+    " auf ",
+    ["to"],
+    " aktualisieren. Deine Daten von vor der Aktualisierung sind nach ",
+    ["backup"],
+    " kopiert. Starte ",
+    ["brand"],
+    " neu, um es erneut zu versuchen."
+  ],
   "d20c7a7746a5c49c": [["brand"], " konnte seinen lokalen Server nicht starten"],
   "558601d482b1febd": "Das erfasste Fenster ist zu groß zum Anhängen.",
   "93fbb6b070dc4427": "Entferne einen Anhang und versuche die Aufnahme erneut.",

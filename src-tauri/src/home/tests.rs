@@ -204,7 +204,7 @@ fn a_later_migration_without_the_one_before_it_is_refused() {
 #[test]
 fn an_older_ledger_is_refused_unchanged() {
     let fixture = Fixture::new();
-    let older = oldest_opened_head() - 1;
+    let older = PINNED_MIGRATES_FROM.unwrap_or(oldest_opened_head()) - 1;
     fixture.write_database(&ledger_up_to(older));
     let before = std::fs::read(fixture.database()).unwrap();
 
@@ -321,6 +321,122 @@ fn a_matching_ledger_is_backed_up_once_per_level() {
         PreflightOutcome::Ready { backup: None }
     );
     assert_eq!(fixture.backups().len(), 1);
+}
+
+/// The oldest migration these tests let the pre-flight migrate from, whatever the pin says.
+const MIGRATES_FROM: u32 = 119;
+
+impl Fixture {
+    fn migrating_preflight(&self) -> PreflightOutcome {
+        Preflight::new(&self.home)
+            .with_release_grace(Duration::from_millis(500))
+            .migrating_from(Some(MIGRATES_FROM))
+            .run()
+    }
+}
+
+#[test]
+fn a_home_part_of_the_way_to_the_pin_is_copied_and_handed_over_to_migrate() {
+    for head in MIGRATES_FROM..oldest_opened_head() {
+        let fixture = Fixture::new();
+        fixture.write_database(&ledger_up_to(head));
+        let before = std::fs::read(fixture.database()).unwrap();
+
+        let PreflightOutcome::Migrate { from, to, backup } = fixture.migrating_preflight() else {
+            panic!("a home at migration {head} should be migrated");
+        };
+
+        assert_eq!((from, to), (head, PINNED_MIGRATION));
+        assert_eq!(fixture.backups(), vec![backup.clone()]);
+        let name = backup.file_name().unwrap().to_str().unwrap();
+        assert!(
+            name.starts_with(&format!(
+                "statev2-before-migration-{head}-to-{PINNED_MIGRATION}-"
+            )),
+            "{name}"
+        );
+        assert_eq!(thread_count(&backup), thread_count(&fixture.database()));
+        assert_eq!(std::fs::read(fixture.database()).unwrap(), before);
+    }
+}
+
+#[test]
+fn every_attempt_to_migrate_gets_a_fresh_copy_which_also_serves_the_migrated_home() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+
+    let PreflightOutcome::Migrate { backup: first, .. } = fixture.migrating_preflight() else {
+        panic!("expected a migration");
+    };
+    let PreflightOutcome::Migrate { backup: second, .. } = fixture.migrating_preflight() else {
+        panic!("expected a migration");
+    };
+
+    assert_ne!(first, second);
+    assert_eq!(fixture.backups().len(), 2);
+    // Once Ferrum has migrated the home, the last copy is the one of the pinned level.
+    std::fs::remove_file(fixture.database()).unwrap();
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION));
+    assert_eq!(
+        fixture.migrating_preflight(),
+        PreflightOutcome::Ready { backup: None }
+    );
+    assert_eq!(fixture.backups().len(), 2);
+}
+
+#[test]
+fn a_home_older_than_the_oldest_migratable_is_refused_unchanged() {
+    let fixture = Fixture::new();
+    let older = MIGRATES_FROM - 1;
+    fixture.write_database(&ledger_up_to(older));
+    let before = std::fs::read(fixture.database()).unwrap();
+
+    assert_eq!(
+        fixture.migrating_preflight(),
+        PreflightOutcome::MigrationMismatch {
+            found: older,
+            pinned: PINNED_MIGRATION,
+            electron_release: release_map::electron_release_for(older),
+        }
+    );
+    assert_eq!(std::fs::read(fixture.database()).unwrap(), before);
+    assert!(fixture.backups().is_empty());
+}
+
+#[test]
+fn a_ledger_that_is_not_the_start_of_the_pinned_one_is_not_migrated() {
+    let head = MIGRATES_FROM + 2;
+    let mut renamed = ledger_up_to(head);
+    renamed[59].1 = "SomeOtherMigration";
+    let mut gap = ledger_up_to(head);
+    gap.retain(|(id, _)| *id != 100);
+    for ledger in [renamed, gap] {
+        let fixture = Fixture::new();
+        fixture.write_database(&ledger);
+
+        assert!(matches!(
+            fixture.migrating_preflight(),
+            PreflightOutcome::MigrationMismatch { found, .. } if found == head
+        ));
+        assert!(fixture.backups().is_empty());
+    }
+}
+
+#[test]
+fn a_home_is_not_migrated_when_the_pinned_ferrum_never_migrates() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+
+    let outcome = Preflight::new(&fixture.home)
+        .with_release_grace(Duration::from_millis(500))
+        .migrating_from(None)
+        .run();
+
+    assert!(
+        matches!(outcome, PreflightOutcome::MigrationMismatch { found, .. } if found == MIGRATES_FROM),
+        "{outcome:?}"
+    );
+    assert!(fixture.backups().is_empty());
 }
 
 #[test]
