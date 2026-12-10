@@ -22,11 +22,14 @@
 # - HernandoR/Ferrum#14: Ferrum's private thread state moves from `events.jsonl` to
 #   `ferrum-private.sqlite` (an existing journal is imported once);
 # - HernandoR/Ferrum#16: the usage summary reads Claude and Codex transcripts.
-# statev2 opens only homes at the reference's migration (133 at v0.1.15) and never migrates;
-# #11's acceptance of 120 and 121 above 119 is gone, because the reference now records them.
+# - HernandoR/Ferrum#20: given --migrate-database, statev2 migrates a home whose ledger is an
+#   exact prefix of the reference's, from 119 to 133 (upstream's migrations 120-133, checked
+#   against upstream's own migrator), after a backup. Without the flag it opens only homes at the
+#   reference's migration (133 at v0.1.15). #11's acceptance of 120 and 121 above 119 is gone,
+#   because the reference now records them.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "70fec990cd653f14037039442c14d57f13c731f6"
+commit = "09a31cfba11c8a7a798111c1f3b9c153e8c5328c"
 contract = "0.1.15"
 database_migration = 133
 
