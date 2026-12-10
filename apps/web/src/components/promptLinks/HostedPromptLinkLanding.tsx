@@ -1,14 +1,17 @@
+import { parseNewThreadLink } from "@t3tools/client-runtime/prompt-links";
 import {
   type LinkedPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
+  promptLinkRepositoryName,
 } from "@t3tools/shared/promptLinks";
-import { parseNewThreadLink, parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { DESKTOP_DOWNLOAD_URL } from "~/branding";
@@ -35,6 +38,7 @@ interface LinkSummary {
 function summarize(
   appPath: string,
   resolve: MessageResolver,
+  locale: string | undefined,
 ): { ok: true; value: LinkSummary } | { ok: false; error: string } {
   const PROMPT_HEADER = {
     title: resolve(msg("Open this prompt")),
@@ -42,7 +46,7 @@ function summarize(
   };
   const url = new URL(appPath, window.location.origin);
   if (url.pathname !== "/new") {
-    const prompt = parseThreadLinkPrompt(url.search, resolve);
+    const prompt = parseThreadLinkPrompt(url.search, resolve, { locale });
     if (!prompt.ok) return prompt;
     return {
       ok: true,
@@ -51,9 +55,7 @@ function summarize(
           ? {
               title: resolve(msg("Open this thread")),
               description: resolve(
-                msg("It opens in {brand} if you're connected to the machine it runs on.", {
-                  brand: BRAND_NAME,
-                }),
+                msg`It opens in ${{ brand: BRAND_NAME }} if you're connected to the machine it runs on.`,
               ),
               prompt: null,
               details: [],
@@ -65,17 +67,19 @@ function summarize(
             },
     };
   }
-  const link = parseNewThreadLink(url.search, resolve);
+  const link = parseNewThreadLink(url.search, resolve, { locale });
   if (!link.ok) return link;
   if (link.value.kind === "pull-request") {
-    const { owner, name, number } = link.value.pullRequest;
+    const { repository, number } = link.value.pullRequest;
     return {
       ok: true,
       value: {
         ...PROMPT_HEADER,
         prompt: link.value.prompt,
         details: [
-          resolve(msg("Pull request {pullRequest}", { pullRequest: `${owner}/${name}#${number}` })),
+          resolve(
+            msg`Pull request ${{ pullRequest: `${promptLinkRepositoryName(repository)}#${number}` }}`,
+          ),
         ],
       },
     };
@@ -88,14 +92,10 @@ function summarize(
       prompt: link.value.prompt,
       details: [
         repository
-          ? resolve(
-              msg("Repository {repository}", {
-                repository: `${repository.owner}/${repository.name}`,
-              }),
-            )
+          ? resolve(msg`Repository ${{ repository: promptLinkRepositoryName(repository) }}`)
           : resolve(msg("No project")),
         ...(provider
-          ? [resolve(msg("Model {model}", { model: model ? `${provider} ${model}` : provider }))]
+          ? [resolve(msg`Model ${{ model: model ? `${provider} ${model}` : provider }}`)]
           : []),
       ],
     },
@@ -143,7 +143,8 @@ function HostedPromptLinkLanding({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const summary = summarize(appPath, m);
+  const locale = useFormattingLocale();
+  const summary = summarize(appPath, m, locale);
   const [remember, setRemember] = useState(false);
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
@@ -159,7 +160,7 @@ function HostedPromptLinkLanding({
   if (!summary.ok) {
     return (
       <StandalonePage>
-        <StandalonePageHeader title={gt("Could not open the link")} description={summary.error} />
+        <StandalonePageHeader title={gt`Could not open the link`} description={summary.error} />
       </StandalonePage>
     );
   }
@@ -174,10 +175,13 @@ function HostedPromptLinkLanding({
             <T>This prompt had hidden characters, it may be malicious</T>
           </AlertTitle>
           <AlertDescription>
-            {gt(
-              "{count, plural, one {{brand} removed {count} hidden character. Read the prompt before you send it.} other {{brand} removed {count} hidden characters. Read the prompt before you send it.}}",
-              { brand: BRAND_NAME, count: prompt.hiddenCharacters },
-            )}
+            {gt`${plural(
+              { count: prompt.hiddenCharacters },
+              {
+                one: part`${{ brand: BRAND_NAME }} removed ${{ count: prompt.hiddenCharacters }} hidden character. Read the prompt before you send it.`,
+                other: part`${{ brand: BRAND_NAME }} removed ${{ count: prompt.hiddenCharacters }} hidden characters. Read the prompt before you send it.`,
+              },
+            )}`}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -191,7 +195,7 @@ function HostedPromptLinkLanding({
       ) : null}
       <div className="mt-6 flex flex-wrap gap-2">
         <Button render={<a href={deepLink} />} onClick={() => onChoose("app", remember)}>
-          {onPhone ? gt("Open in app") : gt("Open in desktop app")}
+          {onPhone ? gt`Open in app` : gt`Open in desktop app`}
         </Button>
         {canContinue ? (
           <Button variant="outline" onClick={() => onChoose("browser", remember)}>

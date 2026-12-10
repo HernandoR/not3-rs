@@ -117,10 +117,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg("Update {brand} on {host} manually; it cannot update itself.", {
-            brand: BRAND_NAME,
-            host: descriptor.label,
-          }),
+          msg`Update ${{ brand: BRAND_NAME }} on ${{ host: descriptor.label }} manually; it cannot update itself.`,
         ),
       });
     }
@@ -140,6 +137,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
               Layer.mergeAll(
                 Socket.layerWebSocket(prepared.socketUrl, {
                   openTimeout: SOCKET_OPEN_TIMEOUT,
+                  ...(prepared.socketHeaders ? { headers: prepared.socketHeaders } : {}),
                 }).pipe(
                   Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
                 ),
@@ -243,10 +241,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       return yield* new OutdatedHostUpdateError({
         environmentId,
         ...translatableMessage(
-          msg("{host} did not come back on a compatible {brand} version.", {
-            brand: BRAND_NAME,
-            host: descriptor.label,
-          }),
+          msg`${{ host: descriptor.label }} did not come back on a compatible ${{ brand: BRAND_NAME }} version.`,
         ),
       });
     }

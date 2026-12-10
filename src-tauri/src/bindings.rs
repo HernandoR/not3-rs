@@ -32,6 +32,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         window::check_system_permission,
         window::probe_remote_editors,
         window::paste_as_text,
+        window::write_clipboard_png,
         local_environment::set_local_environment_enabled,
         local_environment::get_host_environment_id,
         notification_badge::set_notification_badge,

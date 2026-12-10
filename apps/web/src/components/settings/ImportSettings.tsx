@@ -1,7 +1,7 @@
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { AuthOrchestrationOperateScope, CommandId } from "@t3tools/contracts";
 import { RefreshCwIcon } from "lucide-react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { newProjectId } from "../../lib/utils";
@@ -21,7 +21,7 @@ import {
   type ImportCandidate,
   ImportCandidateList,
   SCAN_LIMIT_MESSAGE,
-  useImportSourcesLabel,
+  useAllImportSourcesLabel,
 } from "../onboarding/ImportCandidateList";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -48,7 +48,7 @@ export function ImportSettings() {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const scans = useProjectScans(environments.map((environment) => environment.environmentId));
   const writable = useEnvironmentsWithScope(scans, AuthOrchestrationOperateScope);
-  const importSourcesLabel = useImportSourcesLabel();
+  const importSourcesLabel = useAllImportSourcesLabel();
 
   return (
     <SettingsPageContainer>
@@ -69,9 +69,9 @@ export function ImportSettings() {
         );
         const title =
           allEnvironments.length === 1
-            ? gt("Agent history")
+            ? gt`Agent history`
             : scan.environmentId === primaryEnvironmentId
-              ? gt("This machine")
+              ? gt`This machine`
               : (environment?.label ?? scan.environmentId);
         return (
           <EnvironmentImportSection
@@ -156,38 +156,26 @@ function EnvironmentImportSection({
   };
 
   const reportImport = (totals: ImportTotals, projectCount: number) => {
-    const importedTitle = gt(
-      "{count, plural, one {Imported {count} thread} other {Imported {count} threads}}",
-      { count: totals.imported },
-    );
+    const importedTitle = gt`${plural({ count: totals.imported }, { one: part`Imported ${{ count: totals.imported }} thread`, other: part`Imported ${{ count: totals.imported }} threads` })}`;
     if (totals.failedProjects === 0 && totals.skipped === 0) {
       toastManager.add({
         type: "success",
         title: importedTitle,
-        description: gt(
-          "{count, plural, one {From {count} project.} other {From {count} projects.}}",
-          { count: projectCount },
-        ),
+        description: gt`${plural({ count: projectCount }, { one: part`From ${{ count: projectCount }} project.`, other: part`From ${{ count: projectCount }} projects.` })}`,
       });
       return;
     }
     const details = [
       totals.skipped > 0
-        ? gt(
-            "{count, plural, one {{count} thread could not be imported.} other {{count} threads could not be imported.}}",
-            { count: totals.skipped },
-          )
+        ? gt`${plural({ count: totals.skipped }, { one: part`${{ count: totals.skipped }} thread could not be imported.`, other: part`${{ count: totals.skipped }} threads could not be imported.` })}`
         : null,
       totals.failedProjects > 0
-        ? gt(
-            "{count, plural, one {{count} project could not be imported.} other {{count} projects could not be imported.}}",
-            { count: totals.failedProjects },
-          )
+        ? gt`${plural({ count: totals.failedProjects }, { one: part`${{ count: totals.failedProjects }} project could not be imported.`, other: part`${{ count: totals.failedProjects }} projects could not be imported.` })}`
         : null,
     ].filter((detail) => detail !== null);
     toastManager.add({
       type: "warning",
-      title: totals.imported > 0 ? importedTitle : gt("Could not import thread history."),
+      title: totals.imported > 0 ? importedTitle : gt`Could not import thread history.`,
       description: details.join(" "),
       timeout: 0,
     });
@@ -215,7 +203,7 @@ function EnvironmentImportSection({
       size="xs"
       disabled={scan.isPending || isImporting}
       onClick={scan.refresh}
-      aria-label={gt("Scan again")}
+      aria-label={gt`Scan again`}
     >
       <RefreshCwIcon className="size-3.5" />
       <T>Scan again</T>
@@ -231,7 +219,7 @@ function EnvironmentImportSection({
           </p>
         ) : scan.error !== null && candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground" role="alert">
-            {gt("Could not check projects. {error}", { error: scan.error })}
+            {gt`Could not check projects. ${{ error: scan.error }}`}
           </p>
         ) : candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -245,10 +233,7 @@ function EnvironmentImportSection({
           <fieldset className="min-w-0" disabled={isImporting}>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span role="status">
-                {gt(
-                  "{selected, plural, one {{selected} of {total} selected} other {{selected} of {total} selected}}",
-                  { selected: selected.length, total: candidates.length },
-                )}
+                {gt`${plural({ selected: selected.length }, { one: part`${{ selected: selected.length }} of ${{ total: candidates.length }} selected`, other: part`${{ selected: selected.length }} of ${{ total: candidates.length }} selected` })}`}
               </span>
               <div className="flex items-center gap-1">
                 <Button
@@ -291,11 +276,8 @@ function EnvironmentImportSection({
             <div className="mt-2 flex justify-end">
               <Button size="sm" disabled={selected.length === 0} onClick={() => void runImport()}>
                 {isImporting
-                  ? gt("Importing…")
-                  : gt(
-                      "{count, plural, one {Import {count} project} other {Import {count} projects}}",
-                      { count: selected.length },
-                    )}
+                  ? gt`Importing…`
+                  : gt`${plural({ count: selected.length }, { one: part`Import ${{ count: selected.length }} project`, other: part`Import ${{ count: selected.length }} projects` })}`}
               </Button>
             </div>
           </fieldset>
@@ -307,7 +289,7 @@ function EnvironmentImportSection({
         ) : null}
         {scan.error !== null && candidates.length > 0 ? (
           <p className="text-sm text-muted-foreground" role="alert">
-            {gt("Could not check projects again. {error}", { error: scan.error })}
+            {gt`Could not check projects again. ${{ error: scan.error }}`}
           </p>
         ) : null}
       </div>

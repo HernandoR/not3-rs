@@ -1,8 +1,6 @@
-# Ferrum is pinned to our fork (branch rust-1.100): upstream main plus the Windows build fix
-# (also offered upstream as ttulttul/Ferrum#486), Rust 1.100.1, which must match this repo's
+# Ferrum is pinned to our fork's `main` branch: upstream ttulttul/Ferrum (mirrored on the fork's
+# `upstream` branch, here at T3 Code v0.1.15 parity), Rust 1.100.1, which must match this repo's
 # rust-toolchain.toml, plus these fork changes:
-# - statev2: opens homes at migrations 119 to 121, so it opens homes that T3 Code builds after
-#   v0.1.13 migrated, and creates new ones at the reference's 119 (HernandoR/Ferrum#11);
 # - HernandoR/Ferrum#1: bundled triage playbook and model manifest only, nothing fetched from
 #   upstream;
 # - HernandoR/Ferrum#2: commit messages and pull request descriptions drafted with the provider
@@ -17,14 +15,23 @@
 # - HernandoR/Ferrum#5: Claude Code refusing Full access as root says why, and its startup stderr
 #   is logged at warn;
 # - HernandoR/Ferrum#6: GitHub sign-in reported from `gh auth status`;
-# - HernandoR/Ferrum#7: in a colocated jj repository (jj 0.46 or newer), worktrees are created as
-#   colocated jj workspaces and forgotten in jj when removed;
-# - HernandoR/Ferrum#8: a checkpoint's scratch index starts from the checkout's own index.
-# Move the pin by merging upstream into the fork, not by switching repos.
+# - HernandoR/Ferrum#7, #13: in a colocated jj repository (jj 0.46 or newer), worktrees are
+#   created as colocated jj workspaces and forgotten in jj when removed, behind the fork-only
+#   `enableJujutsu` setting (on by default);
+# - HernandoR/Ferrum#8: a checkpoint's scratch index starts from the checkout's own index;
+# - HernandoR/Ferrum#14: Ferrum's private thread state moves from `events.jsonl` to
+#   `ferrum-private.sqlite` (an existing journal is imported once);
+# - HernandoR/Ferrum#16: the usage summary reads Claude and Codex transcripts.
+# - HernandoR/Ferrum#20: given --migrate-database, statev2 migrates a home whose ledger is an
+#   exact prefix of the reference's, from 119 to 133 (upstream's migrations 120-133, checked
+#   against upstream's own migrator), after a backup. Without the flag it opens only homes at the
+#   reference's migration (133 at v0.1.15). #11's acceptance of 120 and 121 above 119 is gone,
+#   because the reference now records them.
+# Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "3b878b812de8ede12a16e4ad959238cf7b9ebaab"
-contract = "0.1.13"
-database_migration = 121
+commit = "09a31cfba11c8a7a798111c1f3b9c153e8c5328c"
+contract = "0.1.15"
+database_migration = 133
 
 # Per-target sha256 of the built binary, written by CI at release time.
 [sha256]

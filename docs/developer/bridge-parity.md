@@ -230,12 +230,12 @@ state saved before it is kept.
 ## Summary
 
 - Implemented: synchronous, from the bridge snapshot: 16
-- Implemented in the webview, no command: 16
-- Implemented: Rust command: 74
+- Implemented in the webview, no command: 17
+- Implemented: Rust command: 75
 - Implemented: event the shell emits: 10
 - Subscribes; the shell does not emit this event yet: 8
 - Reports unavailable (not in v1): 19
-- Refused: rejects with a message the UI shows: 7
+- Refused: rejects with a message the UI shows: 8
 - Not implemented: rejects with `BridgeMethodNotImplementedError`: 0
 
 ## Methods
@@ -268,6 +268,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `checkSystemPermission` | window | Implemented: Rust command |
 | `probeRemoteEditors` | window | Implemented: Rust command |
 | `pasteAsText` | window | Implemented: Rust command |
+| `writeClipboardPng` | window | Implemented: Rust command |
 | `getLocalEnvironmentEnabled` | localEnvironment | Implemented: synchronous, from the bridge snapshot |
 | `setLocalEnvironmentEnabled` | localEnvironment | Implemented: Rust command |
 | `getHostEnvironmentId` | localEnvironment | Implemented: Rust command |
@@ -290,6 +291,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `discoverSshHosts` | sshEnvironment | Implemented: Rust command |
 | `resolveSshHost` | sshEnvironment | Implemented: Rust command |
 | `ensureSshEnvironment` | sshEnvironment | Implemented: Rust command |
+| `releaseSshTunnelClaim` | sshEnvironment | Implemented in the webview, no command: the shell returns no tunnel claim, so there is none to release |
 | `disconnectSshEnvironment` | sshEnvironment | Implemented: Rust command |
 | `fetchSshEnvironmentDescriptor` | sshEnvironment | Implemented: Rust command |
 | `bootstrapSshBearerSession` | sshEnvironment | Implemented: Rust command |
@@ -356,6 +358,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `preview.captureScreenshot` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
 | `preview.revealArtifact` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
 | `preview.copyArtifactToClipboard` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.readArtifact` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
 | `preview.pictureInPicture.open` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
 | `preview.pictureInPicture.close` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.recording.startScreencast` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |

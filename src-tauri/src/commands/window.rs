@@ -449,6 +449,22 @@ pub fn paste_as_text(app: AppHandle) {
     }
 }
 
+/// Writes a base64 PNG to the system clipboard from the shell, which works while the window is
+/// unfocused, unlike the webview's clipboard.
+#[tauri::command]
+#[specta::specta]
+pub fn write_clipboard_png(app: AppHandle, png_base64: String) -> Result<(), String> {
+    use base64::Engine;
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(png_base64)
+        .map_err(|_| "The clipboard image must be base64.".to_string())?;
+    let image = tauri::image::Image::from_bytes(&png).map_err(|error| error.to_string())?;
+    app.clipboard()
+        .write_image(&image)
+        .map_err(|error| error.to_string())
+}
+
 /// Linux desktops can turn off middle-click paste; GNOME keeps the setting in gsettings, other
 /// desktops that follow it in dconf.
 pub fn primary_paste_enabled() -> bool {

@@ -1,6 +1,8 @@
 //! The home pre-flight: before the shell starts Ferrum on `~/.not3`, it checks that no other
 //! server owns the home, that the database is at exactly the pinned migration ledger, and that
-//! a backup of this migration level exists. It never writes `statev2.sqlite`.
+//! a backup of this migration level exists. A home part of the way to the pinned ledger, from
+//! the oldest migration the pinned Ferrum migrates from, is backed up afresh and handed to
+//! Ferrum to migrate. The pre-flight itself never writes `statev2.sqlite`.
 
 mod backup;
 mod ledger;
@@ -10,8 +12,8 @@ mod release_map;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use ledger_pin::PINNED_MIGRATION;
-use ledger_pin::{PINNED_LATER_MIGRATIONS, PINNED_LEDGER};
+use ledger_pin::PINNED_LATER_MIGRATIONS;
+pub(crate) use ledger_pin::{PINNED_LEDGER, PINNED_MIGRATES_FROM, PINNED_MIGRATION};
 pub(crate) use ownership::SidecarRecord;
 use ownership::{process, OwnerLock};
 use serde::Serialize;
@@ -36,13 +38,20 @@ pub enum PreflightOutcome {
     Ready {
         backup: Option<PathBuf>,
     },
+    /// Ferrum may start and must migrate the home from migration `from` to `to` first.
+    /// `backup` is the copy of the home taken just now, before any of it.
+    Migrate {
+        from: u32,
+        to: u32,
+        backup: PathBuf,
+    },
     /// Another server holds the home. `pid` and `version` come from its runtime record.
     OwnedByOther {
         pid: Option<u32>,
         version: Option<String>,
     },
     /// The database ledger is not the pinned one. `electron_release` is the Electron Not3
-    /// release whose ledger matches the pin.
+    /// release that opens the home as it is, when one exists.
     #[serde(rename_all = "camelCase")]
     MigrationMismatch {
         found: u32,
@@ -59,6 +68,7 @@ pub enum PreflightOutcome {
 pub struct Preflight {
     home: PathBuf,
     release_grace: Duration,
+    migrates_from: Option<u32>,
 }
 
 impl Preflight {
@@ -66,7 +76,15 @@ impl Preflight {
         Self {
             home: home.into(),
             release_grace: RELEASE_GRACE,
+            migrates_from: PINNED_MIGRATES_FROM,
         }
+    }
+
+    /// The oldest migration the Ferrum to be started migrates from, `None` when it never
+    /// migrates; [`PINNED_MIGRATES_FROM`] unless a test says otherwise.
+    pub(crate) fn migrating_from(mut self, oldest: Option<u32>) -> Self {
+        self.migrates_from = oldest;
+        self
     }
 
     #[cfg(test)]
@@ -103,13 +121,25 @@ impl Preflight {
         if let Some(found) =
             ledger::mismatched_head(&recorded, PINNED_LEDGER, PINNED_LATER_MIGRATIONS)
         {
-            // An older ledger is upgraded by the release at the pin; a newer one is opened only
-            // by the release that wrote it.
-            let opener = found.max(PINNED_MIGRATION);
+            if let Some(from) =
+                ledger::migratable_head(&recorded, PINNED_LEDGER, self.migrates_from)
+            {
+                return match backup::before_migration(&userdata, &database, from, PINNED_MIGRATION)
+                {
+                    Ok(backup) => PreflightOutcome::Migrate {
+                        from,
+                        to: PINNED_MIGRATION,
+                        backup,
+                    },
+                    Err(error) => PreflightOutcome::BackupFailed { error },
+                };
+            }
+            // The release named is the one that opens the home at its own level: older or newer
+            // than the pin alike.
             return PreflightOutcome::MigrationMismatch {
                 found,
                 pinned: PINNED_MIGRATION,
-                electron_release: release_map::electron_release_for(opener),
+                electron_release: release_map::electron_release_for(found),
             };
         }
         match backup::ensure(&userdata, &database, PINNED_MIGRATION) {
@@ -146,6 +176,12 @@ impl Preflight {
             version: owner.and_then(|owner| owner.server_version),
         })
     }
+}
+
+/// The copy that holds the home as it was before the upgrade to `to` began: the oldest taken,
+/// not the latest, which a failed attempt part of the way through may have made.
+pub(crate) fn original_backup_before_migration(home: &Path, to: u32) -> Option<PathBuf> {
+    backup::oldest_before_migration(&home.join("userdata"), to)
 }
 
 /// Writes through a temporary file and a rename, so readers never see a partial file.

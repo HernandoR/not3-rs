@@ -1,5 +1,3 @@
-import { BRAND_NAME } from "@t3tools/shared/brand";
-import { gtFallback } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { SUPPORTED_LOCALES } from "./locales";
@@ -17,10 +15,24 @@ const readCatalog = (locale: string): Catalog => {
   return catalog;
 };
 
+/** A GT message names a variable as `["name"]`, or `["name", "plural", forms]`. */
+const hasBrandVariable = (message: unknown): boolean =>
+  Array.isArray(message) &&
+  (message[0] === "brand" ||
+    message.some(
+      (part) =>
+        hasBrandVariable(part) ||
+        (typeof part === "object" &&
+          part !== null &&
+          !Array.isArray(part) &&
+          Object.values(part).some(hasBrandVariable)),
+    ));
+
+// Upstream's product name, short or long, as its own messages spell it.
+const UPSTREAM_NAME = /T3[ -]Code|T3 (?:[Ss]erver|home|team|threads?)\b/;
+
 const english = readCatalog("en");
-const brandKeys = Object.keys(english).filter(
-  (key) => typeof english[key] === "string" && (english[key] as string).includes("{brand}"),
-);
+const brandKeys = Object.keys(english).filter((key) => hasBrandVariable(english[key]));
 const translatedLocales = SUPPORTED_LOCALES.filter((locale) => locale !== "en");
 
 describe("brand in the translation catalogs", () => {
@@ -28,27 +40,20 @@ describe("brand in the translation catalogs", () => {
     expect(Object.keys(catalogs).toSorted()).toEqual([...SUPPORTED_LOCALES].toSorted());
   });
 
-  it.each(translatedLocales)("%s keeps the {brand} argument wherever English has it", (locale) => {
-    const catalog = readCatalog(locale);
+  it("names the app only through the brand variable in English", () => {
     expect(brandKeys.length).toBeGreaterThan(0);
-    const missing = brandKeys.filter(
-      (key) => typeof catalog[key] === "string" && !(catalog[key] as string).includes("{brand}"),
-    );
-    expect(missing).toEqual([]);
-    expect(JSON.stringify(catalog)).not.toMatch(/T3[ -]Code/);
+    const named = Object.entries(english)
+      .filter(([, message]) => UPSTREAM_NAME.test(JSON.stringify(message)))
+      .map(([key]) => key);
+    expect(named).toEqual([]);
   });
 
-  it("renders a German brand message with the app's name", () => {
-    const german = readCatalog("de");
-    const key = brandKeys.find((candidate) => typeof german[candidate] === "string");
-    expect(key).toBeDefined();
-    const rendered = gtFallback(german[key!] as string, {
-      brand: BRAND_NAME,
-      organization: "Acme",
-      $locale: "de",
-    });
-    expect(rendered).toContain(BRAND_NAME);
-    expect(rendered).not.toContain("{brand}");
-    expect(rendered).not.toBe(english[key!]);
+  it.each(translatedLocales)("%s keeps the brand variable wherever English has it", (locale) => {
+    const catalog = readCatalog(locale);
+    const missing = brandKeys.filter(
+      (key) => catalog[key] !== undefined && !hasBrandVariable(catalog[key]),
+    );
+    expect(missing).toEqual([]);
+    expect(JSON.stringify(catalog)).not.toMatch(UPSTREAM_NAME);
   });
 });
