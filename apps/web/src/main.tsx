@@ -5,6 +5,7 @@ import "@fontsource-variable/inter";
 import "./index.css";
 
 import { trackKeyboardLayout } from "./keyboardLayout";
+import { isElectron } from "./env";
 import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
@@ -15,9 +16,18 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
+const initialRouteLoad = router.load();
+if (isElectron) {
+  // Preload the /_chat route chunk while the desktop root auth check waits on the local server.
+  const chatRoute = router.routesById["/_chat"];
+  const { matchedRoutes } = router.getMatchedRoutes(router.state.location.pathname);
+  if (matchedRoutes.includes(chatRoute)) {
+    void router.loadRouteChunk(chatRoute)?.catch(() => undefined);
+  }
+}
+
 // Chained so settings have usually hydrated; English resolves without a chunk load.
-export const startup = router
-  .load()
+export const startup = initialRouteLoad
   .then(whenLocaleReady)
   .then(() => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.

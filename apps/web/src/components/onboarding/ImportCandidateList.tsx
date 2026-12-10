@@ -4,8 +4,9 @@ import {
   type EnvironmentId,
   ProviderDriverKind,
 } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { ChevronRightIcon } from "lucide-react";
-import { msg, T, useGT, useLocale, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 
 import { cn } from "../../lib/utils";
 import {
@@ -13,6 +14,7 @@ import {
   type OnboardingProjectGroup,
   splitOnboardingProjectPath,
 } from "../../onboarding/projectImport.logic";
+import { serverEnvironment } from "../../state/server";
 import { formatRelativeTime } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Checkbox } from "../ui/checkbox";
@@ -78,9 +80,13 @@ export function ImportCandidateList({
                 <T>Other folders</T>
               </span>
               <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-                {gt("{count, plural, one {{count} folder} other {{count} folders}}", {
-                  count: other.length,
-                })}
+                {gt`${plural(
+                  { count: other.length },
+                  {
+                    one: part`${{ count: other.length }} folder`,
+                    other: part`${{ count: other.length }} folders`,
+                  },
+                )}`}
               </span>
             </CollapsibleTrigger>
           </div>
@@ -202,7 +208,7 @@ function ImportCandidateRow({
       <SharedTooltipTrigger
         render={<span className="flex min-w-0 flex-1 items-baseline gap-2 truncate" />}
         label={candidate.path}
-        variant="code"
+        variant="path"
       >
         {label !== undefined ? <span className="truncate text-sm font-medium">{label}</span> : null}
         {path !== undefined ? (
@@ -226,10 +232,25 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   codex: "Codex",
   pi: "Pi",
 };
-export function useImportSourcesLabel() {
+/** Every agent whose history an import can read, for pages that span several environments. */
+export function useAllImportSourcesLabel() {
   return new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
     AgentSessionSource.literals.map((source) => IMPORT_SOURCE_NAMES[source]),
   );
+}
+
+// The scan reads only agents that are turned on, so name only those.
+export function useImportSourcesLabel(environmentId: EnvironmentId) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const sources = AgentSessionSource.literals.filter((source) =>
+    providers?.some((provider) => provider.enabled && provider.driver === source),
+  );
+  return {
+    count: sources.length,
+    label: new Intl.ListFormat(useLocale(), { type: "conjunction" }).format(
+      sources.map((source) => IMPORT_SOURCE_NAMES[source]),
+    ),
+  };
 }
 
 function ImportRowMeta({
@@ -249,7 +270,7 @@ function ImportRowMeta({
     relative === null
       ? ""
       : relative.suffix === null
-        ? gt("now", { $context: "relative time" })
+        ? gt({ context: "relative time" })`now`
         : relative.value;
   return (
     <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">

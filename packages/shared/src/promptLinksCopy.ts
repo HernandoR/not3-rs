@@ -1,5 +1,5 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   type LinkedPrompt,
@@ -9,50 +9,60 @@ import {
   PROMPT_LINK_MAX_PROMPT_LENGTH,
   type PromptLinkError,
   type PromptLinkResult,
+  type PromptLinkSourceControl,
 } from "./promptLinks.ts";
 import { BRAND_NAME } from "./brand.ts";
 
-function promptLinkErrorMessage(error: PromptLinkError, resolve: MFunctionType): string {
+export interface PromptLinkFormatOptions {
+  readonly locale?: string | undefined;
+}
+
+function promptLinkErrorMessage(
+  error: PromptLinkError,
+  resolve: M,
+  options?: PromptLinkFormatOptions,
+): string {
   switch (error) {
-    case "prompt-too-long":
+    case "prompt-too-long": {
+      const maxLength = options
+        ? PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString(options.locale)
+        : PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US");
       return resolve(
-        msg("This prompt is longer than {maxLength} characters, so {brand} did not open it.", {
-          brand: BRAND_NAME,
-          maxLength: PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US"),
-        }),
+        msg`This prompt is longer than ${{ maxLength }} characters, so ${{ brand: BRAND_NAME }} did not open it.`,
       );
+    }
     case "prompt-only-hidden":
       return resolve(
-        msg(
-          "This prompt had only hidden characters, so it may be malicious. {brand} did not open it.",
-          { brand: BRAND_NAME },
-        ),
+        msg`This prompt had only hidden characters, so it may be malicious. ${{ brand: BRAND_NAME }} did not open it.`,
       );
     case "unreadable-pull-request":
-      return resolve(
-        msg("This link names a pull request {brand} cannot read.", { brand: BRAND_NAME }),
-      );
+      return resolve(msg`This link names a pull request ${{ brand: BRAND_NAME }} cannot read.`);
     case "missing-prompt":
       return resolve(msg("This link has no prompt."));
     case "unreadable-repository":
-      return resolve(
-        msg("This link names a repository {brand} cannot read.", { brand: BRAND_NAME }),
-      );
+      return resolve(msg`This link names a repository ${{ brand: BRAND_NAME }} cannot read.`);
   }
 }
 
 /** @public */
 export function parseNewThreadLink(
   search: string,
-  resolve: MFunctionType = mFallback,
+  sourceControl: PromptLinkSourceControl,
+  resolve: M = mFallback,
+  options?: PromptLinkFormatOptions,
 ): PromptLinkResult<NewThreadLink> {
-  return parseNewThreadLinkWith(search, (error) => promptLinkErrorMessage(error, resolve));
+  return parseNewThreadLinkWith(search, sourceControl, (error) =>
+    promptLinkErrorMessage(error, resolve, options),
+  );
 }
 
 /** @public */
 export function parseThreadLinkPrompt(
   search: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
+  options?: PromptLinkFormatOptions,
 ): PromptLinkResult<LinkedPrompt | null> {
-  return parseThreadLinkPromptWith(search, (error) => promptLinkErrorMessage(error, resolve));
+  return parseThreadLinkPromptWith(search, (error) =>
+    promptLinkErrorMessage(error, resolve, options),
+  );
 }

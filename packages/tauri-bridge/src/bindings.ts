@@ -130,6 +130,18 @@ async probeRemoteEditors() : Promise<Result<string[], string>> {
 async pasteAsText() : Promise<void> {
     await TAURI_INVOKE("paste_as_text");
 },
+/**
+ * Writes a base64 PNG to the system clipboard from the shell, which works while the window is
+ * unfocused, unlike the webview's clipboard.
+ */
+async writeClipboardPng(pngBase64: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("write_clipboard_png", { pngBase64 }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setLocalEnvironmentEnabled(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_local_environment_enabled", { enabled }) };
@@ -654,7 +666,7 @@ export type PreflightOutcome =
 { kind: "ownedByOther"; pid: number | null; version: string | null } | 
 /**
  * The database ledger is not the pinned one. `electron_release` is the Electron Not3
- * release whose ledger matches the pin.
+ * release that opens the home as it is, when one exists.
  */
 { kind: "migrationMismatch"; found: number; pinned: number; electronRelease: string | null } | 
 /**

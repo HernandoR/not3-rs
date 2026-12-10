@@ -138,7 +138,7 @@ function ActiveSshHostKeyPrompt({ request }: { readonly request: DesktopSshHostK
             variant="outline"
             onClick={cancel}
           >
-            {isExpired ? gt("Dismiss") : gt("Cancel")}
+            {isExpired ? gt`Dismiss` : gt`Cancel`}
           </Button>
           <Button
             disabled={isResponding || isExpired}

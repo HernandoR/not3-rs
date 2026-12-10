@@ -31,7 +31,7 @@ import { Switch } from "../ui/switch";
 import { WorkLogRow } from "./WorkLog";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
-const TITLE = msg("Feedback for the {brand} team", { brand: BRAND_NAME });
+const TITLE = msg`Feedback for the ${{ brand: BRAND_NAME }} team`;
 
 export function FeedbackRequestCard(props: {
   readonly environmentId: EnvironmentId;
