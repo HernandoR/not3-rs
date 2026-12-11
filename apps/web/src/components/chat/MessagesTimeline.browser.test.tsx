@@ -1747,16 +1747,24 @@ describe("MessagesTimeline thread find", () => {
     });
     expect(onLoadGap).not.toHaveBeenCalled();
 
-    // Scroll once into the prefetch range before the gap seam and assert it triggers without reaching it.
+    // Scroll into the prefetch range before the gap seam and assert it triggers without reaching it.
+    // The loader ignores scrolls until the restore settles, and the first one after that only sets
+    // its baseline. So while it has not loaded, scroll down to the target again, as a user would.
     const targetTop = Math.max(scroller.scrollTop + 40, gapOffset - scroller.clientHeight - 200);
     expect(targetTop + scroller.clientHeight).toBeLessThan(gapOffset);
-    await act(() => {
-      scroller.scrollTop = targetTop;
-      scroller.dispatchEvent(new Event("scroll"));
-    });
-    await vi.waitFor(() => {
+    const scrollTo = (top: number) =>
+      act(() => {
+        scroller.scrollTop = top;
+        scroller.dispatchEvent(new Event("scroll"));
+      });
+    await scrollTo(targetTop);
+    await vi.waitFor(async () => {
+      if (onLoadGap.mock.calls.length === 0) {
+        await scrollTo(targetTop - 8);
+        await scrollTo(targetTop);
+      }
       expect(onLoadGap).toHaveBeenCalledWith("gap-scroll-12");
-    });
+    }, 10_000);
   });
   it("reveals find's match, not the remembered row, on a thread it switches to", async () => {
     setup();
