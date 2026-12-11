@@ -80,6 +80,21 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
 describe("ServerBrowserSurface clipboard commands", () => {
+  it("lets the Edit menu's Copy and Cut through while a focused page is controlled", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    input.focus();
+    const menuCommandAllowed = (type: "beforecopy" | "beforecut") => {
+      const event = new Event(type, { cancelable: true });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(menuCommandAllowed("beforecopy")).toBe(true);
+    expect(menuCommandAllowed("beforecut")).toBe(true);
+  });
+
   it("sends a keyboard Copy or Cut once and leaves menu Copy working after any shortcut", async () => {
     setup();
     const { screen, input, canvas } = await renderSurface("you");
