@@ -13,7 +13,7 @@ pub const HOME_DIR_NAME: &str = ".not3";
 pub const APP_ID: &str = "io.github.hernandor.not3code";
 /// Linux WM_CLASS and desktop-entry name.
 pub const LINUX_DESKTOP_NAME: &str = "io.github.hernandor.Not3Code";
-pub const REPOSITORY_URL: &str = "https://github.com/HernandoR/not3code";
+pub const REPOSITORY_URL: &str = "https://github.com/HernandoR/not3-rs";
 
 #[cfg(test)]
 mod tests {

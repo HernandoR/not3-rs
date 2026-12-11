@@ -18,4 +18,4 @@ export const HOME_DIR_NAME = ".not3";
 export const APP_ID = "io.github.hernandor.not3code";
 /** Linux WM_CLASS and desktop-entry name. */
 export const LINUX_DESKTOP_NAME = "io.github.hernandor.Not3Code";
-export const REPOSITORY_URL = "https://github.com/HernandoR/not3code";
+export const REPOSITORY_URL = "https://github.com/HernandoR/not3-rs";
