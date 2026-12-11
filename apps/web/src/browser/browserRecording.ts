@@ -641,6 +641,10 @@ export async function startBrowserRecording(
             if (event.tabId === tabId) listener(event.input);
           }),
       );
+      // Some WebKit builds lack MediaRecorder; report that as a capability, not a ReferenceError.
+      if (typeof MediaRecorder === "undefined") {
+        throw new BrowserRecordingUnavailableError({ tabId });
+      }
       recorder = createMediaRecorder(recording.compositor.stream);
       recording.recorder = recorder;
       recorder.addEventListener("dataavailable", (event) => {

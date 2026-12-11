@@ -375,9 +375,12 @@ async function encodeWithinBudget(
   if (!target) return null;
 
   // Probe the codec before drawing; JPEG needs a white matte because it has no alpha.
+  // WebKit's WebP encoder drops the colour profile of a display-p3 canvas, which shifts colours,
+  // so a wide-gamut image keeps JPEG.
   const mimeType =
     preferredMimeType ??
-    ((await encodeCanvas(target.canvas, colorSpace, QUALITY_STEPS[0], "image/webp"))
+    (colorSpace !== "display-p3" &&
+    (await encodeCanvas(target.canvas, colorSpace, QUALITY_STEPS[0], "image/webp"))
       ? "image/webp"
       : "image/jpeg");
 

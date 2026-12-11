@@ -1,17 +1,15 @@
 # Copied UI
 
 The web UI (`apps/web`) and the client packages it needs are a hard fork of the Not3 Code Electron
-fork. This repo owns them: edits go straight into the copied files. Upstream T3 Code releases are
-merged in through the `vendor/t3code` branch (see "Syncing with upstream").
+fork. This repo owns them: edits go straight into the copied files. This repo no longer follows
+upstream T3 Code (see "Upstream").
 
 ## Source
 
 - Repository: `HernandoR/not3code`
 - Commit: `a7d29e975eea70055ef1f30715e4f12065ffe3bc`
 - Only files tracked by git at that commit were copied.
-- Upstream sync: T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b`, the commit Ferrum's
-  v0.1.15 parity reference uses, merged from `vendor/t3code` on top of that copy (base
-  `bc0f04da94`). Its server reports version `0.1.15`, the only one `SUPPORTED_SERVERS` accepts.
+- Last upstream sync: T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b` (v0.1.15). See "Upstream".
 
 ## What was copied
 
@@ -100,33 +98,11 @@ what "What was cut" lists. Notable for this repo:
   `releaseSshTunnelClaim` does nothing because the shell returns no tunnel claim. See
   `bridge-parity.md`.
 
-## Syncing with upstream
+## Upstream
 
-The `vendor/t3code` branch holds pristine upstream T3 Code snapshots, one commit per synced
-release, limited to the paths in `scripts/vendor-t3code.paths`. Its first commit is upstream
-`v0.1.13` (`bc0f04da94`), the release the copy is based on. It was merged into `main` with
-`git merge -s ours`, which records that `main` already contains it. Every later sync is then an
-ordinary merge: git applies upstream's changes since the last snapshot, files this repo never
-edited update cleanly, and conflicts appear only where both sides changed a file.
-
-```bash
-git clone https://github.com/pingdotgg/t3code.git ../t3code   # once
-git -C ../t3code fetch --tags origin
-scripts/vendor-t3code.sh ../t3code <ref>    # commits the snapshot to vendor/t3code
-wt switch --create feat/sync-t3code-<version>
-git merge vendor/t3code
-git push origin vendor/t3code               # with the sync PR
-```
-
-- Sync to the upstream commit the Ferrum pin's parity reference uses (`parity.yml` in Ferrum), so
-  the UI and the server speak the same contract.
-- Turn on `git config rerere.enabled true`: git then replays a conflict resolution the next time
-  the same conflict appears.
-- Cut features come back as modify/delete conflicts (upstream changed a file this repo deleted).
-  Keep the deletion (`git rm`) unless the feature is wanted now. Directories cut whole are left
-  out in the manifest (`!path`), so they never enter the snapshot.
-- A new upstream package the UI starts importing goes into the manifest, then a new snapshot.
-- `pnpm-lock.yaml` is not vendored: run `pnpm install` after the merge. The i18n catalogs are
-  vendored, but when upstream regenerates them wholesale, regenerate ours with the new toolchain
-  and redo the brand pass (see "Brand") instead of merging them line by line.
-- The vendor branch must never be rebased or force-pushed: every sync merges against its history.
+- This repo no longer merges upstream T3 Code. There is no sync branch or sync script.
+- The last sync is T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b` (v0.1.15). Its server
+  reports version `0.1.15`, the only one `SUPPORTED_SERVERS` accepts.
+- A wanted upstream feature is ported by hand as a new feature in this repo, with its own PR.
+- The `vendor/t3code` branch is frozen as a historical record. Do not merge it, rebase it or
+  push to it.

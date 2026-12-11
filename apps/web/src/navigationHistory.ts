@@ -2,12 +2,16 @@ import { useSyncExternalStore } from "react";
 
 export type HistoryDirection = "back" | "forward";
 
-function subscribeToNavigationHistory(onChange: () => void): () => void {
+// Some WebKit builds lack the Navigation API. Without it there is no entry list to read, so
+// history controls stay enabled and navigateHistory() still goes back and forward.
+export function subscribeToNavigationHistory(onChange: () => void): () => void {
+  if (!("navigation" in window)) return () => {};
   window.navigation.addEventListener("currententrychange", onChange);
   return () => window.navigation.removeEventListener("currententrychange", onChange);
 }
 
 export function canNavigateHistory(direction: HistoryDirection): boolean {
+  if (!("navigation" in window)) return true;
   return direction === "back" ? window.navigation.canGoBack : window.navigation.canGoForward;
 }
 
