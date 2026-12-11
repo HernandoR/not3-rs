@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { server } from "vite-plus/test/browser";
 import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
 
 async function makeImage(
@@ -29,12 +30,17 @@ async function readPixel(file: Blob, raw = false): Promise<number[]> {
 
 async function expectSameColors(actual: Blob, expected: Blob) {
   expectNear(await readPixel(actual), await readPixel(expected));
-  expectNear(await readPixel(actual, true), await readPixel(expected, true));
+  // WebKit's canvas color conversion loses precision at 8 bits, so raw pixels get a wider margin there.
+  expectNear(
+    await readPixel(actual, true),
+    await readPixel(expected, true),
+    server.browser === "webkit" ? 4 : 2,
+  );
 }
 
-function expectNear(actual: number[], expected: number[]) {
+function expectNear(actual: number[], expected: number[], tolerance = 2) {
   expected.forEach((channel, index) =>
-    expect(Math.abs(actual[index]! - channel)).toBeLessThanOrEqual(2),
+    expect(Math.abs(actual[index]! - channel)).toBeLessThanOrEqual(tolerance),
   );
 }
 
@@ -75,5 +81,26 @@ describe("prepareImageForAttachment color", () => {
     expect(result.recompressed).toBe(true);
     expect(result.imageSize).toEqual({ width: 2000, height: 1333 });
     await expectSameColors(result.file, source);
+  });
+});
+
+describe("prepareImageForAttachment wide gamut", () => {
+  it("re-encodes an over-budget Display P3 image as JPEG, not WebP, which drops its profile in WebKit", async () => {
+    // Noise keeps the PNG far over the budget, so the fit step cannot satisfy it and the encoder chooses the format.
+    const { width, height } = { width: 2000, height: 1333 };
+    const pixels = new Uint8ClampedArray(width * height * 4);
+    for (let index = 0; index < pixels.length; index += 1) pixels[index] = Math.random() * 256;
+    const canvas = new OffscreenCanvas(width, height);
+    const context = canvas.getContext("2d", { colorSpace: "display-p3" });
+    if (!context) throw new Error("no 2d context");
+    context.putImageData(new ImageData(pixels, width, height, { colorSpace: "display-p3" }), 0, 0);
+    const source = new File([await canvas.convertToBlob({ type: "image/png" })], "noise.png", {
+      type: "image/png",
+    });
+
+    const result = await prepareImageForAttachment(source, 4 * 1024 * 1024);
+    if (!result.ok) throw new Error(result.reason);
+    expect(result.recompressed).toBe(true);
+    expect(result.file.type).toBe("image/jpeg");
   });
 });

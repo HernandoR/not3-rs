@@ -819,7 +819,8 @@ describe("MessagesTimeline messages", () => {
     });
 
     expect(shortfalls.length).toBeGreaterThan(0);
-    expect(shortfalls).toEqual(shortfalls.map(() => 0));
+    // WebKit truncates fractional scroll positions, so a shortfall of one pixel is the same stop.
+    expect(shortfalls.every((s) => s <= 1)).toBe(true);
   });
 
   it("renders unsafe user HTML as inert source text", async () => {
