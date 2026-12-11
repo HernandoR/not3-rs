@@ -41,6 +41,8 @@ export function orchestrationProtocolCompatibilityError(
       ...translatableDetail(
         msg`The server at ${{ host: descriptor.label }} is not a version this client supports.`,
         versions,
+        // A server this app started is upgraded on connect, so this one was started elsewhere.
+        msg`Another ${{ brand: BRAND_NAME }} install probably started it. Update that install, or stop its server on ${{ host: descriptor.label }}, then connect again.`,
       ),
       ...versionFields,
     });
