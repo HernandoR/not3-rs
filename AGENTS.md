@@ -6,7 +6,7 @@ This repository is a template with sensible defaults for building Tauri React ap
 
 ## Workspace Layout
 
-- `apps/web` and `packages/*` are the UI and client packages copied from the Not3 Code Electron fork. They keep their own conventions (Effect, gt-react i18n with catalogs in `apps/web/src/i18n/translations`, `vp lint`/`vp test`). Read `docs/developer/copied-ui.md` before changing them, including the brand rules.
+- `apps/web` and `packages/*` are the UI and client packages copied from the Not3 Code Electron fork. They are not synced with upstream T3 Code; features are ported by hand. They keep their own conventions (Effect, gt-react i18n with catalogs in `apps/web/src/i18n/translations`, `vp lint`/`vp test`). Read `docs/developer/copied-ui.md` before changing them, including the brand rules.
 - `src-tauri` and `packages/tauri-bridge` are this repo's Tauri shell. The template patterns below (eslint, ast-grep, knip, Prettier) apply to them.
 
 ## Core Rules
