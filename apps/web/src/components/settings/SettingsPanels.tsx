@@ -195,26 +195,29 @@ function AboutVersionSection() {
       : undefined;
   const selectedHostedAppChannel = hasDesktopBridge ? null : HOSTED_APP_CHANNEL;
   // Not3's servers run the build this app pins, so the track only picks this app's update feed.
-  const changeUpdateChannel = async (channel: DesktopUpdateChannel) => {
+  // React Compiler skips components with try/finally, so this uses promise chaining.
+  const changeUpdateChannel = (channel: DesktopUpdateChannel) => {
     const bridge = window.desktopBridge;
-    if (!bridge || channel === selectedUpdateChannel) return;
+    if (!bridge || channel === selectedUpdateChannel) return Promise.resolve();
     setIsChannelChangePending(true);
-    try {
-      await bridge.setUpdateChannel(channel);
-    } catch (error) {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not change the update track`,
-          description:
-            error instanceof Error
-              ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-              : undefined,
-        }),
-      );
-    } finally {
-      setIsChannelChangePending(false);
-    }
+    return bridge
+      .setUpdateChannel(channel)
+      .then(
+        () => undefined,
+        (error: unknown) => {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not change the update track`,
+              description:
+                error instanceof Error
+                  ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+                  : undefined,
+            }),
+          );
+        },
+      )
+      .finally(() => setIsChannelChangePending(false));
   };
 
   const handleButtonClick = async () => {
