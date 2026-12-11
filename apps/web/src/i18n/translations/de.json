@@ -8548,13 +8548,6 @@
     " heruntergeladen. Klicke zum Neustarten und Installieren."
   ],
   "048f1619c9b7a71d": "Update fehlgeschlagen",
-  "b80079f025b79057": [
-    "Dieser ",
-    ["build"],
-    "-Build ignoriert ",
-    ["track"],
-    "-Releases. Prüfe den Update-Kanal in den Einstellungen, um den Wechsel abzuschließen."
-  ],
   "da7dbb06eb0521bc": "Auf dem neuesten Stand",
   "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "f44a122983fb1952": "Update bereit zum Installieren",
@@ -19160,6 +19153,7 @@
   "f3941fb9826ff5bc": "Status und Nachrichten",
   "a6256e93c82bea1a": "Alles",
   "44f0287ad13c4ac1": "Nie",
+  "b07433a33146797a": "Update-Kanal konnte nicht geändert werden",
   "2fcaef7c15ea7ab2": "Update konnte nicht bestätigt werden",
   "a03f1edc7c67a30c": "Bestätigung des Updates fehlgeschlagen.",
   "d37284be709c98cf": "Update konnte nicht installiert werden",
@@ -19171,23 +19165,15 @@
   "93a0de7f3ff8287b": "Nach Updates suchen",
   "68898ceffcc969e0": "Update verfügbar.",
   "074d225fd9ccdd66": "Aktuelle Version der Anwendung.",
-  "57c78e9c8d07f649": [
+  "c2c4e45369a3f7d6": [
     ["policy"],
-    " Nightly-Builds sind nicht verfügbar; wechsle zu Stable, um weiterhin Updates zu erhalten."
+    " Beta-Builds sind nicht verfügbar; wechsle zu Stable, um weiterhin Updates zu erhalten."
   ],
-  "ca076b96fd7c5815": [["policy"], " Nightly-Builds sind nicht verfügbar."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Rechner verwendet noch ", ["track"], "."],
-        "other": [["count"], " Rechner verwenden noch ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Stellt diese App und jeden verbundenen Rechner um, dessen Datenbank die Ziel-Version unterstützt.",
+  "0c8318e8ed523f2f": [["policy"], " Beta-Builds sind nicht verfügbar."],
+  "87bf66ec9a68eb56": "Beta bietet außerdem Vorabversionen, bevor sie Stable erreichen.",
   "22ebda96e6e5d30b": "Update-Kanal",
+  "1d84b636059eece1": "Beta",
+  "e0b83984bb26f730": "Stable",
   "8e331bd08e2e005e": "Stellt den Release-Kanal der gehosteten App um.",
   "36c7621ada1896ee": "Navigationseinträge",
   "660d62a2c17be79f": "Design",
@@ -19374,10 +19360,10 @@
     ["brand"],
     " verwendet."
   ],
-  "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
+  "118d43c78d52bbe0": "Beta",
   "0dde92a0e2d0258a": "Neueste",
+  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Einen Hinweis anzeigen, wenn ein anderer Thread fertig ist, fehlschlägt oder auf Eingabe oder Genehmigung wartet, während die App aktiv ist.",
   "83ca942c7163904f": "Gleiche Repositorys aus verschiedenen Umgebungen zusammenfassen.",
   "609da998ca13521e": "Reihenfolge der Projekte in der Projektauswahl der Seitenleiste und in der Befehlspalette.",
@@ -21838,7 +21824,6 @@
   "7ec0981306bb10d9": "keine Berechtigung",
   "2554fd24078d8752": "wird bereits aktualisiert",
   "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
   "7cb1ccf72da24094": [
     "sein Server ist älter als die Datenbankprüfungen; aktualisiere ihn zuerst auf ",
     ["from"]

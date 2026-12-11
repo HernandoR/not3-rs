@@ -9407,13 +9407,6 @@
     " pobrana. Kliknij, aby ponownie uruchomić i zainstalować."
   ],
   "048f1619c9b7a71d": "Aktualizacja nie powiodła się",
-  "b80079f025b79057": [
-    "Ta wersja ",
-    ["build"],
-    " ignoruje wydania ",
-    ["track"],
-    ". Sprawdź tor aktualizacji w Ustawieniach, aby zakończyć przełączanie."
-  ],
   "da7dbb06eb0521bc": "Aktualne",
   "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
   "f44a122983fb1952": "Aktualizacja gotowa do instalacji",
@@ -20565,6 +20558,7 @@
   "f3941fb9826ff5bc": "Status i komunikaty",
   "a6256e93c82bea1a": "Wszystko",
   "44f0287ad13c4ac1": "Nigdy",
+  "b07433a33146797a": "Nie udało się zmienić kanału aktualizacji",
   "2fcaef7c15ea7ab2": "Nie udało się potwierdzić aktualizacji",
   "a03f1edc7c67a30c": "Potwierdzenie aktualizacji nie powiodło się.",
   "d37284be709c98cf": "Nie udało się zainstalować aktualizacji",
@@ -20576,25 +20570,15 @@
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
   "68898ceffcc969e0": "Dostępna aktualizacja.",
   "074d225fd9ccdd66": "Bieżąca wersja aplikacji.",
-  "57c78e9c8d07f649": [
+  "c2c4e45369a3f7d6": [
     ["policy"],
-    " Kompilacje Nightly nie są dostępne; przełącz się na Stable, aby nadal otrzymywać aktualizacje."
+    " Wersje Beta nie są dostępne; przełącz na Stable, aby nadal otrzymywać aktualizacje."
   ],
-  "ca076b96fd7c5815": [["policy"], " Kompilacje Nightly nie są dostępne."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " komputery nadal używają ", ["track"], "."],
-        "many": [["count"], " komputerów nadal używa ", ["track"], "."],
-        "one": [["count"], " komputer nadal używa ", ["track"], "."],
-        "other": [["count"], " komputerów nadal używa ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Przełącza tę aplikację i każdy połączony komputer, którego bazę danych obsługuje docelowe wydanie.",
+  "0c8318e8ed523f2f": [["policy"], " Wersje Beta nie są dostępne."],
+  "87bf66ec9a68eb56": "Beta udostępnia też wersje przedpremierowe, zanim trafią do Stable.",
   "22ebda96e6e5d30b": "Kanał aktualizacji",
+  "1d84b636059eece1": "Beta",
+  "e0b83984bb26f730": "Stable",
   "8e331bd08e2e005e": "Przełącza kanał wydań aplikacji hostowanej.",
   "36c7621ada1896ee": "Elementy nawigacji",
   "660d62a2c17be79f": "Motyw",
@@ -20781,10 +20765,10 @@
     ["brand"],
     "."
   ],
-  "e39a57514be028e9": "Przegląd",
   "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
+  "118d43c78d52bbe0": "Beta",
   "0dde92a0e2d0258a": "Najnowsza",
+  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Pokazuj powiadomienie, gdy inny wątek kończy się, kończy się niepowodzeniem lub wymaga danych wejściowych lub zatwierdzenia, gdy ta aplikacja ma fokus.",
   "83ca942c7163904f": "Łącz pasujące repozytoria między środowiskami.",
   "609da998ca13521e": "Kolejność projektów w selektorze projektów na pasku bocznym i palecie poleceń.",
@@ -23385,7 +23369,6 @@
   "7ec0981306bb10d9": "brak uprawnień",
   "2554fd24078d8752": "już się aktualizuje",
   "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
   "7cb1ccf72da24094": [
     "jego serwer jest starszy niż sprawdzanie bazy danych; najpierw zaktualizuj go na ",
     ["from"]

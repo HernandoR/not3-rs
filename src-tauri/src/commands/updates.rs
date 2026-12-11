@@ -15,6 +15,7 @@ use crate::snapshot::{SnapshotState, MAIN_WEBVIEW};
 use crate::utils::now;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
@@ -30,6 +31,19 @@ pub const FERRUM_MIGRATION_FIELD: &str = "ferrumMigration";
 /// The `latest.json` field, written by the release workflow from `ferrum.pin.toml`, that holds the
 /// database migration of the update's Ferrum: the newest home it opens. Absent before v0.1.8.
 pub const FERRUM_DATABASE_MIGRATION_FIELD: &str = "ferrumDatabaseMigration";
+/// The fixed release whose `latest.json` the Beta channel reads: `releases/latest` skips
+/// prereleases. The release workflow publishes each prerelease's feed there (`BETA_FEED_TAG`).
+pub const BETA_FEED_TAG: &str = "updater-beta";
+/// The file in the data folder that keeps the chosen update channel.
+pub const UPDATE_CHANNEL_FILE: &str = "update-channel";
+
+/// The Beta channel's feed, beside the stable one that `tauri.conf.json` names.
+pub fn beta_feed_url() -> String {
+    format!(
+        "{}/releases/download/{BETA_FEED_TAG}/latest.json",
+        crate::brand::REPOSITORY_URL
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "kebab-case")]
@@ -44,12 +58,61 @@ pub enum UpdateStatus {
     Error,
 }
 
-/// Only `latest` is published; `nightly` exists in the contract the UI shares with Electron.
+/// `latest` is Stable. `nightly` is the wire name, kept from the UI's contract, of the Beta channel:
+/// prerelease builds as well as stable ones, whichever is newer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum UpdateChannel {
     Latest,
     Nightly,
+}
+
+impl UpdateChannel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Latest => "latest",
+            Self::Nightly => "nightly",
+        }
+    }
+
+    /// The saved channel; Stable when nothing, or nothing readable, is saved.
+    pub fn load(path: &Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(raw) if raw.trim() == Self::Nightly.as_str() => Self::Nightly,
+            _ => Self::Latest,
+        }
+    }
+
+    fn save(self, path: &Path) -> Result<(), String> {
+        let failed = |error: std::io::Error| format!("Could not save the update channel: {error}");
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory).map_err(failed)?;
+        }
+        std::fs::write(path, self.as_str()).map_err(failed)
+    }
+}
+
+/// The update to offer on the Beta channel: the newer of the stable and the Beta feed's. A feed
+/// that fails is passed over while the other answers; with both failing, the Beta error is kept.
+pub fn newer_update<U: PendingUpdate>(
+    stable: Result<Option<U>, String>,
+    beta: Result<Option<U>, String>,
+) -> Result<Option<U>, String> {
+    match (stable, beta) {
+        (Ok(Some(stable)), Ok(Some(beta))) => {
+            let newer = match (
+                semver::Version::parse(stable.version()),
+                semver::Version::parse(beta.version()),
+            ) {
+                (Ok(stable_version), Ok(beta_version)) if stable_version > beta_version => stable,
+                _ => beta,
+            };
+            Ok(Some(newer))
+        }
+        (Ok(found), Ok(None)) | (Ok(None), Ok(found)) => Ok(found),
+        (Ok(found), Err(_)) | (Err(_), Ok(found)) => Ok(found),
+        (Err(_), Err(error)) => Err(error),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -137,6 +200,8 @@ struct Inner<U> {
 
 pub struct Updates<U> {
     inner: Mutex<Inner<U>>,
+    /// Where the chosen channel is saved; none in tests that do not save it.
+    channel_file: Option<PathBuf>,
 }
 
 impl<U: PendingUpdate> Updates<U> {
@@ -171,7 +236,15 @@ impl<U: PendingUpdate> Updates<U> {
                 offer: None,
                 downloaded: None,
             }),
+            channel_file: None,
         }
+    }
+
+    /// Reads the saved channel from `path`, and saves each new choice there.
+    pub fn saved_at(mut self, path: PathBuf) -> Self {
+        self.lock().state.channel = UpdateChannel::load(&path);
+        self.channel_file = Some(path);
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner<U>> {
@@ -182,14 +255,32 @@ impl<U: PendingUpdate> Updates<U> {
         self.lock().state.clone()
     }
 
+    pub fn channel(&self) -> UpdateChannel {
+        self.lock().state.channel
+    }
+
+    /// Saves the channel. An update found on the old channel is dropped, so the next check reads
+    /// the new feed; a download already under way or finished is kept.
     pub fn set_channel(&self, channel: UpdateChannel) -> Result<UpdateState, String> {
-        match channel {
-            UpdateChannel::Latest => Ok(self.state()),
-            UpdateChannel::Nightly => Err(format!(
-                "{} publishes no nightly builds.",
-                crate::brand::BRAND_NAME
-            )),
+        let mut inner = self.lock();
+        if inner.state.channel == channel {
+            return Ok(inner.state.clone());
         }
+        if let Some(path) = &self.channel_file {
+            channel.save(path)?;
+        }
+        inner.state.channel = channel;
+        if matches!(
+            inner.state.status,
+            UpdateStatus::Available | UpdateStatus::UpToDate | UpdateStatus::Error
+        ) {
+            inner.offer = None;
+            inner.state.available_version = None;
+            inner.state.status = UpdateStatus::Idle;
+            inner.state.message = None;
+            inner.state.error_context = None;
+        }
+        Ok(inner.state.clone())
     }
 
     /// Marks a check as started; `None` when the updater is off, busy, or holds a download.
@@ -423,16 +514,38 @@ pub async fn get_update_state(updates: State<'_, AppUpdates>) -> Result<UpdateSt
     Ok(updates.state())
 }
 
-/// `minimum_version` belongs to switching tracks, which needs a second channel.
+/// `minimum_version` belongs to Electron's guarded track switch, which Not3 does not do: Beta and
+/// Stable share one database track, and the feed's migration fields guard each update.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_update_channel(
+    app: AppHandle,
     updates: State<'_, AppUpdates>,
     channel: UpdateChannel,
     minimum_version: Option<String>,
 ) -> Result<UpdateState, String> {
     let _ = minimum_version;
-    updates.set_channel(channel)
+    let state = updates.set_channel(channel)?;
+    publish(&app, &state);
+    Ok(state)
+}
+
+/// Checks one feed: `tauri.conf.json`'s stable endpoint, or `endpoint`.
+async fn check_feed(
+    app: &AppHandle,
+    endpoint: Option<String>,
+) -> Result<Option<tauri_plugin_updater::Update>, String> {
+    let mut builder = app.updater_builder();
+    if let Some(endpoint) = endpoint {
+        let url = endpoint
+            .parse::<tauri::Url>()
+            .map_err(|error| format!("Invalid update feed {endpoint}: {error}"))?;
+        builder = builder
+            .endpoints(vec![url])
+            .map_err(|error| error.to_string())?;
+    }
+    let updater = builder.build().map_err(|error| error.to_string())?;
+    updater.check().await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -446,9 +559,12 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         });
     };
     publish(&app, &checking);
-    let found = match app.updater() {
-        Ok(updater) => updater.check().await.map_err(|error| error.to_string()),
-        Err(error) => Err(error.to_string()),
+    let stable = check_feed(&app, None).await;
+    let found = match updates.channel() {
+        UpdateChannel::Latest => stable,
+        UpdateChannel::Nightly => {
+            newer_update(stable, check_feed(&app, Some(beta_feed_url())).await)
+        }
     };
     let checked = updates.finish_check(found, &now());
     publish(&app, &checked.state);

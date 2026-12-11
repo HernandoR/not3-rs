@@ -33,8 +33,9 @@ function askQuestion(question) {
 async function prepareRelease() {
   const version = process.argv[2]
 
-  if (!version || !version.match(/^v?\d+\.\d+\.\d+$/)) {
-    console.error('❌ Usage: node scripts/prepare-release.js v1.0.0')
+  // A pre-release part (`v1.0.0-beta.1`) makes a Beta release: see docs/developer/releases.md.
+  if (!version || !version.match(/^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/)) {
+    console.error('❌ Usage: node scripts/prepare-release.js v1.0.0 (or v1.0.0-beta.1)')
     console.error('   or: pnpm run prepare-release v1.0.0')
     process.exit(1)
   }
