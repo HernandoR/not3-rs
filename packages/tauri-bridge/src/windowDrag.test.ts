@@ -36,6 +36,15 @@ it('does not drag from controls inside a drag region', () => {
   expect(startsWindowDrag(byId('opted-out'))).toBe(false)
 })
 
+it('does not drag from the gaps of a clipped no-drag strip', () => {
+  render(`
+    <header class="drag-region">
+      <div data-drag-region-clipped-no-drag id="strip"><span id="gap"></span></div>
+    </header>`)
+  expect(startsWindowDrag(byId('strip'))).toBe(false)
+  expect(startsWindowDrag(byId('gap'))).toBe(false)
+})
+
 it('drags from an element that opts in with the Tailwind utility', () => {
   render('<div class="h-8 [-webkit-app-region:drag]"><i id="inner"></i></div>')
   expect(startsWindowDrag(byId('inner'))).toBe(true)

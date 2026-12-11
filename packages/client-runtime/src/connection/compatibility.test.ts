@@ -63,6 +63,14 @@ describe("orchestration protocol compatibility", () => {
     expect(error?.message).toContain(supported.serverVersion);
   });
 
+  it("tells the user to update or stop a same-protocol server that another install started", () => {
+    const error = orchestrationProtocolCompatibilityError({
+      ...descriptor(ORCHESTRATION_PROTOCOL_VERSION),
+      serverVersion: "0.1.13",
+    });
+    expect(error?.message).toContain("Update that install, or stop its server on Build Mac");
+  });
+
   it("accepts the table entry exactly", () => {
     const supported = SUPPORTED_SERVERS[0]!;
     expect(

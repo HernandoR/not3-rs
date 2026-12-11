@@ -2685,6 +2685,13 @@
     ")."
   ],
   "902d2e4dd5f14055": ["The server at ", ["host"], " is not a version this client supports."],
+  "95ba9e73cf67c65e": [
+    "Another ",
+    ["brand"],
+    " install probably started it. Update that install, or stop its server on ",
+    ["host"],
+    ", then connect again."
+  ],
   "9c707077ee352c90": [
     "This client is not supported by this server. Update your app or use a compatible release to connect to ",
     ["host"],
@@ -15806,10 +15813,12 @@
     ". Open a new terminal to use it."
   ],
   "0f4950bf5da43e32": ["Installed at ", ["path"], ", which is not on your PATH yet."],
-  "06d1d1d6663b2bf2": [
+  "74be4a058a227dff": [
     "Installed at ",
     ["path"],
-    ", which is not on your PATH yet. Add its folder to your PATH to run `t3`."
+    ", which is not on your PATH yet. Add its folder to your PATH to run `",
+    ["cli"],
+    "`."
   ],
   "9fcba6ab75be131d": "Remove",
   "5a7141d30e272792": "Install",
