@@ -250,6 +250,28 @@ The workflow then:
 
 Check the draft release, then publish it. `releases/latest` only follows published releases.
 
+## Beta releases
+
+A version with a pre-release part is a Beta release:
+
+```bash
+pnpm run release:prepare v0.2.0-beta.1
+# commit, tag v0.2.0-beta.1, push the tag
+```
+
+The workflow builds it like any release, with two differences:
+
+- it publishes the release as a GitHub **prerelease** at once instead of leaving a draft, so
+  installed apps can download it. `releases/latest`, the README links and Stable apps ignore it;
+- the `updater-feed` job also copies its `latest.json` to the fixed `updater-beta` release,
+  which it creates on the first Beta. The Beta channel reads
+  `https://github.com/HernandoR/not3-rs/releases/download/updater-beta/latest.json`.
+
+On the Beta channel the app checks both feeds and offers the newer update, so a stable release
+past the last Beta reaches Beta users too. Stable releases do not touch `updater-beta`.
+`BETA_FEED_TAG` in `src-tauri/src/commands/updates.rs` and in `release.yml` must name the same
+release; a Rust test checks it.
+
 ## How the app updates
 
 - **Check** (`checkForUpdate`): reads `latest.json`, compares the version, and applies the
@@ -261,7 +283,11 @@ Check the draft release, then publish it. `releases/latest` only follows publish
   Windows the installer takes over and the app exits. If the install fails, the local server
   starts again.
 - Development builds and builds without the public key report `status: "disabled"`.
-- Only the `latest` channel exists; `nightly` is refused.
+- The channel is Stable (`latest`) or Beta (`nightly` on the wire, a name the UI's contract
+  keeps). The shell saves it in `~/.not3/userdata/update-channel`. Switching drops an update
+  found on the other channel; a download already under way or finished is kept.
+- Beta and Stable share one database track: the migration rule above guards every update on
+  either channel, so there is no guarded track switch as in the Electron app.
 
 ## Troubleshooting
 

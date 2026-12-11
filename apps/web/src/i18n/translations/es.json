@@ -8498,13 +8498,6 @@
     " descargada. Haz clic para reiniciar e instalar."
   ],
   "048f1619c9b7a71d": "Falló la actualización",
-  "b80079f025b79057": [
-    "Esta compilación ",
-    ["build"],
-    " ignora las versiones ",
-    ["track"],
-    ". Revisa el canal de actualizaciones en Ajustes para terminar el cambio."
-  ],
   "da7dbb06eb0521bc": "Actualizado",
   "1d45e88138b4a837": "Actualización lista para descargar",
   "f44a122983fb1952": "Actualización lista para instalar",
@@ -19120,6 +19113,7 @@
   "f3941fb9826ff5bc": "Estado y mensajes",
   "a6256e93c82bea1a": "Todo",
   "44f0287ad13c4ac1": "Nunca",
+  "b07433a33146797a": "No se pudo cambiar el canal de actualizaciones",
   "2fcaef7c15ea7ab2": "No se pudo confirmar la actualización",
   "a03f1edc7c67a30c": "Falló la confirmación de la actualización.",
   "d37284be709c98cf": "No se pudo instalar la actualización",
@@ -19131,23 +19125,15 @@
   "93a0de7f3ff8287b": "Buscar actualizaciones",
   "68898ceffcc969e0": "Actualización disponible.",
   "074d225fd9ccdd66": "Versión actual de la aplicación.",
-  "57c78e9c8d07f649": [
+  "c2c4e45369a3f7d6": [
     ["policy"],
-    " Las compilaciones Nightly no están disponibles; cambia a Stable para seguir recibiendo actualizaciones."
+    " Las compilaciones Beta no están disponibles; cambia a Estable para seguir recibiendo actualizaciones."
   ],
-  "ca076b96fd7c5815": [["policy"], " Las compilaciones Nightly no están disponibles."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " máquina aún ejecuta ", ["track"], "."],
-        "other": [["count"], " máquinas aún ejecutan ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Cambia esta app y todas las máquinas conectadas cuya base de datos admita la versión de destino.",
+  "0c8318e8ed523f2f": [["policy"], " Las compilaciones Beta no están disponibles."],
+  "87bf66ec9a68eb56": "Beta también ofrece versiones preliminares antes de que lleguen a Estable.",
   "22ebda96e6e5d30b": "Canal de actualizaciones",
+  "1d84b636059eece1": "Beta",
+  "e0b83984bb26f730": "Estable",
   "8e331bd08e2e005e": "Cambia el canal de versiones de la app alojada.",
   "36c7621ada1896ee": "Elementos de navegación",
   "660d62a2c17be79f": "Tema",
@@ -19334,10 +19320,10 @@
     ["brand"],
     "."
   ],
-  "e39a57514be028e9": "Revisar",
   "7c0512387c3a42ea": "Estable",
-  "3476687eaa175b32": "Nightly",
+  "118d43c78d52bbe0": "Beta",
   "0dde92a0e2d0258a": "Última",
+  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Muestra un aviso cuando otro hilo termina, falla o necesita una respuesta o aprobación mientras la app está en primer plano.",
   "83ca942c7163904f": "Combina los repositorios coincidentes de distintos entornos.",
   "609da998ca13521e": "Orden de los proyectos en el selector de la barra lateral y en la paleta de comandos.",
@@ -21779,7 +21765,6 @@
   "7ec0981306bb10d9": "sin permiso",
   "2554fd24078d8752": "ya se está actualizando",
   "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Estable",
   "7cb1ccf72da24094": [
     "su servidor es anterior a las comprobaciones de base de datos; actualízalo primero en ",
     ["from"]
