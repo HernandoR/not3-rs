@@ -110,7 +110,13 @@ describe("ServerBrowserSurface clipboard commands", () => {
       expect(input.value).toBe("\u200b");
 
       mocks.sent.length = 0;
-      expect(document.execCommand("copy")).toBe(true);
+      input.dispatchEvent(
+        new ClipboardEvent("copy", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: new DataTransfer(),
+        }),
+      );
       expect(keys(), shortcut).toEqual([
         { type: "key", action: "down", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },

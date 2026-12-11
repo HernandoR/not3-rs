@@ -1,6 +1,8 @@
 import type { DesktopSshHostKeyPromptRequest } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
+import "~/index.css";
+
 import { render, stubGlobal } from "../../../test/render";
 import { SshHostKeyPromptDialog, startSshHostKeyPromptQueue } from "./SshHostKeyPromptDialog";
 
