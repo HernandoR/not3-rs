@@ -8,6 +8,26 @@ interface RecordingDecorationOptions {
   readonly frameRate: number;
 }
 
+const PLAY_TIMEOUT_MS = 5_000;
+
+/** Rejects when the video does not start within `ms`, instead of waiting on a play that never comes. */
+async function playWithin(video: HTMLVideoElement, ms: number) {
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      video.play(),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(
+          () => reject(new Error("Recording video did not start playing.")),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function createRecordingCompositor(
   source: MediaStream,
   options: RecordingDecorationOptions,
@@ -19,6 +39,10 @@ export async function createRecordingCompositor(
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
+  // WebKit never plays a MediaStream video that is not in the document, and a video moved off
+  // screen does not play either, so it stays in the page, invisible and out of the way.
+  video.style.cssText = "position:fixed;width:1px;height:1px;opacity:0;pointer-events:none";
+  document.body.append(video);
   video.srcObject = source;
   const settings = source.getVideoTracks()[0]?.getSettings();
   canvas.width = settings?.width ?? 1920;
@@ -74,6 +98,7 @@ export async function createRecordingCompositor(
     if (frameId !== undefined) video.cancelVideoFrameCallback(frameId);
     video.pause();
     video.srcObject = null;
+    video.remove();
     for (const track of output.getTracks()) track.stop();
   };
   try {
@@ -82,7 +107,7 @@ export async function createRecordingCompositor(
       draw();
     });
     frameId = video.requestVideoFrameCallback(frame);
-    await video.play();
+    await playWithin(video, PLAY_TIMEOUT_MS);
     draw();
     return { stream: output, dispose };
   } catch (error) {
