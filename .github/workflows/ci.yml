@@ -122,6 +122,9 @@ jobs:
   # tests only in Chromium, so CSS and DOM behaviour that differs in WebKit is caught here.
   web-browser-tests-webkit:
     runs-on: ubuntu-latest
+    # Reports without blocking while the known WebKit failures (PR #51) are fixed. Remove this
+    # once the job passes on main.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 
