@@ -135,11 +135,13 @@ jobs:
         working-directory: apps/web
         run: pnpm exec playwright install --with-deps webkit
 
+      # Slow runners make a few WebKit timing tests flaky (a different one each run). A test that
+      # passes on retry is still listed as flaky in the log; one that fails every attempt fails the job.
       - name: Web browser tests (WebKit)
         working-directory: apps/web
         env:
           BROWSER_TEST_ENGINES: webkit
-        run: pnpm run test:browser
+        run: pnpm run test:browser --retry=2
 
   rust:
     runs-on: ubuntu-latest
