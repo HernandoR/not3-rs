@@ -29,7 +29,7 @@
     "rust:test": "pnpm run bridge:build && . ~/.cargo/env && cd src-tauri && cargo test",
     "rust:bindings": "pnpm run bridge:build && . ~/.cargo/env && cd src-tauri && cargo test export_bindings -- --ignored --nocapture",
     "tauri": "tauri",
-    "tauri:dev": "source ~/.cargo/env && pnpm run tauri dev",
+    "tauri:dev": ". ~/.cargo/env && pnpm run tauri dev",
     "tauri:build": "pnpm run tauri build",
     "tauri:check": "pnpm run typecheck && pnpm run tauri build --check",
     "test:all": "pnpm run test && pnpm run rust:test",
