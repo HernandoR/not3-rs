@@ -39,10 +39,12 @@ it("Shift+Click on a hyperlinked cell does not follow the link", async () => {
   await expect.element(summary).toBeVisible();
   const root = summary.element();
   const canvas = root.querySelector("canvas")!;
+  // Clicks hit-test the first frame the engine paints, which a cold WebKit runner can take
+  // well over vi.waitFor's 1 s default to deliver.
   await vi.waitFor(() => {
     expect(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0]).toBeGreaterThan(0);
     expect(canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0]).toBeLessThan(255);
-  });
+  }, 10_000);
   // Synthetic pointer events have no browser pointer to capture.
   using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});
   using _release = vi.spyOn(root, "releasePointerCapture").mockImplementation(() => {});
