@@ -108,6 +108,15 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+// Browser tests run in Chromium (Electron's engine) unless BROWSER_TEST_ENGINES names others,
+// such as `webkit`: the Tauri webview on macOS and Linux. CI runs them in WebKit.
+const browserTestEngines = (process.env.BROWSER_TEST_ENGINES ?? "chromium")
+  .split(",")
+  .map((engine) => engine.trim())
+  .filter((engine): engine is "chromium" | "webkit" | "firefox" =>
+    ["chromium", "webkit", "firefox"].includes(engine),
+  );
+
 const browserTestProject = {
   extends: true,
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
@@ -154,7 +163,7 @@ const browserTestProject = {
       enabled: true,
       headless: true,
       provider: playwright(),
-      instances: [{ browser: "chromium" }],
+      instances: browserTestEngines.map((browser) => ({ browser })),
       screenshotFailures: false,
       commands: {
         // Playwright's mouse outlives each test, so whatever mounts under its last
