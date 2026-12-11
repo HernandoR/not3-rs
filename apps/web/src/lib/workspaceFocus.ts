@@ -54,17 +54,23 @@ function isWorkspaceElementVisible(element: HTMLElement): boolean {
   return Array.from(element.getClientRects()).some((rect) => rect.width > 0 && rect.height > 0);
 }
 
-function scrollingAncestors(target: HTMLElement) {
+/** Scrolling elements from `start` up to the root, innermost first; `start` itself counts. */
+function scrollersFrom(start: Element | null) {
   const scrollers: HTMLElement[] = [];
-  for (let element = target.parentElement; element; element = element.parentElement) {
+  for (let element = start; element; element = element.parentElement) {
     const { overflowY } = getComputedStyle(element);
     if (
+      element instanceof HTMLElement &&
       (overflowY === "auto" || overflowY === "scroll") &&
       element.scrollHeight > element.clientHeight
     )
       scrollers.push(element);
   }
   return scrollers;
+}
+
+function scrollingAncestors(target: HTMLElement) {
+  return scrollersFrom(target.parentElement);
 }
 
 function isInScrollView(target: HTMLElement) {
@@ -98,10 +104,62 @@ function revealInScrollers(target: HTMLElement) {
   }
 }
 
+/**
+ * Where focus was when it was lost, captured while the lost element can still be read. Once it is
+ * removed it has no parent, so `container` is the node it was removed from (or its parent on a
+ * focusout). Area, dialog and scroll list come from the lost element if it is attached, else from
+ * the container.
+ */
+interface FocusLoss {
+  lost: HTMLElement;
+  container: Element;
+  lostTop: number;
+  dialog: HTMLElement | null;
+  areaName: string | undefined;
+  label: string | null;
+  list: HTMLElement | undefined;
+}
+
+function captureFocusLoss(lost: HTMLElement, container: Element, lostTop: number): FocusLoss {
+  return {
+    lost,
+    container,
+    lostTop,
+    dialog:
+      lost.closest<HTMLElement>(DIALOG_SELECTOR) ?? container.closest<HTMLElement>(DIALOG_SELECTOR),
+    areaName: (workspaceArea(lost) ?? workspaceArea(container))?.dataset.workspaceArea,
+    label: lost.getAttribute("aria-label"),
+    list: scrollersFrom(container)[0],
+  };
+}
+
+/** Whether removing the focused element fires focusout: Chromium does, WebKit does not. */
+function removalFiresFocusout(doc: Document): boolean {
+  const previous = doc.activeElement;
+  const probe = doc.createElement("button");
+  doc.body.append(probe);
+  probe.focus({ preventScroll: true });
+  let fired = false;
+  const onProbeFocusOut = () => {
+    fired = true;
+  };
+  doc.addEventListener("focusout", onProbeFocusOut, true);
+  probe.remove();
+  doc.removeEventListener("focusout", onProbeFocusOut, true);
+  // The probe must not take focus the app already had.
+  if (previous instanceof HTMLElement && previous !== doc.body && previous.isConnected)
+    previous.focus({ preventScroll: true });
+  return fired;
+}
+
 /** Keeps area focus local, like VS Code's layout service focusPart/visible-neighbour actions. */
 export function createWorkspaceFocusController(doc: Document) {
   const lastFocused = new Map<string, HTMLElement>();
   let lastArea: string | undefined;
+  // The element that last held focus, and its top edge then. WebKit fires no focusout when a
+  // focused element is removed, so removal is recovered from these: the element has no place once gone.
+  let focusedElement: HTMLElement | undefined;
+  let focusedTop = 0;
   // An area that took focus itself from the keyboard, or the non-tabbable default (the
   // conversation's scroller) standing in for it. Chromium's :focus-visible also matches a
   // clicked area after any later key press, so the ring and window return read this mark.
@@ -125,15 +183,18 @@ export function createWorkspaceFocusController(doc: Document) {
     const arrived = event.target !== previousTarget;
     previousTarget = event.target;
     if (!(event.target instanceof HTMLElement)) return;
+    // Custom file trees retarget focusin to their nonfocusable shadow host.
+    const target = event.composedPath().find((element) => element instanceof HTMLElement);
+    const focused = target instanceof HTMLElement ? target : event.target;
+    focusedElement = focused;
+    focusedTop = focused.getBoundingClientRect().top;
     const area = workspaceArea(event.target);
     if (!area?.dataset.workspaceArea) return;
     if (arrived && standsInFor(event.target, area)) markKeyboardArea(event.target);
     lastArea = area.dataset.workspaceArea;
     const key = area.dataset.workspaceFocusKey ?? lastArea;
     lastFocused.delete(key);
-    // Custom file trees retarget focusin to their nonfocusable shadow host.
-    const target = event.composedPath().find((element) => element instanceof HTMLElement);
-    lastFocused.set(key, target instanceof HTMLElement ? target : event.target);
+    lastFocused.set(key, focused);
     // Surface history must not retain an unbounded number of detached panel trees.
     if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
   };
@@ -295,22 +356,16 @@ export function createWorkspaceFocusController(doc: Document) {
 
   // Focus that drops to the body because its element was hidden, made inert, disabled, or removed
   // returns to a remounted control, else its area, or the composer for a finished timeline prompt.
-  const recover = (event: FocusEvent) => {
-    const lost = event.target;
-    if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
-    const dialog = lost.closest<HTMLElement>(DIALOG_SELECTOR);
-    const areaName = workspaceArea(lost)?.dataset.workspaceArea;
+  const recover = (loss: FocusLoss) => {
+    const { lost, container, lostTop, dialog, areaName, label, list } = loss;
     const recoveryArea = areaName === "conversation" ? "composer" : areaName;
-    const label = lost.getAttribute("aria-label");
-    // Removal fires focusout while the row is still laid out, so its list and place are known.
-    const list = scrollingAncestors(lost)[0];
-    const lostTop = lost.getBoundingClientRect().top;
     requestAnimationFrame(() => {
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
         lost.closest("[inert][data-workspace-scroll-swap]") ||
+        container.closest("[inert][data-workspace-scroll-swap]") ||
         (isWorkspaceElementVisible(lost) && !lost.matches(":disabled"))
       )
         return;
@@ -347,7 +402,31 @@ export function createWorkspaceFocusController(doc: Document) {
       }
     });
   };
-  doc.addEventListener("focusout", recover);
+  const onFocusOut = (event: FocusEvent) => {
+    if (event.target === focusedElement) focusedElement = undefined;
+    const lost = event.target;
+    if (!(lost instanceof HTMLElement) || event.relatedTarget) return;
+    // Focusout fires while the element is still laid out, so its top edge is read now.
+    recover(
+      captureFocusLoss(lost, lost.parentElement ?? doc.body, lost.getBoundingClientRect().top),
+    );
+  };
+  // Removal of the focused element, watched because WebKit fires no focusout for it.
+  const removalObserver = new MutationObserver((records) => {
+    const focused = focusedElement;
+    if (!focused || doc.activeElement !== doc.body) return;
+    for (const record of records) {
+      if (!(record.target instanceof Element)) continue;
+      if (Array.from(record.removedNodes).some((node) => node.contains(focused))) {
+        recover(captureFocusLoss(focused, record.target, focusedTop));
+        return;
+      }
+    }
+  });
+  const removalFocusesOut = removalFiresFocusout(doc);
+  doc.addEventListener("focusout", onFocusOut);
+  // Where focusout already recovers, the observer would recover a second time.
+  if (!removalFocusesOut) removalObserver.observe(doc.body, { childList: true, subtree: true });
 
   // A request names a destination React has not committed yet, so it retries as the
   // DOM changes. User input cancels it, and it gives up after two seconds.
@@ -406,7 +485,8 @@ export function createWorkspaceFocusController(doc: Document) {
       cancelRequest();
       unmarkKeyboardArea();
       doc.removeEventListener("focusin", remember);
-      doc.removeEventListener("focusout", recover);
+      doc.removeEventListener("focusout", onFocusOut);
+      removalObserver.disconnect();
       doc.removeEventListener("pointerdown", onPointerDown, true);
       doc.removeEventListener("keydown", onUserInput, true);
     },
