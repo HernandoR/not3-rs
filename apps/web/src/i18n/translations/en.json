@@ -8341,13 +8341,6 @@
   "4028a06ca7011326": "Update ready downloaded. Click to restart and install.",
   "37c66d57c4c2cc2d": ["Update ", ["version"], " downloaded. Click to restart and install."],
   "048f1619c9b7a71d": "Update failed",
-  "b80079f025b79057": [
-    "This ",
-    ["build"],
-    " build ignores ",
-    ["track"],
-    " releases. Review the update track in Settings to finish the switch."
-  ],
   "da7dbb06eb0521bc": "Up to date",
   "1d45e88138b4a837": "Update ready to download",
   "f44a122983fb1952": "Update ready to install",
@@ -18863,6 +18856,7 @@
   "f3941fb9826ff5bc": "Status and messages",
   "a6256e93c82bea1a": "Everything",
   "44f0287ad13c4ac1": "Never",
+  "b07433a33146797a": "Could not change the update track",
   "2fcaef7c15ea7ab2": "Could not confirm update",
   "a03f1edc7c67a30c": "Update confirmation failed.",
   "d37284be709c98cf": "Could not install update",
@@ -18874,23 +18868,15 @@
   "93a0de7f3ff8287b": "Check for Updates",
   "68898ceffcc969e0": "Update available.",
   "074d225fd9ccdd66": "Current version of the application.",
-  "57c78e9c8d07f649": [
+  "c2c4e45369a3f7d6": [
     ["policy"],
-    " Nightly builds are not available; switch to Stable to keep getting updates."
+    " Beta builds are not available; switch to Stable to keep getting updates."
   ],
-  "ca076b96fd7c5815": [["policy"], " Nightly builds are not available."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine still runs ", ["track"], "."],
-        "other": [["count"], " machines still run ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Switches this app and every connected machine whose database the target release supports.",
+  "0c8318e8ed523f2f": [["policy"], " Beta builds are not available."],
+  "87bf66ec9a68eb56": "Beta also offers prerelease builds before they reach Stable.",
   "22ebda96e6e5d30b": "Update track",
+  "1d84b636059eece1": "Beta",
+  "e0b83984bb26f730": "Stable",
   "8e331bd08e2e005e": "Switches the hosted app release channel.",
   "36c7621ada1896ee": "Navigation entries",
   "660d62a2c17be79f": "Theme",
@@ -19077,10 +19063,10 @@
     ["brand"],
     "."
   ],
-  "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
+  "118d43c78d52bbe0": "Beta",
   "0dde92a0e2d0258a": "Latest",
+  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Show a toast when another thread finishes, fails, or needs input or approval while this app has focus.",
   "83ca942c7163904f": "Combine matching repositories across environments.",
   "609da998ca13521e": "Order of projects in the sidebar project picker and command palette.",
@@ -21465,7 +21451,6 @@
   "7ec0981306bb10d9": "no permission",
   "2554fd24078d8752": "already updating",
   "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
   "7cb1ccf72da24094": ["its server predates database checks; update it on ", ["from"], " first"],
   "5bf1bff850b56ce0": [
     ["version"],

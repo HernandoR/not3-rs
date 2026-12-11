@@ -8458,13 +8458,6 @@
     " har laddats ned. Klicka för att starta om och installera."
   ],
   "048f1619c9b7a71d": "Uppdateringen misslyckades",
-  "b80079f025b79057": [
-    "Den här ",
-    ["build"],
-    "-versionen ignorerar ",
-    ["track"],
-    "-versioner. Granska uppdateringsspåret i Inställningar för att slutföra bytet."
-  ],
   "da7dbb06eb0521bc": "Uppdaterad",
   "1d45e88138b4a837": "Uppdatering redo att laddas ned",
   "f44a122983fb1952": "Uppdatering redo att installeras",
@@ -19012,6 +19005,7 @@
   "f3941fb9826ff5bc": "Status och meddelanden",
   "a6256e93c82bea1a": "Allt",
   "44f0287ad13c4ac1": "Aldrig",
+  "b07433a33146797a": "Det gick inte att ändra uppdateringsspåret",
   "2fcaef7c15ea7ab2": "Kunde inte bekräfta uppdateringen",
   "a03f1edc7c67a30c": "Bekräftelsen av uppdateringen misslyckades.",
   "d37284be709c98cf": "Kunde inte installera uppdateringen",
@@ -19023,23 +19017,15 @@
   "93a0de7f3ff8287b": "Sök efter uppdateringar",
   "68898ceffcc969e0": "Uppdatering tillgänglig.",
   "074d225fd9ccdd66": "Programmets aktuella version.",
-  "57c78e9c8d07f649": [
+  "c2c4e45369a3f7d6": [
     ["policy"],
-    " Nightly-versioner är inte tillgängliga; byt till Stable för att fortsätta få uppdateringar."
+    " Beta-versioner är inte tillgängliga; byt till Stable för att fortsätta få uppdateringar."
   ],
-  "ca076b96fd7c5815": [["policy"], " Nightly-versioner är inte tillgängliga."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " dator kör fortfarande ", ["track"], "."],
-        "other": [["count"], " datorer kör fortfarande ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Byter den här appen och varje ansluten dator vars databas målversionen stöder.",
+  "0c8318e8ed523f2f": [["policy"], " Beta-versioner är inte tillgängliga."],
+  "87bf66ec9a68eb56": "Beta erbjuder även förhandsversioner innan de når Stable.",
   "22ebda96e6e5d30b": "Uppdateringsspår",
+  "1d84b636059eece1": "Beta",
+  "e0b83984bb26f730": "Stable",
   "8e331bd08e2e005e": "Byter releasekanal för den webbaserade appen.",
   "36c7621ada1896ee": "Navigeringsposter",
   "660d62a2c17be79f": "Tema",
@@ -19226,10 +19212,10 @@
     ["brand"],
     " använder."
   ],
-  "e39a57514be028e9": "Granska",
   "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
+  "118d43c78d52bbe0": "Beta",
   "0dde92a0e2d0258a": "Senaste",
+  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Visa ett popup-meddelande när en annan tråd blir klar, misslyckas eller behöver indata eller godkännande medan appen har fokus.",
   "83ca942c7163904f": "Slå ihop matchande repon från olika miljöer.",
   "609da998ca13521e": "Ordningen på projekt i sidofältets projektväljare och kommandopaletten.",
@@ -21660,7 +21646,6 @@
   "7ec0981306bb10d9": "ingen behörighet",
   "2554fd24078d8752": "uppdateras redan",
   "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
   "7cb1ccf72da24094": [
     "dess server är äldre än databaskontrollerna; uppdatera den på ",
     ["from"],

@@ -8554,13 +8554,6 @@
     " téléchargée. Cliquez pour redémarrer et l’installer."
   ],
   "048f1619c9b7a71d": "Échec de la mise à jour",
-  "b80079f025b79057": [
-    "Cette version ",
-    ["build"],
-    " ignore les versions ",
-    ["track"],
-    ". Vérifiez le canal de mise à jour dans les Réglages pour terminer le changement."
-  ],
   "da7dbb06eb0521bc": "À jour",
   "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "f44a122983fb1952": "Mise à jour prête à être installée",
@@ -19217,6 +19210,7 @@
   "f3941fb9826ff5bc": "Statut et messages",
   "a6256e93c82bea1a": "Tout",
   "44f0287ad13c4ac1": "Jamais",
+  "b07433a33146797a": "Impossible de changer le canal de mise à jour",
   "2fcaef7c15ea7ab2": "Impossible de confirmer la mise à jour",
   "a03f1edc7c67a30c": "La confirmation de la mise à jour a échoué.",
   "d37284be709c98cf": "Impossible d’installer la mise à jour",
@@ -19228,23 +19222,15 @@
   "93a0de7f3ff8287b": "Rechercher des mises à jour",
   "68898ceffcc969e0": "Mise à jour disponible.",
   "074d225fd9ccdd66": "Version actuelle de l’application.",
-  "57c78e9c8d07f649": [
+  "c2c4e45369a3f7d6": [
     ["policy"],
-    " Les builds Nightly ne sont pas disponibles ; passez à Stable pour continuer à recevoir les mises à jour."
+    " Les versions Beta ne sont pas disponibles ; passez à Stable pour continuer à recevoir les mises à jour."
   ],
-  "ca076b96fd7c5815": [["policy"], " Les builds Nightly ne sont pas disponibles."],
-  "26ce9e63ab01b36f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " machine exécute encore ", ["track"], "."],
-        "other": [["count"], " machines exécutent encore ", ["track"], "."]
-      }
-    ]
-  ],
-  "f6e315143348a1ff": "Bascule cette app et chaque machine connectée dont la base de données est prise en charge par la version cible.",
+  "0c8318e8ed523f2f": [["policy"], " Les versions Beta ne sont pas disponibles."],
+  "87bf66ec9a68eb56": "Beta propose aussi des préversions avant qu’elles n’arrivent en Stable.",
   "22ebda96e6e5d30b": "Canal de mise à jour",
+  "1d84b636059eece1": "Beta",
+  "e0b83984bb26f730": "Stable",
   "8e331bd08e2e005e": "Change le canal de version de l’app hébergée.",
   "36c7621ada1896ee": "Éléments de navigation",
   "660d62a2c17be79f": "Thème",
@@ -19431,10 +19417,10 @@
     ["brand"],
     "."
   ],
-  "e39a57514be028e9": "Consulter",
   "7c0512387c3a42ea": "Stable",
-  "3476687eaa175b32": "Nightly",
+  "118d43c78d52bbe0": "Beta",
   "0dde92a0e2d0258a": "Dernière",
+  "3476687eaa175b32": "Nightly",
   "cbf6a6bbc17e75e1": "Affiche une notification quand un autre fil se termine, échoue ou attend une réponse ou une approbation pendant que l’app est active.",
   "83ca942c7163904f": "Regroupe les dépôts identiques de tous les environnements.",
   "609da998ca13521e": "Ordre des projets dans le sélecteur de la barre latérale et dans la palette de commandes.",
@@ -21886,7 +21872,6 @@
   "7ec0981306bb10d9": "pas d’autorisation",
   "2554fd24078d8752": "déjà en cours de mise à jour",
   "936b24e87270b744": "Nightly",
-  "e0b83984bb26f730": "Stable",
   "7cb1ccf72da24094": [
     "son serveur est antérieur aux vérifications de base de données ; mettez-le d’abord à jour sur ",
     ["from"]

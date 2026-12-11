@@ -65,10 +65,13 @@ fn manage_bridge_state(
     app.manage(client_settings);
     app.manage(catalog);
     app.manage(legacy_import);
-    app.manage(commands::updates::AppUpdates::new(
-        &app.package_info().version.to_string(),
-        commands::updates::availability(app),
-    ));
+    app.manage(
+        commands::updates::AppUpdates::new(
+            &app.package_info().version.to_string(),
+            commands::updates::availability(app),
+        )
+        .saved_at(userdata.join(commands::updates::UPDATE_CHANNEL_FILE)),
+    );
     app.manage(exposure);
     let artifacts = || -> tauri::Result<remote::artifacts::Artifacts> {
         Ok(remote::artifacts::Artifacts {

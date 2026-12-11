@@ -424,7 +424,8 @@ async getUpdateState() : Promise<Result<UpdateState, string>> {
 }
 },
 /**
- * `minimum_version` belongs to switching tracks, which needs a second channel.
+ * `minimum_version` belongs to Electron's guarded track switch, which Not3 does not do: Beta and
+ * Stable share one database track, and the feed's migration fields guard each update.
  */
 async setUpdateChannel(channel: UpdateChannel, minimumVersion: string | null) : Promise<Result<UpdateState, string>> {
     try {
@@ -715,7 +716,8 @@ export type SystemSettingsPane = "full-disk-access"
 export type TabAction = "goBack" | "goForward" | "refresh" | "hardReload" | "stopLoading" | "zoomIn" | "zoomOut" | "resetZoom" | "stopFind" | "openDevTools" | "cancelPick"
 export type UpdateActionResult = { accepted: boolean; completed: boolean; state: UpdateState }
 /**
- * Only `latest` is published; `nightly` exists in the contract the UI shares with Electron.
+ * `latest` is Stable. `nightly` is the wire name, kept from the UI's contract, of the Beta channel:
+ * prerelease builds as well as stable ones, whichever is newer.
  */
 export type UpdateChannel = "latest" | "nightly"
 export type UpdateCheckResult = { checked: boolean; state: UpdateState }

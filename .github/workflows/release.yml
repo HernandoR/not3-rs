@@ -14,6 +14,12 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   TAG: ${{ inputs.version || github.ref_name }}
+  # A version with a pre-release part (`v0.2.0-beta.1`) publishes as a GitHub prerelease right away
+  # and feeds the Beta update channel. Other versions stay drafts until they are published by hand.
+  PRERELEASE: ${{ contains(inputs.version || github.ref_name, '-') }}
+  # The fixed release whose latest.json the Beta channel reads. Keep in step with
+  # `BETA_FEED_TAG` in src-tauri/src/commands/updates.rs.
+  BETA_FEED_TAG: updater-beta
 
 jobs:
   publish-tauri:
@@ -240,8 +246,8 @@ jobs:
             Installed apps update themselves to this release.
 
             **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ env.TAG }}
-          releaseDraft: true
-          prerelease: false
+          releaseDraft: ${{ env.PRERELEASE != 'true' }}
+          prerelease: ${{ env.PRERELEASE == 'true' }}
           includeUpdaterJson: true
           # OS and arch come from the matrix, so every asset name says which system it is for and
           # stays the same across releases (the README links to releases/latest/download/<name>).
@@ -404,3 +410,22 @@ jobs:
             '.ferrumMigration = $oldest | .ferrumDatabaseMigration = $migration' latest.json > latest.json.new
           mv latest.json.new latest.json
           gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      # The Beta channel reads latest.json from one fixed release, since releases/latest skips
+      # prereleases. The app also checks the stable feed and takes the newer of the two, so this
+      # feed only ever needs the newest prerelease.
+      - name: Publish latest.json to the Beta feed
+        if: env.PRERELEASE == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f latest.json ]; then
+            echo "::warning::No latest.json, so the Beta feed is unchanged."
+            exit 0
+          fi
+          if ! gh release view "$BETA_FEED_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$BETA_FEED_TAG" --repo "$GITHUB_REPOSITORY" --prerelease --latest=false \
+              --title "Beta update feed" \
+              --notes "Holds latest.json for the Beta update channel. It is replaced by each prerelease build; download the builds from their own releases."
+          fi
+          gh release upload "$BETA_FEED_TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
