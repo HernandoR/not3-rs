@@ -21,7 +21,7 @@ const samplePixel = (video: HTMLVideoElement, x: number, y: number) => {
 };
 
 describe("recording compositor", () => {
-  // WebKit never plays a MediaStream <video> that is not in the document, and Tauri does not offer screencast yet (bridge startScreencast returns capture-unavailable).
+  // Still skipped in WebKit: the compositor now keeps its video in the document and times out instead of hanging, but this test has not been checked to pass there, and Tauri does not offer screencast yet (bridge startScreencast returns capture-unavailable).
   it.skipIf(server.browser === "webkit")(
     "keeps the starting size and letterboxes a resized source",
     async () => {
