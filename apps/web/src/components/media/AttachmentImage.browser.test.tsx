@@ -40,10 +40,20 @@ it.each([
     setup();
     using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
     using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
+    // The test host does not exist, so the browser may fail the image on its own before
+    // failDecode does. Count every image error to check conversion never starts before one.
+    let imageErrors = 0;
+    const countImageError = (event: Event) => {
+      if (event.target instanceof HTMLImageElement) imageErrors += 1;
+    };
+    window.addEventListener("error", countImageError, true);
+    using _stopCounting = {
+      [Symbol.dispose]: () => window.removeEventListener("error", countImageError, true),
+    };
     await using screen = await render(
       <AttachmentImage src="https://environment.test/photo" name={name} mimeType={mimeType} />,
     );
-    expect(decodeImagePreview).not.toHaveBeenCalled();
+    expect(vi.mocked(decodeImagePreview).mock.calls.length).toBeLessThanOrEqual(imageErrors);
     await failDecode(screen);
     expect(image(screen).getAttribute("src")).toBe("blob:jpeg");
     expect(decodeImagePreview).toHaveBeenCalledWith(

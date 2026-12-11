@@ -146,3 +146,96 @@ fn the_release_workflow_writes_the_migration_fields_the_check_reads() {
         );
     }
 }
+
+fn versioned(log: &Log, version: &str) -> FakeUpdate {
+    FakeUpdate {
+        version: version.to_string(),
+        ..update(log, Some(PINNED_MIGRATION))
+    }
+}
+
+fn version_of(found: Result<Option<FakeUpdate>, String>) -> Result<Option<String>, String> {
+    found.map(|update| update.map(|update| update.version))
+}
+
+#[test]
+fn beta_offers_the_newer_of_the_stable_and_beta_feeds() {
+    let log = Log::default();
+    let pick = |stable: &str, beta: &str| {
+        version_of(newer_update(
+            Ok(Some(versioned(&log, stable))),
+            Ok(Some(versioned(&log, beta))),
+        ))
+    };
+    assert_eq!(
+        pick("0.2.0", "0.3.0-beta.1"),
+        Ok(Some("0.3.0-beta.1".into()))
+    );
+    // A stable release passes the prereleases before it.
+    assert_eq!(pick("0.3.0", "0.3.0-beta.2"), Ok(Some("0.3.0".into())));
+}
+
+#[test]
+fn beta_passes_over_a_feed_that_fails_or_has_nothing_newer() {
+    let log = Log::default();
+    let beta = || Ok(Some(versioned(&log, "0.3.0-beta.1")));
+    assert_eq!(
+        version_of(newer_update(Err("offline".into()), beta())),
+        Ok(Some("0.3.0-beta.1".into()))
+    );
+    assert_eq!(
+        version_of(newer_update(Ok(None), beta())),
+        Ok(Some("0.3.0-beta.1".into()))
+    );
+    // The Beta feed release does not exist before the first prerelease.
+    assert_eq!(
+        version_of(newer_update(
+            Ok(Some(versioned(&log, "0.2.0"))),
+            Err("404".into())
+        )),
+        Ok(Some("0.2.0".into()))
+    );
+    assert_eq!(
+        version_of(newer_update::<FakeUpdate>(
+            Err("stable".into()),
+            Err("beta".into())
+        )),
+        Err("beta".into())
+    );
+}
+
+#[test]
+fn the_chosen_channel_is_saved_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("userdata").join(UPDATE_CHANNEL_FILE);
+    let first = updates().saved_at(file.clone());
+    assert_eq!(first.state().channel, UpdateChannel::Latest);
+    assert_eq!(
+        first.set_channel(UpdateChannel::Nightly).unwrap().channel,
+        UpdateChannel::Nightly
+    );
+    assert_eq!(
+        updates().saved_at(file).state().channel,
+        UpdateChannel::Nightly
+    );
+}
+
+#[test]
+fn switching_channel_drops_an_update_found_on_the_old_one() {
+    let log = Log::default();
+    let updates = updates();
+    updates.begin_check().unwrap();
+    updates.finish_check(Ok(Some(versioned(&log, "0.2.0"))), "now");
+    assert_eq!(updates.state().status, UpdateStatus::Available);
+    let state = updates.set_channel(UpdateChannel::Nightly).unwrap();
+    assert_eq!(state.status, UpdateStatus::Idle);
+    assert_eq!(state.available_version, None);
+    assert!(updates.begin_download().is_err());
+}
+
+#[test]
+fn the_release_workflow_publishes_the_beta_feed_the_app_reads() {
+    let workflow = include_str!("../../../../.github/workflows/release.yml");
+    assert!(workflow.contains(&format!("BETA_FEED_TAG: {BETA_FEED_TAG}\n")));
+    assert!(beta_feed_url().starts_with(crate::brand::REPOSITORY_URL));
+}

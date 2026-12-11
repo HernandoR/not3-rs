@@ -188,7 +188,16 @@ describe("bounded binary previews", () => {
         await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
-        await userEvent.keyboard("{ArrowDown}{Enter}");
+        // The popup highlights the selected option before it moves focus there; WebKit drops an
+        // ArrowDown sent in between, and Enter then picks the table that is already shown.
+        await expect
+          .element(page.getByRole("option", { name: "sqliteData (1 row)" }))
+          .toHaveFocus();
+        await userEvent.keyboard("{ArrowDown}");
+        await expect
+          .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
+          .toHaveAttribute("data-highlighted");
+        await userEvent.keyboard("{Enter}");
         // Selecting a table re-reads the database; the default 1 s wait is too short on slow CI runners.
         await vi.waitFor(
           () =>
