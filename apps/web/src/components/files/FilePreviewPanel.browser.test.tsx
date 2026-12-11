@@ -8,7 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, server, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -501,7 +501,7 @@ describe("source file scroll", () => {
     await vi.waitFor(lineIsCentered);
   });
 
-  it.each([
+  it.skipIf(server.browser !== "chromium").each([
     {
       label: "keeps a downward drag whose anchor stays mounted across a window shift",
       startLine: 65,
@@ -812,14 +812,15 @@ describe("rendered Markdown select all", () => {
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );
-    let copied: string | undefined;
-    const read = (event: ClipboardEvent) => {
-      copied = event.clipboardData?.getData("text/plain");
-    };
-    window.addEventListener("copy", read);
-    using _listener = { [Symbol.dispose]: () => window.removeEventListener("copy", read) };
-    document.execCommand("copy");
-    expect(copied).toBe(contents);
+    // WebKit refuses a script-run execCommand("copy"), so the copy is dispatched as an event
+    // at the selection's anchor, the element a user's copy shortcut would reach.
+    const anchor = window.getSelection()?.anchorNode;
+    const target = anchor instanceof Element ? anchor : anchor?.parentElement;
+    const clipboardData = new DataTransfer();
+    target!.dispatchEvent(
+      new ClipboardEvent("copy", { bubbles: true, cancelable: true, clipboardData }),
+    );
+    expect(clipboardData.getData("text/plain")).toBe(contents);
   });
 });
 

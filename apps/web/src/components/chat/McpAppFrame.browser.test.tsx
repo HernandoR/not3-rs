@@ -6,6 +6,7 @@ import {
   MCP_APP_DOCUMENT_MESSAGE,
   MCP_APP_DOCUMENT_TIMEOUT_MS,
 } from "@t3tools/shared/mcpApp";
+import { APP_BASE_NAME } from "~/branding";
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
@@ -89,7 +90,8 @@ describe("McpAppFrame", () => {
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
     // The app resizes only after the host's answer reached it, so the bridge works both ways.
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
+    // WebKit normalizes the object form's expected value without Tailwind's preflight, so the string form compares as written.
+    await expect.element(row).toHaveStyle("height: 321px; border-top-width: 0px");
 
     // A tool update hands the row an equal app in a new object, which re-attaches the host.
     await screen.rerender(element());
@@ -122,7 +124,7 @@ describe("McpAppFrame", () => {
     await expect
       .element(
         screen.getByText(
-          "The Demo app needs a newer T3 Code server on this environment. Update the server to use it.",
+          `The Demo app needs a newer ${APP_BASE_NAME} server on this environment. Update the server to use it.`,
         ),
       )
       .toBeInTheDocument();
@@ -152,11 +154,13 @@ describe("McpAppFrame", () => {
     await using screen = await render(renderFrame(true));
     const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
     const row = frame.parentElement!.parentElement!;
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "1px" });
+    // WebKit normalizes the object form's expected value without Tailwind's preflight, so the string form compares as written.
+    await expect.element(row).toHaveStyle("height: 321px; border-top-width: 1px");
     expect(frame.clientHeight).toBe(321);
 
     await screen.rerender(renderFrame(false));
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: "0px" });
+    // WebKit normalizes the object form's expected value without Tailwind's preflight, so the string form compares as written.
+    await expect.element(row).toHaveStyle("height: 321px; border-top-width: 0px");
   });
 
   it("answers an app whose document carries the bootstrap", async () => {

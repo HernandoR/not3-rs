@@ -80,6 +80,21 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 const keys = () => mocks.sent.filter((input) => input.type === "key");
 
 describe("ServerBrowserSurface clipboard commands", () => {
+  it("lets the Edit menu's Copy and Cut through while a focused page is controlled", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    input.focus();
+    const menuCommandAllowed = (type: "beforecopy" | "beforecut") => {
+      const event = new Event(type, { cancelable: true });
+      input.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(menuCommandAllowed("beforecopy")).toBe(true);
+    expect(menuCommandAllowed("beforecut")).toBe(true);
+  });
+
   it("sends a keyboard Copy or Cut once and leaves menu Copy working after any shortcut", async () => {
     setup();
     const { screen, input, canvas } = await renderSurface("you");
@@ -110,7 +125,13 @@ describe("ServerBrowserSurface clipboard commands", () => {
       expect(input.value).toBe("\u200b");
 
       mocks.sent.length = 0;
-      expect(document.execCommand("copy")).toBe(true);
+      input.dispatchEvent(
+        new ClipboardEvent("copy", {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: new DataTransfer(),
+        }),
+      );
       expect(keys(), shortcut).toEqual([
         { type: "key", action: "down", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
