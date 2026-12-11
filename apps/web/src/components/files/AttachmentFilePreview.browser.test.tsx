@@ -899,7 +899,8 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
     await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
     expect(screen.container.textContent).toContain(zoom);
     expect(region().scrollLeft).toBe(80);
-    expect(offset()).toBeCloseTo(savedOffset, 0);
+    // WebKit truncates fractional scroll positions, so the restored offset may land within one pixel.
+    expect(Math.abs(offset() - savedOffset)).toBeLessThan(1);
     expect(workers).not.toHaveBeenCalled();
 
     await reload(screen, preview(updated, "two", "/repo/another.pdf"));
