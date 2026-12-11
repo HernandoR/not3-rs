@@ -4,7 +4,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 // These selectors mirror the rules in `apps/web/src/index.css` and the Tailwind utilities.
 const DRAG = '.drag-region, [class*="[-webkit-app-region:drag]"]'
 const NO_DRAG =
-  'button, input, textarea, select, a, [class*="[-webkit-app-region:no-drag]"]'
+  'button, input, textarea, select, a, [class*="[-webkit-app-region:no-drag]"], ' +
+  '[data-drag-region-clipped-no-drag]'
 
 /** Whether a press on `target` drags the window: the nearest element that sets a region decides. */
 export function startsWindowDrag(target: EventTarget | null): boolean {

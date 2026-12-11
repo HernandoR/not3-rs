@@ -2734,6 +2734,13 @@
     ["host"],
     " a une version que ce client ne prend pas en charge."
   ],
+  "95ba9e73cf67c65e": [
+    "Une autre installation de ",
+    ["brand"],
+    " l’a probablement démarré. Mettez à jour cette installation ou arrêtez son serveur sur ",
+    ["host"],
+    ", puis reconnectez-vous."
+  ],
   "9c707077ee352c90": [
     "Ce client n’est pas pris en charge par ce serveur. Mettez à jour votre app ou utilisez une version compatible pour vous connecter à ",
     ["host"],
@@ -16107,10 +16114,12 @@
     ". Ouvrez un nouveau terminal pour l’utiliser."
   ],
   "0f4950bf5da43e32": ["Installé dans ", ["path"], ", qui n’est pas encore dans votre PATH."],
-  "06d1d1d6663b2bf2": [
+  "74be4a058a227dff": [
     "Installé dans ",
     ["path"],
-    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `t3`."
+    ", qui n’est pas encore dans votre PATH. Ajoutez son dossier à votre PATH pour exécuter `",
+    ["cli"],
+    "`."
   ],
   "9fcba6ab75be131d": "Supprimer",
   "5a7141d30e272792": "Installer",

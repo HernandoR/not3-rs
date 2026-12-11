@@ -2740,6 +2740,13 @@
     ["host"],
     " hat eine Version, die dieser Client nicht unterstützt."
   ],
+  "95ba9e73cf67c65e": [
+    "Wahrscheinlich hat eine andere ",
+    ["brand"],
+    "-Installation ihn gestartet. Aktualisiere diese Installation oder beende ihren Server auf ",
+    ["host"],
+    " und verbinde dich dann erneut."
+  ],
   "9c707077ee352c90": [
     "Dieser Client wird von diesem Server nicht unterstützt. Aktualisiere deine App oder verwende eine kompatible Version, um dich mit ",
     ["host"],
@@ -16074,10 +16081,12 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "06d1d1d6663b2bf2": [
+  "74be4a058a227dff": [
     "Installiert unter ",
     ["path"],
-    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `",
+    ["cli"],
+    "` auszuführen."
   ],
   "9fcba6ab75be131d": "Entfernen",
   "5a7141d30e272792": "Installieren",

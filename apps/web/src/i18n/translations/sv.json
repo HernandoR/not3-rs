@@ -2726,6 +2726,13 @@
     ["host"],
     " har en version som den här klienten inte stöder."
   ],
+  "95ba9e73cf67c65e": [
+    "En annan ",
+    ["brand"],
+    "-installation startade den troligen. Uppdatera den installationen eller stoppa dess server på ",
+    ["host"],
+    " och anslut sedan igen."
+  ],
   "9c707077ee352c90": [
     "Den här klienten stöds inte av servern. Uppdatera appen eller använd en kompatibel version för att ansluta till ",
     ["host"],
@@ -15958,10 +15965,12 @@
     ". Öppna en ny terminal för att använda den."
   ],
   "0f4950bf5da43e32": ["Installerad i ", ["path"], ", som inte finns i din PATH än."],
-  "06d1d1d6663b2bf2": [
+  "74be4a058a227dff": [
     "Installerad i ",
     ["path"],
-    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `",
+    ["cli"],
+    "`."
   ],
   "9fcba6ab75be131d": "Ta bort",
   "5a7141d30e272792": "Installera",
