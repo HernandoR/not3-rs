@@ -846,6 +846,24 @@ export function ServerBrowserSurface(props: {
     sendKeyPress(key, CTRL);
   };
 
+  // WKWebView enables the Edit menu's Copy and Cut from the page's copy-enabled state, which is
+  // false while the sentinel's caret is collapsed. React has no onBeforeCopy, so the native event
+  // is handled here: allowing it turns the menu items on while the user controls the page.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps native beforecopy and beforecut listeners on the textarea in step; React has no event for them
+  useEffect(() => {
+    const textarea = inputRef.current;
+    if (!textarea) return;
+    const allowMenuCommand = (event: Event) => {
+      if (controlRef.current?.controller === "you") event.preventDefault();
+    };
+    textarea.addEventListener("beforecopy", allowMenuCommand);
+    textarea.addEventListener("beforecut", allowMenuCommand);
+    return () => {
+      textarea.removeEventListener("beforecopy", allowMenuCommand);
+      textarea.removeEventListener("beforecut", allowMenuCommand);
+    };
+  }, []);
+
   const handleKey = (action: "down" | "up", event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (controlRef.current?.controller !== "you") return;
     keySentRef.current = false;

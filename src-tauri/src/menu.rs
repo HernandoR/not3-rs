@@ -75,6 +75,8 @@ pub fn application_menu(app: &AppHandle) -> MenuResult<Menu<Wry>> {
         .undo()
         .redo()
         .separator()
+        // On Linux these predefined items send a synthetic key press through libxdo, which the
+        // "linux-libxdo" feature enables. Wayland has no such path, so they do nothing there.
         .cut()
         .copy()
         .paste()

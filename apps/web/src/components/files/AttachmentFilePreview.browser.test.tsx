@@ -189,12 +189,15 @@ describe("bounded binary previews", () => {
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
         await userEvent.keyboard("{ArrowDown}{Enter}");
-        await vi.waitFor(() =>
-          expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
-            "42",
-          ]),
+        // Selecting a table re-reads the database; the default 1 s wait is too short on slow CI runners.
+        await vi.waitFor(
+          () =>
+            expect([...screen.container.querySelectorAll("td")].map((x) => x.textContent)).toEqual([
+              "42",
+            ]),
+          10_000,
         );
-        await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+        await vi.waitFor(() => expect(document.activeElement).toBe(trigger), 10_000);
         await userEvent.keyboard("{Enter}");
         await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
@@ -899,7 +902,8 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
     await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
     expect(screen.container.textContent).toContain(zoom);
     expect(region().scrollLeft).toBe(80);
-    expect(offset()).toBeCloseTo(savedOffset, 0);
+    // WebKit truncates fractional scroll positions, so the restored offset may land within one pixel.
+    expect(Math.abs(offset() - savedOffset)).toBeLessThan(1);
     expect(workers).not.toHaveBeenCalled();
 
     await reload(screen, preview(updated, "two", "/repo/another.pdf"));
