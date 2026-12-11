@@ -19,7 +19,7 @@ cargo_bin="${CARGO_HOME:-$HOME/.cargo}/bin"
 
 apt_packages=(
   build-essential curl ca-certificates xz-utils pkg-config patchelf
-  libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev
+  libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev libxdo-dev
 )
 
 log() { printf '==> %s\n' "$*"; }
