@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { server } from "vite-plus/test/browser";
 import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
 
 async function makeImage(
@@ -29,12 +30,17 @@ async function readPixel(file: Blob, raw = false): Promise<number[]> {
 
 async function expectSameColors(actual: Blob, expected: Blob) {
   expectNear(await readPixel(actual), await readPixel(expected));
-  expectNear(await readPixel(actual, true), await readPixel(expected, true));
+  // WebKit's canvas color conversion loses precision at 8 bits, so raw pixels get a wider margin there.
+  expectNear(
+    await readPixel(actual, true),
+    await readPixel(expected, true),
+    server.browser === "webkit" ? 4 : 2,
+  );
 }
 
-function expectNear(actual: number[], expected: number[]) {
+function expectNear(actual: number[], expected: number[], tolerance = 2) {
   expected.forEach((channel, index) =>
-    expect(Math.abs(actual[index]! - channel)).toBeLessThanOrEqual(2),
+    expect(Math.abs(actual[index]! - channel)).toBeLessThanOrEqual(tolerance),
   );
 }
 
