@@ -3,6 +3,7 @@ import {
   ChevronRightIcon,
   ChevronsLeftRightEllipsisIcon,
   EllipsisIcon,
+  DatabaseIcon,
   KeyRoundIcon,
   PencilIcon,
   PinIcon,
@@ -28,6 +29,7 @@ import { cn } from "../../lib/utils";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
+import { SshDatabaseDirDialog } from "./SshDatabaseDirDialog";
 import {
   ConnectionDiagnosisPanel,
   ConnectionDiagnosisSummary,
@@ -62,7 +64,7 @@ import { environmentCatalog } from "~/connection/catalog";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import { APP_VERSION } from "~/branding";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { updateSshHostKeyPolicy } from "~/connection/onboarding";
+import { updateSshDatabaseDir, updateSshHostKeyPolicy } from "~/connection/onboarding";
 import { serverEnvironment } from "~/state/server";
 import {
   OutdatedServerUpdateAction,
@@ -163,6 +165,7 @@ export function SavedBackendListRow({
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [databaseDirOpen, setDatabaseDirOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
@@ -245,6 +248,12 @@ export function SavedBackendListRow({
     updateSshHostKeyPolicy,
     "Change the SSH host key policy",
   );
+  const sshDatabaseDir =
+    connectionRoutes(environment.entry).flatMap((route) => {
+      const profile = Option.getOrNull(route.profile);
+      return profile?._tag === "SshConnectionProfile" ? [profile.target.databaseDir ?? ""] : [];
+    })[0] ?? null;
+  const setSshDatabaseDir = useAtomCommand(updateSshDatabaseDir, "Change the SSH database folder");
   const subtitleText = [
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
@@ -534,6 +543,12 @@ export function SavedBackendListRow({
               </MenuSubPopup>
             </MenuSub>
           ) : null}
+          {sshDatabaseDir !== null ? (
+            <MenuItem onClick={() => setDatabaseDirOpen(true)}>
+              <DatabaseIcon />
+              {gt`Database folder…`}
+            </MenuItem>
+          ) : null}
           {mcpUrl ? (
             <MenuItem onClick={() => copyMcpUrl(mcpUrl, { url: mcpUrl })}>
               <T>Copy MCP URL</T>
@@ -550,6 +565,16 @@ export function SavedBackendListRow({
           </MenuItem>
         </MenuPopup>
       </Menu>
+      {sshDatabaseDir !== null ? (
+        <SshDatabaseDirDialog
+          open={databaseDirOpen}
+          onOpenChange={setDatabaseDirOpen}
+          databaseDir={sshDatabaseDir}
+          onSave={async (databaseDir) =>
+            (await setSshDatabaseDir({ environmentId, databaseDir }))._tag === "Success"
+          }
+        />
+      ) : null}
       <RenameEnvironmentDialog
         open={renameOpen}
         onOpenChange={setRenameOpen}
