@@ -22631,5 +22631,9 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "d8f200608c6c0290": "Leave empty to keep the databases in the server's data folder. Set a local-disk folder when that folder is on a network file system.",
+  "9abfa5ce9a5b2ab7": "Database folder",
+  "7469c0a6c52dd1c4": "Database folder…",
+  "4ecc4b1f996e9bcc": "The server restarts with the new folder when it next connects."
 }

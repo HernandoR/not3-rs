@@ -23017,5 +23017,9 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "d8f200608c6c0290": "Leer lassen, damit die Datenbanken im Datenordner des Servers bleiben. Legen Sie einen Ordner auf einer lokalen Festplatte fest, wenn sich dieser Ordner auf einem Netzwerkdateisystem befindet.",
+  "9abfa5ce9a5b2ab7": "Datenbankordner",
+  "7469c0a6c52dd1c4": "Datenbankordner…",
+  "4ecc4b1f996e9bcc": "Der Server wird mit dem neuen Ordner neu gestartet, sobald die Verbindung das nächste Mal hergestellt wird."
 }

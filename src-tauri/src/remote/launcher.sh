@@ -10,6 +10,9 @@
 #   NOT3_NEEDS_PAIRING    1 when the app holds no session for this host
 #   NOT3_STOP_ELECTRON    1 when the user agreed to stop Electron Not3's server
 #   NOT3_SHA256           the sha256 a staged binary must have (may be empty)
+#   NOT3_DATABASE_DIR     an absolute folder for Ferrum's SQLite files, such as a local disk when
+#                         the data folder is on a network file system (may be empty: they stay in
+#                         userdata)
 # It prints one JSON object per line, one per step. The last line is the outcome:
 #   unsupported, need-binary, electron-server, cannot-pair, adoptable or ready.
 # A failure exits non-zero with the reason on stderr.
@@ -24,6 +27,9 @@ LOCK_BREAK="$FERRUM_DIR/.launch.lock.break"
 LOG_FILE="$FERRUM_DIR/server.log"
 USERDATA="$NOT3_HOME/userdata"
 RUNTIME_FILE="$USERDATA/server-runtime.json"
+DATABASE_DIR="${NOT3_DATABASE_DIR:-}"
+# Ferrum's default for --database-live-backup-dir when --database-dir is set.
+LIVE_BACKUP="$USERDATA/backups/live/statev2.sqlite"
 BINARY="$VERSIONS_DIR/$NOT3_COMMIT/ferrum"
 LOCK_WAIT_SECONDS="${NOT3_LOCK_WAIT_SECONDS:-300}"
 READY_WAIT_TICKS="${NOT3_READY_WAIT_TICKS:-300}"
@@ -54,6 +60,10 @@ case "$OS/$ARCH" in
     ;;
 esac
 printf '{"step":"probe","arch":"%s"}\n' "$ARCH"
+case "$DATABASE_DIR" in
+  "" | /*) ;;
+  *) fail "The database folder must be an absolute path on the host, not $DATABASE_DIR." ;;
+esac
 
 # 2. Lock: one launch at a time per data folder. A lock whose owner died is taken over under a
 # second lock, so two waiters that both judged it stale cannot remove each other's lock.
@@ -152,6 +162,7 @@ fi
 STARTED_PID="$(cat "$STATE_DIR/pid" 2>/dev/null || true)"
 STARTED_BY="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
 STARTED_COMMIT="$(cat "$STATE_DIR/commit" 2>/dev/null || true)"
+STARTED_DATABASE_DIR="$(cat "$STATE_DIR/database-dir" 2>/dev/null || true)"
 
 # A Ferrum that is migrating holds the home's lock but writes its runtime record only once it
 # answers. One this launcher or another started, still running with no record yet, is a launch in
@@ -208,6 +219,9 @@ if [ -n "$OWNER_PID" ]; then
       stop_server "$OWNER_PID" pairing
     elif [ "$STARTED_COMMIT" != "$NOT3_COMMIT" ]; then
       stop_server "$OWNER_PID" version
+    elif [ "$STARTED_DATABASE_DIR" != "$DATABASE_DIR" ]; then
+      # Ferrum reads --database-dir once, at start; it moves the files there itself.
+      stop_server "$OWNER_PID" database-dir
     else
       prune_versions
       printf '{"step":"ready","kind":"managed","port":%s,"pid":%s,"reused":true}\n' \
@@ -259,8 +273,12 @@ if [ ! -x "$BINARY" ]; then
   printf '{"step":"install","path":"%s"}\n' "$(json_string "$BINARY")"
 fi
 
-# 5. Backup: before the first Ferrum launch on a data folder that already has a database.
+# 5. Backup: before the first Ferrum launch on a data folder that already has a database. With a
+# database folder, the database is there once Ferrum has moved it, and in userdata until then.
 DATABASE="$USERDATA/statev2.sqlite"
+if [ -n "$DATABASE_DIR" ] && [ -f "$DATABASE_DIR/statev2.sqlite" ]; then
+  DATABASE="$DATABASE_DIR/statev2.sqlite"
+fi
 MARKER="$USERDATA/tauri-backup-$NOT3_MIGRATION.done"
 BACKUP=""
 if [ -f "$DATABASE" ] && [ ! -f "$MARKER" ]; then
@@ -310,6 +328,16 @@ if [ "${NOT3_MIGRATE:-0}" = "1" ]; then
     READY_WAIT_TICKS="$MIGRATE_WAIT_TICKS"
   fi
 fi
+# Ferrum copies the database into an empty database folder, from userdata or from its live backup,
+# before it answers. On a network file system that takes far longer than a start.
+if [ -n "$DATABASE_DIR" ] && [ ! -f "$DATABASE_DIR/statev2.sqlite" ] &&
+  { [ -f "$USERDATA/statev2.sqlite" ] || [ -f "$LIVE_BACKUP" ]; }; then
+  READY_WAIT_TICKS="$MIGRATE_WAIT_TICKS"
+fi
+if [ -n "$DATABASE_DIR" ]; then
+  (umask 077 && mkdir -p "$DATABASE_DIR") || fail "Could not create the database folder $DATABASE_DIR."
+  set -- "$@" --database-dir "$DATABASE_DIR"
+fi
 
 # 7. Launch, detached from this session, with the bootstrap JSON on a pipe that closes after it.
 mkdir -p "$STATE_DIR"
@@ -329,6 +357,7 @@ printf '{"host":"127.0.0.1","port":0,"desktopBootstrapToken":"%s"}\n' "$NOT3_BOO
 SERVER_PID="$(cat "$STATE_DIR/pid")"
 printf '%s\n' "$NOT3_LAUNCHER_ID" >"$STATE_DIR/launcher"
 printf '%s\n' "$NOT3_COMMIT" >"$STATE_DIR/commit"
+printf '%s\n' "$DATABASE_DIR" >"$STATE_DIR/database-dir"
 
 # Ferrum publishes its runtime record, with the port it bound, once it answers.
 TICKS=0

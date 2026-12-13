@@ -66,6 +66,14 @@ function sshTarget(target: DesktopSshEnvironmentTarget): SshTarget {
   return { ...target, hostKeyPolicy: target.hostKeyPolicy ?? 'strict' }
 }
 
+/** The shell leaves an unset `databaseDir` out or sends null; the contract only omits it. */
+function desktopSshTarget({
+  databaseDir,
+  ...target
+}: SshTarget): DesktopSshEnvironmentTarget {
+  return databaseDir == null ? target : { ...target, databaseDir }
+}
+
 export type Listen = <T>(
   event: string,
   handler: (payload: T) => void
@@ -424,7 +432,8 @@ export function createDesktopBridge({
       (await unwrap(
         commands.discoverSshHosts()
       )) as readonly DesktopDiscoveredSshHost[],
-    resolveSshHost: alias => unwrap(commands.resolveSshHost(alias)),
+    resolveSshHost: async alias =>
+      desktopSshTarget(await unwrap(commands.resolveSshHost(alias))),
     ensureSshEnvironment: async (target, options) =>
       (await unwrap(
         commands.ensureSshEnvironment(

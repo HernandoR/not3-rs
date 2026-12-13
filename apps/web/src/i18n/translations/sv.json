@@ -22812,5 +22812,9 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "d8f200608c6c0290": "Lämna tomt för att behålla databaserna i serverns datamapp. Ange en mapp på en lokal disk när den mappen ligger på ett nätverksfilsystem.",
+  "9abfa5ce9a5b2ab7": "Databasmapp",
+  "7469c0a6c52dd1c4": "Databasmapp…",
+  "4ecc4b1f996e9bcc": "Servern startas om med den nya mappen nästa gång den ansluter."
 }

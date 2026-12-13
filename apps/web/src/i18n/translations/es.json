@@ -22970,5 +22970,9 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "d8f200608c6c0290": "Déjalo vacío para mantener las bases de datos en la carpeta de datos del servidor. Indica una carpeta de un disco local cuando esa carpeta esté en un sistema de archivos de red.",
+  "9abfa5ce9a5b2ab7": "Carpeta de bases de datos",
+  "7469c0a6c52dd1c4": "Carpeta de bases de datos…",
+  "4ecc4b1f996e9bcc": "El servidor se reinicia con la nueva carpeta la próxima vez que se conecte."
 }
