@@ -98,6 +98,15 @@ impl Home {
             needs_pairing: false,
             stop_electron: false,
             sha256: None,
+            database_dir: None,
+        }
+    }
+
+    /// A request whose database folder is `folder`, quoted as `database_dir_text` would.
+    fn request_with_database_dir(&self, folder: &Path) -> LaunchRequest {
+        LaunchRequest {
+            database_dir: install::database_dir_text(folder.to_str().unwrap()).unwrap(),
+            ..self.request(LAUNCHER, "token")
         }
     }
 
@@ -725,6 +734,7 @@ fn ssh_g_output_yields_the_host_user_port_and_identity_files() {
             username: Some("deploy".to_string()),
             port: Some(2222),
             host_key_policy: HostKeyPolicy::Strict,
+            database_dir: None,
         }
     );
     assert_eq!(
@@ -906,6 +916,7 @@ fn target() -> SshTarget {
         username: Some("deploy".to_string()),
         port: None,
         host_key_policy: HostKeyPolicy::Strict,
+        database_dir: None,
     }
 }
 
@@ -997,6 +1008,157 @@ fn a_changed_host_key_report_yields_the_new_key_the_file_and_the_host() {
 }
 
 #[test]
+fn a_database_folder_is_saved_only_when_set_and_is_not_part_of_the_key() {
+    let saved: SshTarget = serde_json::from_str(
+        r#"{"alias":"pod","hostname":"pod.example","username":null,"port":null}"#,
+    )
+    .unwrap();
+    assert_eq!(saved.database_dir, None);
+    let local: SshTarget = serde_json::from_str(
+        r#"{"alias":"pod","hostname":"pod.example","username":null,"port":null,"databaseDir":"~/.local/state/not3"}"#,
+    )
+    .unwrap();
+    assert_eq!(local.database_dir.as_deref(), Some("~/.local/state/not3"));
+    assert_eq!(local.key(), saved.key());
+    assert_eq!(
+        serde_json::to_value(&local).unwrap()["databaseDir"],
+        "~/.local/state/not3"
+    );
+}
+
+#[test]
+fn a_database_folder_is_quoted_under_the_host_home_or_as_an_absolute_path() {
+    let text = |folder: &str| install::database_dir_text(folder);
+    assert_eq!(text(""), Ok(None));
+    assert_eq!(text("  "), Ok(None));
+    assert_eq!(text("~"), Ok(Some(r#""$HOME""#.to_string())));
+    assert_eq!(
+        text("~/.local/state/not3"),
+        Ok(Some(r#""$HOME"/'.local/state/not3'"#.to_string()))
+    );
+    assert_eq!(
+        text("$HOME/.cache/not3 db"),
+        Ok(Some(r#""$HOME"/'.cache/not3 db'"#.to_string()))
+    );
+    assert_eq!(
+        text("/var/lib/it's $(here)"),
+        Ok(Some(r#"'/var/lib/it'\''s $(here)'"#.to_string()))
+    );
+    assert!(text("relative/db").is_err());
+    assert!(text("~other/db").is_err());
+}
+
+#[test]
+fn a_database_folder_is_created_passed_to_ferrum_and_restarts_a_server_started_with_another() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let local = home.dir.path().join("local disk/not3");
+    let request = home.request_with_database_dir(&local);
+
+    let (first_pid, reused) = home.launch(&request, &[]).ready();
+    assert!(!reused);
+    let arguments = home.arguments();
+    let flag = arguments
+        .iter()
+        .position(|argument| argument == "--database-dir")
+        .expect("--database-dir");
+    assert_eq!(arguments[flag + 1], local.to_str().unwrap());
+    assert_eq!(
+        std::fs::metadata(&local).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+
+    let (pid, reused) = home.launch(&request, &[]).ready();
+    assert_eq!((pid, reused), (first_pid, true));
+
+    let other = home.dir.path().join("other");
+    let moved = home.launch(&home.request_with_database_dir(&other), &[]);
+    assert!(moved.has(|step| matches!(step, Step::Stop { pid, reason } if *pid == first_pid && reason == "database-dir")));
+    let (moved_pid, reused) = moved.ready();
+    assert!(!reused);
+    assert!(home
+        .arguments()
+        .contains(&other.to_str().unwrap().to_string()));
+
+    let back = home.launch(&home.request(LAUNCHER, "token"), &[]);
+    assert!(back.has(|step| matches!(step, Step::Stop { pid, reason } if *pid == moved_pid && reason == "database-dir")));
+    back.ready();
+    assert!(!home.arguments().contains(&"--database-dir".to_string()));
+}
+
+#[test]
+fn a_database_still_in_userdata_waits_as_long_as_a_migration_while_ferrum_moves_it() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    let local = home.dir.path().join("local");
+    // One tick is 0.2 s: one second to answer, or ten while moving; the fake takes two.
+    let slow = [
+        ("NOT3_READY_WAIT_TICKS", "5"),
+        ("NOT3_MIGRATE_WAIT_TICKS", "50"),
+        ("FAKE_FERRUM_DELAY", "2"),
+    ];
+
+    let (pid, _) = home
+        .launch(&home.request_with_database_dir(&local), &slow)
+        .ready();
+
+    // Once the folder holds the database, a start gets the ordinary wait.
+    std::fs::write(local.join("statev2.sqlite"), "db").unwrap();
+    unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+    std::thread::sleep(Duration::from_millis(1500));
+    let second = home.launch(&home.request_with_database_dir(&local), &slow);
+    assert!(!second.success);
+    assert!(
+        second.stderr.contains("did not become ready"),
+        "{}",
+        second.stderr
+    );
+}
+
+#[test]
+fn the_backup_before_a_migration_copies_the_database_from_the_database_folder() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::write(
+        userdata.join("statev2.sqlite.moved-20261213T000000Z"),
+        "old",
+    )
+    .unwrap();
+    let local = home.dir.path().join("local");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("statev2.sqlite"), "live").unwrap();
+    let request = LaunchRequest {
+        migrate: true,
+        ..home.request_with_database_dir(&local)
+    };
+
+    let run = home.launch(&request, &[]);
+    run.ready();
+    let backup = backup_step(&run).expect("a backup step");
+    assert!(backup.starts_with(userdata.join("backups").to_str().unwrap()));
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), "live");
+}
+
+#[test]
+fn a_relative_database_folder_is_refused_on_the_host() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let request = LaunchRequest {
+        database_dir: Some("'relative/db'".to_string()),
+        ..home.request(LAUNCHER, "token")
+    };
+
+    let run = home.launch(&request, &[]);
+    assert!(!run.success);
+    assert!(run.stderr.contains("absolute path"), "{}", run.stderr);
+}
+
+#[test]
 fn a_saved_target_without_a_host_key_policy_is_strict_and_the_policy_is_not_its_key() {
     let saved: SshTarget = serde_json::from_str(
         r#"{"alias":"pod","hostname":"pod.example","username":null,"port":2222}"#,
@@ -1083,6 +1245,7 @@ fn sign_ins(dir: &Path) -> Vec<String> {
 fn asking_target() -> SshTarget {
     SshTarget {
         host_key_policy: HostKeyPolicy::Ask,
+        database_dir: None,
         ..target()
     }
 }
@@ -1187,6 +1350,7 @@ fn exact_match_never_asks_about_a_changed_host_key() {
     let client = host_key_client(dir.path());
     let strict = SshTarget {
         host_key_policy: HostKeyPolicy::Strict,
+        database_dir: None,
         ..target()
     };
 

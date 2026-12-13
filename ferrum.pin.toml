@@ -27,9 +27,17 @@
 #   against upstream's own migrator), after a backup. Without the flag it opens only homes at the
 #   reference's migration (133 at v0.1.15). #11's acceptance of 120 and 121 above 119 is gone,
 #   because the reference now records them.
+# - HernandoR/Ferrum#21: one-click provider updates (server.updateProvider);
+# - HernandoR/Ferrum#22: a started run read back from the database after a restart is cut, not
+#   requeued;
+# - HernandoR/Ferrum#23: statev2 prunes events older than a day and gives freed pages back; the
+#   retired events.jsonl journal is removed a week after its migration;
+# - HernandoR/Ferrum#24: --database-dir keeps statev2.sqlite and ferrum-private.sqlite in their
+#   own folder (a local disk when the home is on a network filesystem), with a live backup to
+#   <state dir>/backups/live every 15 minutes and at shutdown.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "09a31cfba11c8a7a798111c1f3b9c153e8c5328c"
+commit = "381fc0ce4ec4939fdc2c12a0df896bbe5ddb2538"
 contract = "0.1.15"
 database_migration = 133
 

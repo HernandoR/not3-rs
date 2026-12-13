@@ -527,6 +527,7 @@ impl WslBackend {
             needs_pairing: true,
             stop_electron: false,
             sha256: None,
+            database_dir: None,
         };
         let binary_for = |arch: &str| self.artifacts.binary_for(arch, hooks.download);
         let launched = install::launch(

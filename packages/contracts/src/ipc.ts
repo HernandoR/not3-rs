@@ -412,6 +412,12 @@ export const DesktopSshEnvironmentTargetSchema = Schema.Struct({
   username: Schema.NullOr(Schema.String),
   port: Schema.NullOr(Schema.Number),
   hostKeyPolicy: Schema.optionalKey(DesktopSshHostKeyPolicySchema),
+  /**
+   * A folder on the remote host for the server's SQLite files, such as local disk when the home is
+   * on a network file system: `~`, `~/…`, `$HOME/…` or an absolute path. Absent keeps them in the
+   * server's data folder. Not part of the connection key.
+   */
+  databaseDir: Schema.optionalKey(Schema.String),
 });
 export type DesktopSshEnvironmentTarget = typeof DesktopSshEnvironmentTargetSchema.Type;
 

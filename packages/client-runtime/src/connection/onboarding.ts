@@ -69,6 +69,12 @@ export interface SshHostKeyPolicyUpdateInput {
   readonly hostKeyPolicy: DesktopSshHostKeyPolicy;
 }
 
+export interface SshDatabaseDirUpdateInput {
+  readonly environmentId: EnvironmentId;
+  /** Empty or whitespace removes the folder. */
+  readonly databaseDir: string;
+}
+
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
   readonly httpBaseUrl: string;
@@ -95,6 +101,13 @@ export class ConnectionOnboarding extends Context.Service<
     /** Applies to every SSH route of the environment. */
     readonly updateSshHostKeyPolicy: (
       input: SshHostKeyPolicyUpdateInput,
+    ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
+    /**
+     * Applies to every SSH route of the environment. The server only moves its databases when the
+     * launcher next starts it, so saving re-registers the environment, which reconnects it.
+     */
+    readonly updateSshDatabaseDir: (
+      input: SshDatabaseDirUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
     /** Whether `host` answers this device as `environmentId`. Nothing is sent but the question. */
     readonly reaches: (input: {
@@ -287,12 +300,13 @@ const updateBearerConnection = Effect.fn(
 const isSshProfile = Schema.is(SshConnectionProfile);
 const isBearerCredential = Schema.is(BearerConnectionCredential);
 
-const updateSshHostKeyPolicy = Effect.fn(
-  "clientRuntime.connection.onboarding.updateSshHostKeyPolicy",
-)(function* (input: SshHostKeyPolicyUpdateInput) {
+const updateSshTarget = Effect.fn("clientRuntime.connection.onboarding.updateSshTarget")(function* (
+  environmentId: EnvironmentId,
+  change: (target: DesktopSshEnvironmentTarget) => DesktopSshEnvironmentTarget,
+) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
-  const saved = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
+  const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
   // Every route's credential is checked before any is saved, so a missing one changes nothing.
   const registrations: SshConnectionRegistration[] = [];
   for (const route of saved === undefined ? [] : connectionRoutes(saved)) {
@@ -310,10 +324,7 @@ const updateSshHostKeyPolicy = Effect.fn(
     registrations.push(
       new SshConnectionRegistration({
         target: route.target,
-        profile: new SshConnectionProfile({
-          ...profile,
-          target: { ...profile.target, hostKeyPolicy: input.hostKeyPolicy },
-        }),
+        profile: new SshConnectionProfile({ ...profile, target: change(profile.target) }),
         credential,
       }),
     );
@@ -322,6 +333,18 @@ const updateSshHostKeyPolicy = Effect.fn(
     yield* registry.register(registration);
   }
 });
+
+const updateSshHostKeyPolicy = (input: SshHostKeyPolicyUpdateInput) =>
+  updateSshTarget(input.environmentId, (target) => ({
+    ...target,
+    hostKeyPolicy: input.hostKeyPolicy,
+  }));
+
+const updateSshDatabaseDir = (input: SshDatabaseDirUpdateInput) =>
+  updateSshTarget(input.environmentId, ({ databaseDir: _previous, ...target }) => {
+    const databaseDir = input.databaseDir.trim();
+    return databaseDir === "" ? target : { ...target, databaseDir };
+  });
 
 export const prepareBearerConnectionUpdate = Effect.fn(
   "clientRuntime.connection.onboarding.prepareBearerConnectionUpdate",
@@ -484,6 +507,13 @@ export const make = Effect.gen(function* () {
     updateSshHostKeyPolicy: Effect.fnUntraced(
       function* (input) {
         return yield* updateSshHostKeyPolicy(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
+    ),
+    updateSshDatabaseDir: Effect.fnUntraced(
+      function* (input) {
+        return yield* updateSshDatabaseDir(input);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
