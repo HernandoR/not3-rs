@@ -82,6 +82,11 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   `resolve_ssh_host_key_prompt`. On trust it runs `ssh-keygen -f <file> -R <host>` as an argv
   (no shell) and signs in once more with `StrictHostKeyChecking=accept-new`. That retry records
   whatever key the host presents then; it is not pinned to the fingerprint the user saw.
+- A target may also carry `databaseDir`, a folder on the remote host for the server's SQLite files
+  (`~`, `~/…`, `$HOME/…` or an absolute path; absent keeps them in the data folder). It is not part
+  of the connection key. The launcher passes it as `--database-dir`, and restarts a server that
+  was started with another folder. The client saves a change by re-registering the environment,
+  which reconnects it, so the server restarts with the new folder.
 - `launcher.sh` goes to `sh -s` on stdin, so the bootstrap token never shows in a process list.
   It runs under a lock in `~/.not3`, probes `uname`, installs the pinned static musl Ferrum in
   `~/.not3/ferrum/versions/<commit>/` (pushed by the app, checked by sha256), backs up

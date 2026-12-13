@@ -53,6 +53,17 @@ pub struct SshTarget {
     )]
     #[specta(optional)]
     pub host_key_policy: HostKeyPolicy,
+    /// The host folder for Ferrum's SQLite files, such as a local disk when the home is on a
+    /// network file system. Absent keeps them in the data folder. Not part of
+    /// [`SshTarget::key`]: changing it restarts the server on the next connect, on the same
+    /// environment.
+    #[serde(
+        rename = "databaseDir",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[specta(optional)]
+    pub database_dir: Option<String>,
 }
 
 impl SshTarget {
@@ -129,6 +140,7 @@ pub fn parse_ssh_g(alias: &str, stdout: &str) -> ResolvedHost {
             username: non_empty("user"),
             port: non_empty("port").and_then(|port| port.parse().ok()),
             host_key_policy: HostKeyPolicy::Strict,
+            database_dir: None,
         },
         identity_files,
     }
