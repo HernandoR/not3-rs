@@ -27,7 +27,7 @@ function stubHostKeyBridge() {
       for (const listener of listeners) {
         listener({
           requestId,
-          destination: "mewtant",
+          destination: "build",
           keyType: "ED25519",
           fingerprint: FINGERPRINT,
           knownHostsFile: "/Users/me/.ssh/known_hosts",

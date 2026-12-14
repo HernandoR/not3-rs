@@ -1161,16 +1161,16 @@ fn a_relative_database_folder_is_refused_on_the_host() {
 #[test]
 fn a_saved_target_without_a_host_key_policy_is_strict_and_the_policy_is_not_its_key() {
     let saved: SshTarget = serde_json::from_str(
-        r#"{"alias":"mewtant","hostname":"jcssh-hp.mewtant.io","username":null,"port":30096}"#,
+        r#"{"alias":"pod","hostname":"pod.example","username":null,"port":2222}"#,
     )
     .unwrap();
     assert_eq!(saved.host_key_policy, HostKeyPolicy::Strict);
     assert_eq!(
         serde_json::to_value(&saved).unwrap(),
-        serde_json::json!({"alias":"mewtant","hostname":"jcssh-hp.mewtant.io","username":null,"port":30096})
+        serde_json::json!({"alias":"pod","hostname":"pod.example","username":null,"port":2222})
     );
     let ask: SshTarget = serde_json::from_str(
-        r#"{"alias":"mewtant","hostname":"jcssh-hp.mewtant.io","username":null,"port":30096,"hostKeyPolicy":"ask"}"#,
+        r#"{"alias":"pod","hostname":"pod.example","username":null,"port":2222,"hostKeyPolicy":"ask"}"#,
     )
     .unwrap();
     assert_eq!(ask.host_key_policy, HostKeyPolicy::Ask);
