@@ -123,6 +123,7 @@ export function AddEnvironmentDialog({
   const [savedBackendSshPort, setSavedBackendSshPort] = useState("");
   const [savedBackendSshHostKeyPolicy, setSavedBackendSshHostKeyPolicy] =
     useState<DesktopSshHostKeyPolicy>("strict");
+  const [savedBackendSshDatabaseDir, setSavedBackendSshDatabaseDir] = useState("");
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
@@ -166,6 +167,7 @@ export function AddEnvironmentDialog({
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
       setSavedBackendSshHostKeyPolicy("strict");
+      setSavedBackendSshDatabaseDir("");
     }
     onOpenChange(nextOpen);
   };
@@ -174,8 +176,13 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(true);
     onErrorChange(null);
     const expected = routeTarget ?? prefill;
+    const databaseDir = savedBackendSshDatabaseDir.trim();
     const result = await connectSshEnvironment({
-      target: savedBackendSshHostKeyPolicy === "ask" ? { ...target, hostKeyPolicy: "ask" } : target,
+      target: {
+        ...target,
+        ...(savedBackendSshHostKeyPolicy === "ask" ? { hostKeyPolicy: "ask" as const } : {}),
+        ...(databaseDir === "" ? {} : { databaseDir }),
+      },
       label: "",
       ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
     });
@@ -608,6 +615,22 @@ export function AddEnvironmentDialog({
               : gt`A changed host key shows its new fingerprint so you can trust it.`}
           </span>
         </div>
+        <label className="block">
+          <span className="mb-1.5 block text-xs font-medium text-foreground">
+            <T>Database folder</T>
+          </span>
+          <Input
+            value={savedBackendSshDatabaseDir}
+            onChange={(event) => setSavedBackendSshDatabaseDir(event.target.value)}
+            onKeyDown={handleSavedBackendSshFieldKeyDown}
+            placeholder="~/.local/state/not3"
+            disabled={isAddingSavedBackend}
+            spellCheck={false}
+          />
+          <span className="mt-1 block text-2xs text-muted-foreground">
+            {gt`Leave empty to keep the databases in the server's data folder. Set a local-disk folder when that folder is on a network file system.`}
+          </span>
+        </label>
         {error || discoveredSshHostsError ? (
           <Alert variant="error">
             <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>

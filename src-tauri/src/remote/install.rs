@@ -21,6 +21,43 @@ pub struct LaunchRequest {
     pub needs_pairing: bool,
     pub stop_electron: bool,
     pub sha256: Option<String>,
+    /// Shell text for the folder that holds Ferrum's SQLite files, from [`database_dir_text`].
+    /// `None` keeps them in the data folder.
+    pub database_dir: Option<String>,
+}
+
+/// Turns the folder the user typed into shell text for the script: `~`, `~/…` and `$HOME/…` are
+/// under the host's home, anything else must be absolute. Everything but `$HOME` is quoted, so no
+/// other expansion takes place. An empty folder is `None`.
+pub fn database_dir_text(folder: &str) -> Result<Option<String>, String> {
+    let folder = folder.trim();
+    if folder.is_empty() {
+        return Ok(None);
+    }
+    let quoted = crate::utils::sh_quote;
+    let under_home = |rest: &str| {
+        let rest = rest.trim_start_matches('/');
+        if rest.is_empty() {
+            "\"$HOME\"".to_string()
+        } else {
+            format!("\"$HOME\"/{}", quoted(rest))
+        }
+    };
+    if folder == "~" || folder == "$HOME" {
+        return Ok(Some(under_home("")));
+    }
+    if let Some(rest) = folder
+        .strip_prefix("~/")
+        .or_else(|| folder.strip_prefix("$HOME/"))
+    {
+        return Ok(Some(under_home(rest)));
+    }
+    if folder.starts_with('/') {
+        return Ok(Some(quoted(folder)));
+    }
+    Err(format!(
+        "The database folder {folder:?} must be an absolute path, or start with ~/ or $HOME/."
+    ))
 }
 
 impl LaunchRequest {
@@ -31,6 +68,10 @@ impl LaunchRequest {
         let flag = |on: bool| if on { "1" } else { "0" };
         let mut script = String::new();
         script.push_str(&format!("NOT3_HOME={}\n", self.home));
+        script.push_str(&format!(
+            "NOT3_DATABASE_DIR={}\n",
+            self.database_dir.as_deref().unwrap_or_default()
+        ));
         for (name, value) in [
             ("NOT3_COMMIT", quoted(&self.commit)),
             ("NOT3_LAUNCHER_ID", quoted(&self.launcher_id)),

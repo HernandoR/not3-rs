@@ -708,7 +708,14 @@ export type SshTarget = { alias: string; hostname: string; username: string | nu
 /**
  * Not part of [`SshTarget::key`]: changing it keeps the environment and its connection.
  */
-hostKeyPolicy: HostKeyPolicy }
+hostKeyPolicy: HostKeyPolicy; 
+/**
+ * The host folder for Ferrum's SQLite files, such as a local disk when the home is on a
+ * network file system. Absent keeps them in the data folder. Not part of
+ * [`SshTarget::key`]: changing it restarts the server on the next connect, on the same
+ * environment.
+ */
+databaseDir?: string | null }
 export type SystemSettingsPane = "full-disk-access"
 /**
  * The tab actions that take no argument.

@@ -70,6 +70,8 @@ struct Connected {
     bootstrap: SshBootstrap,
     /// The loopback port here that forwards to the server.
     local_port: u16,
+    /// The database folder the launcher started or kept the server with.
+    database_dir: Option<String>,
 }
 
 /// How long a saved forward has to answer before `ensure` signs in again. The UI's own
@@ -130,11 +132,15 @@ impl SshEnvironments {
         issue_pairing: bool,
         hooks: &EnsureHooks<'_>,
     ) -> Result<SshBootstrap, String> {
+        let database_dir =
+            install::database_dir_text(target.database_dir.as_deref().unwrap_or_default())?;
         let (resolved, identity_files) = self.resolve(target)?;
         let slot = self.slot(&resolved.key());
         let mut connected = slot.lock().expect("ssh connection lock");
         if let Some(existing) = connected.as_mut() {
-            if !issue_pairing && existing.session.is_open() {
+            // A new database folder takes a launcher run: it restarts the server with it.
+            if !issue_pairing && existing.session.is_open() && existing.database_dir == database_dir
+            {
                 if ssh::forward_answers(existing.local_port, FORWARD_CHECK_LIMIT) {
                     return Ok(SshBootstrap {
                         target: target_for_ui(&existing.bootstrap.target, target),
@@ -170,7 +176,9 @@ impl SshEnvironments {
             needs_pairing: issue_pairing,
             stop_electron: false,
             sha256: None,
+            database_dir: database_dir.clone(),
         };
+        let request_database_dir = database_dir;
         let binary_for = |arch: &str| self.artifacts.binary_for(arch, hooks.download);
         let launched = install::launch(
             &session,
@@ -200,6 +208,7 @@ impl SshEnvironments {
             session,
             bootstrap,
             local_port,
+            database_dir: request_database_dir,
         });
         Ok(answer)
     }
@@ -229,11 +238,12 @@ impl SshEnvironments {
 }
 
 /// The UI saves the returned target; a port `ssh -G` resolved would pin the alias's current one.
-/// A reused connection may predate a policy change, so the requested policy wins.
+/// A reused connection may predate a policy or database folder change, so the requested ones win.
 fn target_for_ui(resolved: &SshTarget, requested: &SshTarget) -> SshTarget {
     SshTarget {
         port: requested.port,
         host_key_policy: requested.host_key_policy,
+        database_dir: requested.database_dir.clone(),
         ..resolved.clone()
     }
 }
