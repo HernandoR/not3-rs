@@ -1463,3 +1463,39 @@ fn ignores_a_record_naming_a_live_process_that_is_not_ferrum() {
     assert_eq!(plain.ready().0, new_pid);
     assert!(alive(pid));
 }
+
+#[test]
+fn a_forward_answers_only_when_a_reply_comes_back() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    let limit = Duration::from_millis(300);
+
+    // A live server: any HTTP status counts as an answer.
+    let live = TcpListener::bind("127.0.0.1:0").unwrap();
+    let live_port = live.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = live.accept().unwrap();
+        let mut request = [0u8; 256];
+        let _ = stream.read(&mut request);
+        stream
+            .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n")
+            .unwrap();
+    });
+    assert!(ssh::forward_answers(live_port, limit));
+    server.join().unwrap();
+
+    // A dead tunnel: the local listener accepts, but nothing comes back.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    let started = std::time::Instant::now();
+    assert!(!ssh::forward_answers(silent_port, limit));
+    assert!(started.elapsed() < Duration::from_secs(2));
+    drop(silent);
+
+    // A closed forward: nothing listens on the port.
+    let closed_port = {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    assert!(!ssh::forward_answers(closed_port, limit));
+}
