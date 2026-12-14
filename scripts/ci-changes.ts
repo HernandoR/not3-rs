@@ -1,24 +1,6 @@
-// Decides which CI jobs a pull request needs, from the files it changes.
-//
-// Prints, and appends to $GITHUB_OUTPUT when set, one `<job>=true|false` line per job:
-//
-//   js        typecheck and lint (the `js` job in .github/workflows/ci.yml)
-//   packages  the tests of every workspace package except apps/web (`pnpm run test:packages`)
-//   scripts   the tests of scripts/ (`pnpm run test:scripts`)
-//   web       apps/web's unit and WebKit browser tests (`web-tests`, `web-browser-tests-webkit`)
-//   rust      the Ferrum sidecar, fmt, clippy and Rust tests (`rust`)
-//
-// A changed file inside a workspace package marks that package and, through the workspace
-// dependency graph (the `workspace:` entries of each package.json), every package that depends on
-// it, directly or not. apps/web is affected when it or one of its workspace dependencies changed;
-// the Rust shell when packages/tauri-bridge (which src-tauri embeds) or one of its dependencies did.
-//
-// A job is skipped only when every changed file is known not to affect it: an unknown path runs
-// everything. Pushes to main, manual runs, and a pull request whose file list is empty or at
-// GitHub's 3000-file maximum run everything.
-//
-// Usage in CI: node scripts/ci-changes.ts (reads EVENT, PULL_REQUEST and REPOSITORY, and calls
-// `gh api`). Locally: git diff --name-only origin/main... | node scripts/ci-changes.ts --files
+// Maps a PR's changed files and pnpm workspace graph to `<job>=true|false` lines for CI.
+// Unknown paths, non-PR events, and empty or 3000-file PR lists run every job.
+// CI: node scripts/ci-changes.ts | Locally: git diff --name-only origin/main... | node scripts/ci-changes.ts --files
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
