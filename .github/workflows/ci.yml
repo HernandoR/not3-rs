@@ -2,8 +2,9 @@ name: 'CI'
 
 # Code checks run on Linux in parallel jobs: `js` (typecheck, lint, package tests), `web-tests`
 # (apps/web unit tests in shards), `web-browser-tests-webkit` (apps/web browser tests in WebKit)
-# and `rust` (Ferrum sidecar, fmt, clippy, Rust tests). The JS
-# checks do not need the sidecar, so no job waits for another. Platform builds happen only in
+# and `rust` (Ferrum sidecar, fmt, clippy, Rust tests). They wait only for `changes`, which skips
+# the jobs a pull request's changed files cannot affect (scripts/ci-changes.ts). The JS checks do
+# not need the sidecar, so no other job waits for another. Platform builds happen only in
 # release.yml.
 # All runs, fork PRs included, use a GitHub-hosted runner. `just setup` installs the toolchains.
 on:
@@ -22,7 +23,45 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # scripts/ci-changes.ts decides from a pull request's changed files which jobs it needs. A change
+  # inside a workspace package marks that package and every package that depends on it (the
+  # `workspace:` graph of the package.json files), so a change to apps/web alone skips the package
+  # tests and Rust, a change to src-tauri/ alone runs only `rust`, and docs-only changes skip
+  # everything. Shared configs, the lockfile, this workflow and unknown paths run everything, and
+  # so does every push to main. A skipped job counts as passed for required checks.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      js: ${{ steps.jobs.outputs.js }}
+      packages: ${{ steps.jobs.outputs.packages }}
+      scripts: ${{ steps.jobs.outputs.scripts }}
+      web: ${{ steps.jobs.outputs.web }}
+      rust: ${{ steps.jobs.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+
+      - name: Decide which jobs the changed files need
+        id: jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          REPOSITORY: ${{ github.repository }}
+        run: node scripts/ci-changes.ts
+
   js:
+    needs: changes
+    if: needs.changes.outputs.js == 'true' || needs.changes.outputs.packages == 'true' || needs.changes.outputs.scripts == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -35,9 +74,11 @@ jobs:
         run: just setup
 
       - name: Typecheck
+        if: needs.changes.outputs.js == 'true'
         run: pnpm run typecheck
 
       - name: Lint
+        if: needs.changes.outputs.js == 'true'
         run: |
           pnpm run lint
           pnpm run bridge:lint
@@ -55,6 +96,7 @@ jobs:
       # the job and runner; the commit makes each entry unique, and restore-keys picks the newest
       # earlier entry. Restore after `just setup`, because the install writes node_modules.
       - name: Restore Vite Task cache
+        if: needs.changes.outputs.packages == 'true'
         id: vite-task-cache
         uses: actions/cache/restore@v4
         with:
@@ -64,6 +106,7 @@ jobs:
 
       # Every package except apps/web; web-tests runs that one in shards.
       - name: JS tests
+        if: needs.changes.outputs.packages == 'true'
         run: pnpm run test:packages
 
       # Pull requests save too, unlike the Ferrum target cache: the entry is a few MB, a PR's
@@ -71,18 +114,21 @@ jobs:
       # packages saves the most. Vite Task stores only passing runs, so a run whose tests failed
       # still saves the packages that passed.
       - name: Save Vite Task cache
-        if: ${{ !cancelled() && steps.vite-task-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && needs.changes.outputs.packages == 'true' && steps.vite-task-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: node_modules/.vite/task-cache
           key: ${{ steps.vite-task-cache.outputs.cache-primary-key }}
 
       - name: Script tests
+        if: needs.changes.outputs.scripts == 'true'
         run: pnpm run test:scripts
 
   # apps/web's unit tests take as long as all other packages together, so they run in shards on
   # their own runners. `pnpm run test` still runs every package in one command.
   web-tests:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -121,6 +167,8 @@ jobs:
   # apps/web's browser tests in WebKit, the Tauri webview on macOS and Linux. Electron upstream
   # tests only in Chromium, so CSS and DOM behaviour that differs in WebKit is caught here.
   web-browser-tests-webkit:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -144,6 +192,8 @@ jobs:
         run: pnpm run test:browser --retry=2
 
   rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
