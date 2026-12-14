@@ -84,6 +84,10 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         preview::preview_find_in_page,
         preview::preview_clear_data,
         preview::preview_pick_element,
+        preview::preview_shares_loopback,
+        preview::preview_forward_port,
+        preview::preview_stop_port_forward,
+        preview::preview_list_port_forwards,
     ])
 }
 

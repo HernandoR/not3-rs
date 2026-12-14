@@ -1,11 +1,19 @@
 //! The preview group: tabs of the user's own browsing as child webviews of the main window
 //! (`crate::preview`). Agent automation runs on Ferrum's headless Chromium, not here.
 
+use crate::commands::blocking;
+use crate::commands::connection_catalog::{is_loopback_url, ConnectionCatalog};
+use crate::commands::local_environment::LocalEnvironment;
 use crate::preview::webview::AppPreview;
 use crate::preview::{next_zoom_level, Bounds, ClearData, ColorScheme, TabDefaults, ZoomDirection};
-use crate::snapshot::SnapshotState;
+use crate::remote::port_forwards::{
+    DesktopPortForward, PortForwardSink, PortForwards, PORT_FORWARDS_EVENT,
+};
+use crate::remote::SshEnvironments;
+use crate::snapshot::{SnapshotState, MAIN_WEBVIEW};
 use serde::Deserialize;
-use tauri::State;
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
 /// The tab actions that take no argument.
 #[derive(Clone, Copy, Debug, Deserialize, specta::Type)]
@@ -167,4 +175,148 @@ pub async fn preview_pick_element(
     tab_id: String,
 ) -> Result<Option<serde_json::Value>, String> {
     preview.pick_element(&tab_id).await
+}
+
+pub(crate) struct MainWebviewForwards<'a>(pub &'a AppHandle);
+
+impl PortForwardSink for MainWebviewForwards<'_> {
+    fn emit(&self, forwards: Vec<DesktopPortForward>) {
+        let target = EventTarget::webview(MAIN_WEBVIEW);
+        if let Err(error) = self.0.emit_to(target, PORT_FORWARDS_EVENT, forwards) {
+            log::warn!("Could not send {PORT_FORWARDS_EVENT} to the main webview: {error}");
+        }
+    }
+}
+
+async fn fetch_bootstrap_environment_id(http_base_url: &str) -> Option<String> {
+    if !is_loopback_url(http_base_url) {
+        return None;
+    }
+    let url = reqwest::Url::parse(http_base_url)
+        .ok()?
+        .join(".well-known/t3/environment")
+        .ok()?;
+    let client = crate::commands::window::http_client().ok()?;
+    let response = client
+        .get(url)
+        .timeout(std::time::Duration::from_secs(2))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let bytes = response.bytes().await.ok()?;
+    let descriptor: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    descriptor
+        .get("environmentId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+async fn warm_bootstrap_cache(app: &AppHandle, environment_id: &str) {
+    let host_id = app.state::<LocalEnvironment>().host_environment_id();
+    let bootstraps = app
+        .state::<SnapshotState>()
+        .read(|snapshot| snapshot.local_environment_bootstraps.clone());
+    let forwards = app.state::<PortForwards>();
+    if forwards.matches_local_or_cached(environment_id, host_id.as_deref(), &bootstraps) {
+        return;
+    }
+    let uncached = forwards.uncached_bootstrap_urls(&bootstraps, host_id.is_none());
+    for url in uncached {
+        if let Some(id) = fetch_bootstrap_environment_id(&url).await {
+            forwards.cache_bootstrap_environment_id(&url, &id);
+        }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_shares_loopback(
+    app: AppHandle,
+    environment_id: String,
+) -> Result<bool, String> {
+    warm_bootstrap_cache(&app, &environment_id).await;
+    blocking(move || {
+        let host_id = app.state::<LocalEnvironment>().host_environment_id();
+        let bootstraps = app
+            .state::<SnapshotState>()
+            .read(|snapshot| snapshot.local_environment_bootstraps.clone());
+        let catalog = app.state::<Arc<ConnectionCatalog>>();
+        let ssh = app.state::<SshEnvironments>();
+        app.state::<PortForwards>().shares_loopback(
+            &environment_id,
+            crate::remote::port_forwards::ForwardContext {
+                host_environment_id: host_id.as_deref(),
+                bootstraps: &bootstraps,
+                ssh: &ssh,
+                catalog: &catalog,
+            },
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_forward_port(
+    app: AppHandle,
+    environment_id: String,
+    remote_port: u16,
+) -> Result<DesktopPortForward, String> {
+    if remote_port == 0 {
+        return Err("Remote port must be between 1 and 65535.".to_string());
+    }
+    warm_bootstrap_cache(&app, &environment_id).await;
+    blocking(move || {
+        let host_id = app.state::<LocalEnvironment>().host_environment_id();
+        let bootstraps = app
+            .state::<SnapshotState>()
+            .read(|snapshot| snapshot.local_environment_bootstraps.clone());
+        let catalog = app.state::<Arc<ConnectionCatalog>>();
+        let ssh = app.state::<SshEnvironments>();
+        app.state::<PortForwards>().forward_port(
+            &environment_id,
+            remote_port,
+            crate::remote::port_forwards::ForwardContext {
+                host_environment_id: host_id.as_deref(),
+                bootstraps: &bootstraps,
+                ssh: &ssh,
+                catalog: &catalog,
+            },
+            &MainWebviewForwards(&app),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_stop_port_forward(
+    app: AppHandle,
+    environment_id: String,
+    remote_port: u16,
+) -> Result<(), String> {
+    blocking(move || {
+        app.state::<PortForwards>().stop_port_forward(
+            &environment_id,
+            remote_port,
+            &MainWebviewForwards(&app),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_list_port_forwards(app: AppHandle) -> Result<Vec<DesktopPortForward>, String> {
+    blocking(move || {
+        Ok(app
+            .state::<PortForwards>()
+            .list_port_forwards(Some(&MainWebviewForwards(&app))))
+    })
+    .await
 }

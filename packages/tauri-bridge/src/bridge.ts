@@ -9,6 +9,7 @@ import type {
   DesktopEnvironmentBootstrap,
   DesktopLocalServerState,
   DesktopMediaRead,
+  DesktopPortForward,
   DesktopPreviewBridge,
   DesktopPreviewWebviewConfig,
   DesktopSshEnvironmentBootstrap,
@@ -259,11 +260,18 @@ export function createPreviewBridge(listen: Listen): DesktopPreviewBridge {
     getPreviewConfig: () => Promise.resolve(PREVIEW_WEBVIEW_CONFIG),
     onTunnelAccessRequest: onObject(BRIDGE_EVENTS.previewTunnelAccessRequest),
     resolveTunnelAccess: nothing,
-    forwardPort: unsupported('Port forwarding'),
-    stopPortForward: nothing,
-    listPortForwards: () => Promise.resolve([]),
-    // A rejection leaves the environment's locality unknown, so the UI offers no forward.
-    sharesLoopback: unsupported('Port forwarding'),
+    forwardPort: async (environmentId, remotePort) =>
+      (await unwrap(
+        commands.previewForwardPort(environmentId, remotePort)
+      )) as DesktopPortForward,
+    stopPortForward: (environmentId, remotePort) =>
+      done(commands.previewStopPortForward(environmentId, remotePort)),
+    listPortForwards: async () =>
+      (await unwrap(
+        commands.previewListPortForwards()
+      )) as DesktopPortForward[],
+    sharesLoopback: environmentId =>
+      unwrap(commands.previewSharesLoopback(environmentId)),
     onPortForwards: listener =>
       listen(BRIDGE_EVENTS.previewPortForwards, forwards => {
         if (Array.isArray(forwards)) listener(forwards)

@@ -3,6 +3,7 @@
 //! the forward before it opens its own connection.
 
 use crate::commands::blocking;
+use crate::remote::port_forwards::PortForwards;
 use crate::remote::ssh::{DiscoveredHost, HostKeyTrustRequest, PasswordRequest, SshTarget};
 use crate::remote::{EnsureHooks, SshBootstrap, SshEnvironments};
 use serde::Serialize;
@@ -225,7 +226,7 @@ pub async fn ensure_ssh_environment(
         let trust_host_key = |request| ask_trust_host_key(&app, request);
         let confirm = |host: &str| confirm_stop_electron(&app, host);
         let backup = |host: &str, path: &str| tell_backup(&app, host, path);
-        app.state::<SshEnvironments>().ensure(
+        let outcome = app.state::<SshEnvironments>().ensure_session(
             &target,
             issue_pairing_token,
             &EnsureHooks {
@@ -235,7 +236,20 @@ pub async fn ensure_ssh_environment(
                 download: &crate::remote::artifacts::http_download,
                 backup_taken: &backup,
             },
-        )
+        );
+        let replaced = match &outcome {
+            Ok((_, replaced)) | Err((_, replaced)) => replaced.clone(),
+        };
+        if let Some(replaced) = replaced {
+            app.state::<PortForwards>().stop_for_ssh(
+                &replaced.ssh_key,
+                replaced.environment_id.as_deref(),
+                &crate::commands::preview::MainWebviewForwards(&app),
+            );
+        }
+        outcome
+            .map(|(bootstrap, _)| bootstrap)
+            .map_err(|(error, _)| error)
     })
     .await
 }
@@ -243,7 +257,16 @@ pub async fn ensure_ssh_environment(
 #[tauri::command]
 #[specta::specta]
 pub async fn disconnect_ssh_environment(app: AppHandle, target: SshTarget) -> Result<(), String> {
-    blocking(move || app.state::<SshEnvironments>().disconnect(&target)).await
+    blocking(move || {
+        let disconnected = app.state::<SshEnvironments>().disconnect_session(&target)?;
+        app.state::<PortForwards>().stop_for_ssh(
+            &disconnected.ssh_key,
+            disconnected.environment_id.as_deref(),
+            &crate::commands::preview::MainWebviewForwards(&app),
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -315,15 +338,25 @@ async fn forwarded(
 #[tauri::command]
 #[specta::specta]
 pub async fn fetch_ssh_environment_descriptor(
+    environments: State<'_, SshEnvironments>,
     http_base_url: String,
 ) -> Result<serde_json::Value, String> {
-    forwarded(
+    let descriptor = forwarded(
         "fetch-environment-descriptor",
         |client, url| client.get(url),
         &http_base_url,
         ".well-known/t3/environment",
     )
-    .await
+    .await?;
+    if let Some(environment_id) = descriptor
+        .get("environmentId")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        environments.record_environment_id(&http_base_url, environment_id);
+    }
+    Ok(descriptor)
 }
 
 #[tauri::command]
