@@ -19,6 +19,7 @@ use ssh::{HostKeyPrompt, Prompt, Session, SshClient, SshTarget};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// This install's id, which the launcher records beside each server it starts. It has to
 /// outlive restarts and updates, so it is kept in `tauri-ssh-launcher-id`.
@@ -67,7 +68,13 @@ pub struct EnsureHooks<'a> {
 struct Connected {
     session: Session,
     bootstrap: SshBootstrap,
+    /// The loopback port here that forwards to the server.
+    local_port: u16,
 }
+
+/// How long a saved forward has to answer before `ensure` signs in again. The UI's own
+/// request through a dead forward waits 10 s, then retries with a growing delay.
+const FORWARD_CHECK_LIMIT: Duration = Duration::from_millis(2_500);
 
 /// The SSH environments this app is connected to, one session and forward per host.
 pub struct SshEnvironments {
@@ -128,10 +135,17 @@ impl SshEnvironments {
         let mut connected = slot.lock().expect("ssh connection lock");
         if let Some(existing) = connected.as_mut() {
             if !issue_pairing && existing.session.is_open() {
-                return Ok(SshBootstrap {
-                    target: target_for_ui(&existing.bootstrap.target, target),
-                    ..existing.bootstrap.clone()
-                });
+                if ssh::forward_answers(existing.local_port, FORWARD_CHECK_LIMIT) {
+                    return Ok(SshBootstrap {
+                        target: target_for_ui(&existing.bootstrap.target, target),
+                        ..existing.bootstrap.clone()
+                    });
+                }
+                // The ssh process runs, but its connection died (sleep, a network change).
+                log::warn!(
+                    "The SSH forward to {} stopped answering; signing in again.",
+                    existing.session.host()
+                );
             }
         }
         let secret = connected
@@ -182,7 +196,11 @@ impl SshEnvironments {
             target: target_for_ui(&bootstrap.target, target),
             ..bootstrap.clone()
         };
-        *connected = Some(Connected { session, bootstrap });
+        *connected = Some(Connected {
+            session,
+            bootstrap,
+            local_port,
+        });
         Ok(answer)
     }
 
