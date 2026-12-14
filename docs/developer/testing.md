@@ -38,6 +38,27 @@ passing run, it replays that run's output instead of running the tests:
 - CI keeps the same directory in the GitHub Actions cache (`.github/workflows/ci.yml`), so a
   push reruns only the packages whose inputs changed.
 
+### CI Job Selection
+
+Before any other job, CI's `changes` job runs `scripts/ci-changes.ts` on the pull request's
+changed files and skips the jobs they cannot affect. A file inside a workspace package marks
+that package and every package that depends on it, following the `workspace:` entries of the
+`package.json` files (like grimp's import graph for Python). So:
+
+- `apps/web/` alone: typecheck, lint and the web tests; no package tests, no Rust.
+- `src-tauri/` alone: only the `rust` job.
+- `packages/tauri-bridge/` or a package it depends on (`contracts`, `shared`): everything.
+- `docs/` or top-level Markdown alone: nothing.
+
+The lockfile, `package.json`, `vite.config.ts`, the shared tsconfigs, `ci.yml`, the script
+itself and any path it does not know run every job, and so does every push to main. When you
+add a top-level file or directory that only some jobs read, add it to `ONLY` in the script
+(and a case to `scripts/ci-changes.test.ts`). To preview a branch:
+
+```bash
+git diff --name-only origin/main... | node scripts/ci-changes.ts --files
+```
+
 ## TypeScript Testing
 
 Uses **Vitest** + **@testing-library/react**. Configuration in `vitest.config.ts`.
