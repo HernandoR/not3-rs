@@ -35,9 +35,16 @@
 # - HernandoR/Ferrum#24: --database-dir keeps statev2.sqlite and ferrum-private.sqlite in their
 #   own folder (a local disk when the home is on a network filesystem), with a live backup to
 #   <state dir>/backups/live every 15 minutes and at shutdown.
+# - HernandoR/Ferrum#25: with idleCompaction "beforeCacheExpires", an idle Claude thread over
+#   200,000 tokens is compacted 2 minutes before its prompt cache expires, and idle compaction
+#   messages keep their idleCompaction field (also offered upstream as ttulttul/Ferrum#507);
+# - HernandoR/Ferrum#26: in-app sign-in, sign-out and status for Claude Code
+#   (`claude auth login`) and Codex (`codex app-server` account login) through provider.auth.*;
+#   the workers control plane reports canAuthenticate false (also offered upstream as
+#   ttulttul/Ferrum#508).
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "381fc0ce4ec4939fdc2c12a0df896bbe5ddb2538"
+commit = "7ce0a2257a3189e4b86e2ca806e6c18eb52078dd"
 contract = "0.1.15"
 database_migration = 133
 
