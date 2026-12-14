@@ -122,13 +122,21 @@ function encodeBase64(data: Uint8Array): string {
   return btoa(binary)
 }
 
-function decodeMedia(read: MediaRead): DesktopMediaRead {
-  const binary = atob(read.dataBase64)
+function decodeBase64(encoded: string): Uint8Array {
+  const binary = atob(encoded)
   const data = new Uint8Array(binary.length)
   for (let index = 0; index < binary.length; index++) {
     data[index] = binary.charCodeAt(index)
   }
-  return { status: read.status, mimeType: read.mimeType, data }
+  return data
+}
+
+function decodeMedia(read: MediaRead): DesktopMediaRead {
+  return {
+    status: read.status,
+    mimeType: read.mimeType,
+    data: decodeBase64(read.dataBase64),
+  }
 }
 
 /** The shell leaves out an absent field rather than sending null. */
@@ -290,19 +298,26 @@ export function createPreviewBridge(listen: Listen): DesktopPreviewBridge {
       )) as PreviewAnnotationSubmissionResult | null,
     cancelPickElement: action('cancelPick'),
     captureScreenshot: () => Promise.resolve(unavailableCapture('screenshot')),
-    revealArtifact: unsupported('Preview captures'),
-    copyArtifactToClipboard: unsupported('Preview captures'),
-    readArtifact: unsupported('Preview captures'),
+    revealArtifact: path => done(commands.previewRevealArtifact(path)),
+    copyArtifactToClipboard: path =>
+      done(commands.previewCopyArtifactToClipboard(path)),
+    readArtifact: async (artifactId, maxBytes) =>
+      decodeBase64(
+        await unwrap(commands.previewReadArtifact(artifactId, maxBytes))
+      ),
     pictureInPicture: {
-      open: unsupported('Popping out a preview'),
-      close: nothing,
+      open: tabId => done(commands.previewPictureInPictureOpen(tabId)),
+      close: tabId => done(commands.previewPictureInPictureClose(tabId)),
     },
     recording: {
       onInput: onObject(BRIDGE_EVENTS.previewRecordingInput),
       startScreencast: () =>
         Promise.resolve(unavailableCapture('recording-start')),
       stopScreencast: nothing,
-      save: unsupported('Preview recordings'),
+      save: (tabId, mimeType, data) =>
+        unwrap(
+          commands.previewRecordingSave(tabId, mimeType, encodeBase64(data))
+        ),
     },
     onStateChange: onTabPayload(BRIDGE_EVENTS.previewStateChange, 'state'),
     onPointerEvent: onObject(BRIDGE_EVENTS.previewPointerEvent),

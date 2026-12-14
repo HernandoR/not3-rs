@@ -210,4 +210,86 @@ describe('createPreviewBridge', () => {
 
     expect(delivered).toEqual([snapshot])
   })
+
+  it('wires revealArtifact, copyArtifactToClipboard, and readArtifact through commands', async () => {
+    const encoded = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47))
+    const calls = recordCalls(command =>
+      command === 'preview_read_artifact' ? encoded : null
+    )
+    const preview = createPreviewBridge(silent)
+
+    await preview.revealArtifact('/tmp/preview-artifacts/shot.png')
+    await preview.copyArtifactToClipboard('/tmp/preview-artifacts/shot.png')
+    const bytes = await preview.readArtifact('shot', 1024)
+
+    expect(Array.from(bytes)).toEqual([0x89, 0x50, 0x4e, 0x47])
+    expect(calls).toEqual([
+      ['preview_reveal_artifact', { path: '/tmp/preview-artifacts/shot.png' }],
+      [
+        'preview_copy_artifact_to_clipboard',
+        { path: '/tmp/preview-artifacts/shot.png' },
+      ],
+      ['preview_read_artifact', { artifactId: 'shot', maxBytes: 1024 }],
+    ])
+  })
+
+  it('encodes recording bytes as base64 in recording.save', async () => {
+    const artifact = {
+      id: 'browser-recording-123',
+      tabId: 'tab-a',
+      path: '/tmp/preview-artifacts/browser-recording-123.webm',
+      mimeType: 'video/webm',
+      sizeBytes: 4,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    const calls = recordCalls(() => artifact)
+    const preview = createPreviewBridge(silent)
+    const payload = new Uint8Array([1, 2, 3, 255])
+
+    const saved = await preview.recording.save('tab-a', 'video/webm', payload)
+
+    expect(saved).toEqual(artifact)
+    expect(calls).toEqual([
+      [
+        'preview_recording_save',
+        {
+          tabId: 'tab-a',
+          mimeType: 'video/webm',
+          dataBase64: btoa(String.fromCharCode(1, 2, 3, 255)),
+        },
+      ],
+    ])
+  })
+
+  it('forwards pictureInPicture.open and close commands and pointer events', async () => {
+    const calls = recordCalls()
+    const handlers = new Map<string, (payload: unknown) => void>()
+    const listen: Listen = (event, handler) => {
+      handlers.set(event, handler as (payload: unknown) => void)
+      return () => handlers.delete(event)
+    }
+    const preview = createPreviewBridge(listen)
+
+    await preview.pictureInPicture.open('tab-a')
+    await preview.pictureInPicture.close('tab-a')
+    expect(calls).toEqual([
+      ['preview_picture_in_picture_open', { tabId: 'tab-a' }],
+      ['preview_picture_in_picture_close', { tabId: 'tab-a' }],
+    ])
+
+    const pointerEvents: unknown[] = []
+    preview.onPointerEvent(event => pointerEvents.push(event))
+    const event = {
+      tabId: 'tab-a',
+      phase: 'click' as const,
+      x: 120,
+      y: 240,
+      sequence: 1,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    handlers.get(BRIDGE_EVENTS.previewPointerEvent)?.('ignored')
+    handlers.get(BRIDGE_EVENTS.previewPointerEvent)?.(event)
+
+    expect(pointerEvents).toEqual([event])
+  })
 })

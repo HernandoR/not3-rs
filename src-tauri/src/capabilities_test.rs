@@ -33,7 +33,17 @@ fn capability_files() -> Vec<(String, Value)> {
 
 /// A label pattern can grant a preview webview only by globbing or by naming one.
 fn could_match_preview_label(pattern: &str) -> bool {
-    pattern.contains(['*', '?', '[']) || pattern.starts_with("preview-")
+    pattern.contains(['*', '?', '['])
+        || pattern.starts_with("preview-")
+        || pattern.ends_with("-pip")
+}
+
+#[test]
+fn preview_label_matcher_catches_pip_windows() {
+    assert!(could_match_preview_label("preview-1"));
+    assert!(could_match_preview_label("preview-1-pip"));
+    assert!(could_match_preview_label("*-pip"));
+    assert!(!could_match_preview_label("main"));
 }
 
 #[test]

@@ -178,10 +178,17 @@ Preview pages are untrusted. The shell keeps them away from the app:
   URLs. `file:`, `smb:`, custom schemes and the like are blocked.
 - **No windows.** `window.open` and `target=_blank` never make a window: a web URL becomes a new
   preview tab through `onOpenLink`, and anything else is dropped.
-- **Pick channel.** The page posts one message to `not3-preview://localhost/pick`
-  (`http://not3-preview.localhost/pick` on Windows). The handler answers only a `preview-<n>`
-  webview whose tab has a pending `pickElement`, refuses unknown fields and oversized values,
-  and builds the annotation from the URL and title the shell loaded, not from the page.
+- **Pick and pointer channel.** The page posts messages to `not3-preview://localhost/pick`
+  (`http://not3-preview.localhost/pick` on Windows). Pick replies answer only a `preview-<n>`
+  webview whose tab has a pending `pickElement`, refuse unknown fields and oversized values,
+  and build the annotation from the URL and title the shell loaded, not from the page. Passive
+  `mousemove` and `click` pointer coordinates are accepted from an active `preview-<n>` or
+  `preview-<n>-pip` surface, validated as finite coordinates, and forwarded to the UI via
+  `preview-pointer-event`.
+- **Picture-in-picture.** Opening Picture-in-Picture hides the inline child webview and creates
+  an always-on-top `preview-<n>-pip` window with the exact same restrictions (http(s) navigation
+  only, no bridge script, no capabilities, `only_main_webview` rejects all commands, and the same
+  preview or ephemeral incognito store).
 - **Separate data.** Preview cookies and storage live in their own store (a `preview-browser`
   folder under the app's local data directory; a `WKWebsiteDataStore` identifier on macOS),
   apart from the main UI's. The incognito profile uses an ephemeral store.
@@ -207,8 +214,7 @@ the system webview allows; whether to close the capture gaps through Ferrum is a
 | Annotation theme, send state, voice | Drive the overlay | Accepted and ignored |
 | Preview tunnel and port forwards | Reach any remote environment's localhost via preview SOCKS5 proxy and WebSocket tunnel | No in-app preview tunnel (`onTunnelAccessRequest` / `resolveTunnelAccess`); port forwarding (`forwardPort`, `stopPortForward`, `listPortForwards`, `sharesLoopback`, `onPortForwards`) forwards SSH environments via `ssh -N -L` and reports locality from host/WSL/SSH/catalog state (non-SSH remote environments have no tunnel forwarding) |
 | Cookie import | Imports cookies from an installed browser | Lists no source; `importBrowserCookies` is refused |
-| Screenshots, recording, picture-in-picture, artifact actions | Captured from the webview | Capture reports `capture-unavailable`; the other actions are refused. The UI still shows these controls |
-| `onPointerEvent` | Pointer input from the page | Not sent |
+| Screenshots and screencast capture | Captured from the webview | Capture (`captureScreenshot`, `recording.startScreencast`) reports `capture-unavailable`; the UI still shows capture controls. Artifact actions (`recording.save`, `readArtifact`, `revealArtifact`, `copyArtifactToClipboard`), `pictureInPicture`, and `onPointerEvent` are implemented |
 
 Tauri's window-state plugin saves the main window as it closes; while a preview webview is
 attached, `main` is no longer a single-webview window, so that last save is skipped and the
@@ -237,12 +243,12 @@ state saved before it is kept.
 ## Summary
 
 - Implemented: synchronous, from the bridge snapshot: 16
-- Implemented in the webview, no command: 15
-- Implemented: Rust command: 80
-- Implemented: event the shell emits: 13
-- Subscribes; the shell does not emit this event yet: 7
+- Implemented in the webview, no command: 14
+- Implemented: Rust command: 86
+- Implemented: event the shell emits: 14
+- Subscribes; the shell does not emit this event yet: 6
 - Reports unavailable (not in v1): 19
-- Refused: rejects with a message the UI shows: 6
+- Refused: rejects with a message the UI shows: 1
 - Not implemented: rejects with `BridgeMethodNotImplementedError`: 0
 
 ## Methods
@@ -363,20 +369,20 @@ methods this shell adds to the contract: the local server state behind the block
 | `preview.pickElement` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.cancelPickElement` | preview | Implemented: Rust command |
 | `preview.captureScreenshot` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
-| `preview.revealArtifact` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
-| `preview.copyArtifactToClipboard` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
-| `preview.readArtifact` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
-| `preview.pictureInPicture.open` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
-| `preview.pictureInPicture.close` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.revealArtifact` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.copyArtifactToClipboard` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.readArtifact` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.pictureInPicture.open` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.pictureInPicture.close` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.recording.startScreencast` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
 | `preview.recording.stopScreencast` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
-| `preview.recording.save` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.recording.save` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.onTunnelAccessRequest` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
 | `preview.onPortForwards` | preview | Implemented: event the shell emits; partial parity, see [Preview browser](#preview-browser) |
 | `preview.annotationVoice.onEvent` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
 | `preview.recording.onInput` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
 | `preview.onStateChange` | preview | Implemented: event the shell emits; partial parity, see [Preview browser](#preview-browser) |
-| `preview.onPointerEvent` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onPointerEvent` | preview | Implemented: event the shell emits; partial parity, see [Preview browser](#preview-browser) |
 | `preview.onOpenLink` | preview | Implemented: event the shell emits |
 | `preview.onFindResult` | preview | Implemented: event the shell emits |
 | `requestSnapShotPermissions` | snapShot | Reports unavailable (not in v1) |
