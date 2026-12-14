@@ -28,6 +28,37 @@
     }).catch(() => {})
   }
 
+  let lastPointerMoveAt = 0
+  addEventListener(
+    'mousemove',
+    event => {
+      if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return
+      const now = Date.now()
+      if (now - lastPointerMoveAt < 50) return
+      lastPointerMoveAt = now
+      post({
+        type: 'pointer',
+        phase: 'move',
+        x: event.clientX,
+        y: event.clientY,
+      })
+    },
+    { capture: true, passive: true }
+  )
+  addEventListener(
+    'click',
+    event => {
+      if (!Number.isFinite(event.clientX) || !Number.isFinite(event.clientY)) return
+      post({
+        type: 'pointer',
+        phase: 'click',
+        x: event.clientX,
+        y: event.clientY,
+      })
+    },
+    { capture: true, passive: true }
+  )
+
   const selectorOf = element => {
     const parts = []
     for (let node = element; node && node.nodeType === 1 && parts.length < 6; ) {

@@ -559,6 +559,54 @@ async previewPickElement(tabId: string) : Promise<Result<JsonValue | null, strin
     else return { status: "error", error: e  as any };
 }
 },
+async previewRevealArtifact(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_reveal_artifact", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewCopyArtifactToClipboard(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_copy_artifact_to_clipboard", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewReadArtifact(artifactId: string, maxBytes: number) : Promise<Result<string, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_read_artifact", { artifactId, maxBytes }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewRecordingSave(tabId: string, mimeType: string, dataBase64: string) : Promise<Result<PreviewRecordingArtifact, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_recording_save", { tabId, mimeType, dataBase64 }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewPictureInPictureOpen(tabId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_picture_in_picture_open", { tabId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewPictureInPictureClose(tabId: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_picture_in_picture_close", { tabId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async previewSharesLoopback(environmentId: string) : Promise<Result<boolean, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("preview_shares_loopback", { environmentId }) };
@@ -717,6 +765,10 @@ export type PreflightOutcome =
  * Only the V1 `state.sqlite` exists, which Ferrum does not import.
  */
 { kind: "v1Only" } | { kind: "backupFailed"; error: string }
+/**
+ * `DesktopPreviewRecordingArtifact` in `packages/contracts/src/ipc.ts`.
+ */
+export type PreviewRecordingArtifact = { id: string; tabId: string; path: string; mimeType: string; sizeBytes: number; createdAt: string }
 export type ProviderKind = "core" | "private-network"
 export type Reachability = "loopback" | "lan" | "private-network"
 export type RuntimeArch = "arm64" | "x64" | "other"

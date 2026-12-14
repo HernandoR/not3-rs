@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 #[derive(Default)]
 struct FakeHost {
     webviews: StdMutex<BTreeMap<String, Option<Bounds>>>,
+    pip_windows: StdMutex<BTreeMap<String, PipOptions>>,
+    navigated: StdMutex<Vec<(String, Url)>>,
     scripts: StdMutex<Vec<(String, String)>>,
     events: StdMutex<Vec<(String, serde_json::Value)>>,
 }
@@ -17,6 +19,25 @@ impl FakeHost {
 
     fn bounds(&self, label: &str) -> Option<Bounds> {
         self.webviews.lock().unwrap().get(label).cloned().flatten()
+    }
+
+    fn has_pip(&self, label: &str) -> bool {
+        self.pip_windows
+            .lock()
+            .unwrap()
+            .contains_key(&pip_label(label))
+    }
+
+    fn pip_options(&self, label: &str) -> Option<PipOptions> {
+        self.pip_windows
+            .lock()
+            .unwrap()
+            .get(&pip_label(label))
+            .cloned()
+    }
+
+    fn navigated(&self) -> Vec<(String, Url)> {
+        self.navigated.lock().unwrap().clone()
     }
 
     fn events(&self, name: &str) -> Vec<serde_json::Value> {
@@ -51,7 +72,23 @@ impl Host for FakeHost {
         Ok(())
     }
 
-    fn navigate(&self, _label: &str, _url: Url) -> Result<(), String> {
+    fn open_pip(&self, label: &str, options: PipOptions) -> Result<(), String> {
+        self.pip_windows
+            .lock()
+            .unwrap()
+            .insert(pip_label(label), options);
+        Ok(())
+    }
+
+    fn close_pip(&self, label: &str) {
+        self.pip_windows.lock().unwrap().remove(&pip_label(label));
+    }
+
+    fn navigate(&self, label: &str, url: Url) -> Result<(), String> {
+        self.navigated
+            .lock()
+            .unwrap()
+            .push((label.to_string(), url));
         Ok(())
     }
 
@@ -475,6 +512,197 @@ fn a_page_sent_cancel_resolves_the_pending_pick_to_nothing() {
     );
 }
 
+#[test]
+fn pointer_events_emit_without_pending_pick_and_increment_sequence() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+
+    assert_eq!(
+        scheme::receive(
+            &preview,
+            &label,
+            "POST",
+            "/pick",
+            br#"{"type":"pointer","phase":"move","x":12.5,"y":34.25}"#
+        ),
+        PickStatus::Accepted
+    );
+    assert_eq!(
+        scheme::receive(
+            &preview,
+            &label,
+            "POST",
+            "/pick",
+            br#"{"type":"pointer","phase":"click","x":100,"y":200}"#
+        ),
+        PickStatus::Accepted
+    );
+
+    let events = preview.host().events(POINTER_EVENT);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["tabId"], "tab-a");
+    assert_eq!(events[0]["phase"], "move");
+    assert_eq!(events[0]["x"], 12.5);
+    assert_eq!(events[0]["y"], 34.25);
+    assert_eq!(events[0]["sequence"], 1);
+    assert!(events[0]["createdAt"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+
+    assert_eq!(events[1]["tabId"], "tab-a");
+    assert_eq!(events[1]["phase"], "click");
+    assert_eq!(events[1]["x"], 100.0);
+    assert_eq!(events[1]["y"], 200.0);
+    assert_eq!(events[1]["sequence"], 2);
+    assert!(events[1]["createdAt"]
+        .as_str()
+        .is_some_and(|s| !s.is_empty()));
+}
+
+#[test]
+fn pointer_events_validate_payload_and_surface_label() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+
+    assert_eq!(
+        scheme::receive(
+            &preview,
+            "preview-999",
+            "POST",
+            "/pick",
+            br#"{"type":"pointer","phase":"click","x":1,"y":2}"#
+        ),
+        PickStatus::Forbidden
+    );
+    for malformed in [
+        br#"{"type":"pointer","phase":"hover","x":1,"y":2}"#.as_slice(),
+        br#"{"type":"pointer","phase":"click","x":"1","y":2}"#.as_slice(),
+        br#"{"type":"pointer","phase":"move","x":1e400,"y":2}"#.as_slice(),
+        br#"{"type":"pointer","phase":"click","x":1,"y":2,"extra":true}"#.as_slice(),
+    ] {
+        assert_eq!(
+            scheme::receive(&preview, &label, "POST", "/pick", malformed),
+            PickStatus::Malformed
+        );
+    }
+    assert!(preview.host().events(POINTER_EVENT).is_empty());
+
+    let page_js = include_str!("page.js");
+    assert!(page_js.contains("mousemove"));
+    assert!(page_js.contains("click"));
+    assert!(page_js.contains("type: 'pointer'"));
+}
+
+#[test]
+fn picture_in_picture_hides_inline_webview_restores_bounds_and_syncs_url_on_close() {
+    let preview = preview();
+    preview
+        .create_tab(
+            "tab-a",
+            TabDefaults {
+                zoom_factor: Some(1.25),
+                incognito: true,
+                ..TabDefaults::default()
+            },
+        )
+        .unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    let initial_bounds = Bounds {
+        x: 10.0,
+        y: 20.0,
+        width: 800.0,
+        height: 600.0,
+    };
+    preview
+        .set_bounds("tab-a", Some(initial_bounds.clone()), 1.0)
+        .unwrap();
+    preview.page_load(&label, &url("http://localhost:5173/start"), false);
+    preview.title_changed(&label, "Start Page".into());
+
+    preview.open_pip("tab-a").unwrap();
+    assert!(preview.host().has_pip(&label));
+    assert_eq!(preview.host().bounds(&label), None);
+    let options = preview.host().pip_options(&label).unwrap();
+    assert_eq!(options.tab_id, "tab-a");
+    assert_eq!(options.url, Some(url("http://localhost:5173/start")));
+    assert_eq!(options.title, "Start Page");
+    assert!((options.zoom_factor - 1.25).abs() < f64::EPSILON);
+    assert!(options.incognito);
+
+    let last_state = preview.host().events(STATE_EVENT).pop().unwrap();
+    assert_eq!(last_state["state"]["pictureInPicture"], true);
+
+    // Updating layout bounds while popped out remembers them without showing the inline child.
+    let resized_bounds = Bounds {
+        x: 24.0,
+        y: 48.0,
+        width: 640.0,
+        height: 480.0,
+    };
+    preview
+        .set_bounds("tab-a", Some(resized_bounds.clone()), 1.0)
+        .unwrap();
+    assert_eq!(preview.host().bounds(&label), None);
+
+    // Navigations in the PiP window update tab state and pointer events work from the PiP surface.
+    let pip = pip_label(&label);
+    preview.page_load(&pip, &url("http://localhost:5173/moved"), false);
+    assert_eq!(
+        scheme::receive(
+            &preview,
+            &pip,
+            "POST",
+            "/pick",
+            br#"{"type":"pointer","phase":"click","x":40,"y":50}"#
+        ),
+        PickStatus::Accepted
+    );
+    assert_eq!(preview.host().events(POINTER_EVENT).len(), 1);
+
+    preview.close_pip("tab-a").unwrap();
+    assert!(!preview.host().has_pip(&label));
+    assert_eq!(preview.host().bounds(&label), Some(resized_bounds));
+    assert_eq!(
+        preview.host().navigated(),
+        vec![(label.clone(), url("http://localhost:5173/moved"))]
+    );
+    let last_state = preview.host().events(STATE_EVENT).pop().unwrap();
+    assert_eq!(last_state["state"]["pictureInPicture"], false);
+}
+
+#[test]
+fn on_pip_closed_and_close_tab_clean_up_pip_state() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    let bounds = Bounds {
+        x: 5.0,
+        y: 10.0,
+        width: 500.0,
+        height: 400.0,
+    };
+    preview
+        .set_bounds("tab-a", Some(bounds.clone()), 1.0)
+        .unwrap();
+
+    preview.open_pip("tab-a").unwrap();
+    assert!(preview.host().has_pip(&label));
+    assert_eq!(preview.host().bounds(&label), None);
+
+    preview.on_pip_closed("tab-a");
+    assert_eq!(preview.host().bounds(&label), Some(bounds));
+    let last_state = preview.host().events(STATE_EVENT).pop().unwrap();
+    assert_eq!(last_state["state"]["pictureInPicture"], false);
+
+    preview.open_pip("tab-a").unwrap();
+    assert!(preview.host().has_pip(&label));
+    preview.close_tab("tab-a");
+    assert!(!preview.host().has_pip(&label));
+    assert!(!preview.host().has_webview(&label));
+}
+
 mod ipc_scope {
     use super::super::only_main_webview;
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeError, InvokeResponse};
@@ -539,8 +767,16 @@ mod ipc_scope {
         let refused = invoke(&preview, "ping").unwrap_err();
         assert!(refused.contains("not allowed"), "{refused}");
 
+        let pip = WebviewWindowBuilder::new(&app, "preview-1-pip", WebviewUrl::default())
+            .build()
+            .unwrap();
+        let refused = invoke(pip.as_ref(), "ping").unwrap_err();
+        assert!(refused.contains("not allowed"), "{refused}");
+
         // Plugin commands meet the capabilities, which grant the main webview only.
         let refused = invoke(&preview, "plugin:event|listen").unwrap_err();
+        assert!(refused.contains("not allowed"), "{refused}");
+        let refused = invoke(pip.as_ref(), "plugin:event|listen").unwrap_err();
         assert!(refused.contains("not allowed"), "{refused}");
         let main_listen = invoke(main, "plugin:event|listen");
         assert!(

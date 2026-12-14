@@ -177,6 +177,82 @@ pub async fn preview_pick_element(
     preview.pick_element(&tab_id).await
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_reveal_artifact(app: AppHandle, path: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = crate::preview::artifacts::artifacts_dir(&app)?;
+    blocking(move || {
+        let canonical = crate::preview::artifacts::resolve_existing_artifact_path(&dir, &path)?;
+        app.opener()
+            .reveal_item_in_dir(&canonical)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_copy_artifact_to_clipboard(
+    app: AppHandle,
+    path: String,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let dir = crate::preview::artifacts::artifacts_dir(&app)?;
+    blocking(move || {
+        let bytes = crate::preview::artifacts::read_artifact_png_bytes(&dir, &path)?;
+        let image = tauri::image::Image::from_bytes(&bytes).map_err(|error| error.to_string())?;
+        app.clipboard()
+            .write_image(&image)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_read_artifact(
+    app: AppHandle,
+    artifact_id: String,
+    max_bytes: f64,
+) -> Result<String, String> {
+    let dir = crate::preview::artifacts::artifacts_dir(&app)?;
+    blocking(move || crate::preview::artifacts::read_artifact(&dir, &artifact_id, max_bytes)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_recording_save(
+    app: AppHandle,
+    tab_id: String,
+    mime_type: String,
+    data_base64: String,
+) -> Result<crate::preview::artifacts::PreviewRecordingArtifact, String> {
+    let dir = crate::preview::artifacts::artifacts_dir(&app)?;
+    blocking(move || {
+        crate::preview::artifacts::save_recording(&dir, &tab_id, &mime_type, &data_base64)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_picture_in_picture_open(
+    preview: State<'_, AppPreview>,
+    tab_id: String,
+) -> Result<(), String> {
+    preview.open_pip(&tab_id)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_picture_in_picture_close(
+    preview: State<'_, AppPreview>,
+    tab_id: String,
+) -> Result<(), String> {
+    preview.close_pip(&tab_id)
+}
+
 pub(crate) struct MainWebviewForwards<'a>(pub &'a AppHandle);
 
 impl PortForwardSink for MainWebviewForwards<'_> {

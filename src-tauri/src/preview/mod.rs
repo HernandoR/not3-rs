@@ -7,6 +7,7 @@
 //! attached, and navigation stays on http(s). The element-pick message on `not3-preview://`
 //! (`scheme`) is a page's one way back to the app.
 
+pub mod artifacts;
 pub mod scheme;
 #[cfg(test)]
 mod tests;
@@ -23,8 +24,13 @@ use tokio::sync::oneshot;
 
 pub const LABEL_PREFIX: &str = "preview-";
 pub const STATE_EVENT: &str = "preview-state-change";
+pub const POINTER_EVENT: &str = "preview-pointer-event";
 pub const OPEN_LINK_EVENT: &str = "preview-open-link";
 pub const FIND_RESULT_EVENT: &str = "preview-find-result";
+
+pub fn pip_label(label: &str) -> String {
+    format!("{label}-pip")
+}
 
 /// On Windows the app's own protocols are `http://<scheme>.localhost`; a page never loads them.
 const APP_PROTOCOL_HOSTS: [&str; 4] = [
@@ -76,6 +82,15 @@ pub struct TabDefaults {
     pub incognito: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct PipOptions {
+    pub tab_id: String,
+    pub url: Option<Url>,
+    pub title: String,
+    pub zoom_factor: f64,
+    pub incognito: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ClearData {
@@ -101,6 +116,8 @@ pub trait Host: Send + Sync {
     fn close(&self, label: &str);
     /// `None` hides the webview.
     fn set_bounds(&self, label: &str, bounds: Option<Bounds>) -> Result<(), String>;
+    fn open_pip(&self, label: &str, options: PipOptions) -> Result<(), String>;
+    fn close_pip(&self, label: &str);
     fn navigate(&self, label: &str, url: Url) -> Result<(), String>;
     fn reload(&self, label: &str) -> Result<(), String>;
     fn eval(&self, label: &str, script: &str) -> Result<(), String>;
@@ -249,6 +266,10 @@ struct Find {
 struct Tab {
     label: String,
     id: u64,
+    incognito: bool,
+    bounds: Option<Bounds>,
+    picture_in_picture: bool,
+    inline_url: Option<String>,
     history: History,
     url: Option<String>,
     title: String,
@@ -280,13 +301,21 @@ impl Tab {
             can_go_back: self.history.can_go_back(),
             can_go_forward: self.history.can_go_forward(),
             zoom_factor: self.zoom_factor,
-            picture_in_picture: false,
+            picture_in_picture: self.picture_in_picture,
             color_scheme: self.color_scheme,
             audio_muted: self.audio_muted,
             audible: false,
             controller: "human",
             capturing: false,
             updated_at: now(),
+        }
+    }
+
+    fn active_label(&self) -> String {
+        if self.picture_in_picture {
+            pip_label(&self.label)
+        } else {
+            self.label.clone()
         }
     }
 }
@@ -298,12 +327,25 @@ fn unknown_tab(tab_id: &str) -> String {
 #[derive(Default)]
 struct Tabs {
     next_id: u64,
+    pointer_sequence: u64,
     by_id: BTreeMap<String, Tab>,
 }
 
 impl Tabs {
     fn by_label(&mut self, label: &str) -> Option<(&String, &mut Tab)> {
         self.by_id.iter_mut().find(|(_, tab)| tab.label == label)
+    }
+
+    fn by_surface_label(&mut self, label: &str) -> Option<(&String, &mut Tab, bool)> {
+        self.by_id.iter_mut().find_map(|(id, tab)| {
+            if tab.label == label {
+                Some((id, tab, false))
+            } else if tab.picture_in_picture && pip_label(&tab.label) == label {
+                Some((id, tab, true))
+            } else {
+                None
+            }
+        })
     }
 }
 
@@ -384,12 +426,24 @@ impl<H: Host + 'static> Preview<H> {
         self.tabs.lock().expect("preview tabs lock")
     }
 
+    #[cfg(test)]
     pub fn label_of(&self, tab_id: &str) -> Option<String> {
         self.lock().by_id.get(tab_id).map(|tab| tab.label.clone())
     }
 
-    fn label(&self, tab_id: &str) -> Result<String, String> {
-        self.label_of(tab_id).ok_or_else(|| unknown_tab(tab_id))
+    fn target_label(&self, tab_id: &str) -> Result<String, String> {
+        self.lock()
+            .by_id
+            .get(tab_id)
+            .map(Tab::active_label)
+            .ok_or_else(|| unknown_tab(tab_id))
+    }
+
+    pub fn is_audio_muted(&self, tab_id: &str) -> bool {
+        self.lock()
+            .by_id
+            .get(tab_id)
+            .is_some_and(|tab| tab.audio_muted)
     }
 
     fn publish(&self, tab_id: &str, state: TabState) {
@@ -407,19 +461,6 @@ impl<H: Host + 'static> Preview<H> {
         };
         self.publish(tab_id, state);
         Some(result)
-    }
-
-    fn update_by_label(&self, label: &str, change: impl FnOnce(&mut Tab)) {
-        let published = {
-            let mut tabs = self.lock();
-            tabs.by_label(label).map(|(tab_id, tab)| {
-                change(tab);
-                (tab_id.clone(), tab.state(tab_id))
-            })
-        };
-        if let Some((tab_id, state)) = published {
-            self.publish(&tab_id, state);
-        }
     }
 
     /// Creating a tab that exists keeps it.
@@ -440,6 +481,10 @@ impl<H: Host + 'static> Preview<H> {
         let tab = Tab {
             label,
             id,
+            incognito: defaults.incognito,
+            bounds: None,
+            picture_in_picture: false,
+            inline_url: None,
             history: History::default(),
             url: None,
             title: String::new(),
@@ -463,6 +508,7 @@ impl<H: Host + 'static> Preview<H> {
         if let Some(pick) = tab.pick {
             let _ = pick.send(None);
         }
+        self.host.close_pip(&tab.label);
         self.host.close(&tab.label);
     }
 
@@ -473,13 +519,161 @@ impl<H: Host + 'static> Preview<H> {
         bounds: Option<Bounds>,
         zoom: f64,
     ) -> Result<(), String> {
-        let label = self.label(tab_id)?;
-        self.host
-            .set_bounds(&label, bounds.map(|bounds| bounds.scaled(zoom)))
+        let scaled = bounds.map(|bounds| bounds.scaled(zoom));
+        let (label, picture_in_picture) = {
+            let mut tabs = self.lock();
+            let tab = tabs
+                .by_id
+                .get_mut(tab_id)
+                .ok_or_else(|| unknown_tab(tab_id))?;
+            tab.bounds = scaled.clone();
+            (tab.label.clone(), tab.picture_in_picture)
+        };
+        if picture_in_picture {
+            return self.host.set_bounds(&label, None);
+        }
+        self.host.set_bounds(&label, scaled)
+    }
+
+    pub fn open_pip(&self, tab_id: &str) -> Result<(), String> {
+        let (label, options, already_pip, bounds) = {
+            let mut tabs = self.lock();
+            let tab = tabs
+                .by_id
+                .get_mut(tab_id)
+                .ok_or_else(|| unknown_tab(tab_id))?;
+            let already_pip = tab.picture_in_picture;
+            tab.picture_in_picture = true;
+            let url = tab
+                .url
+                .as_deref()
+                .and_then(|raw| Url::parse(raw).ok())
+                .filter(allows_navigation);
+            let options = PipOptions {
+                tab_id: tab_id.to_string(),
+                url,
+                title: tab.title.clone(),
+                zoom_factor: tab.zoom_factor,
+                incognito: tab.incognito,
+            };
+            (tab.label.clone(), options, already_pip, tab.bounds.clone())
+        };
+
+        let rollback = || {
+            let (restore_bounds, restore_muted) = {
+                let mut tabs = self.lock();
+                if let Some(tab) = tabs.by_id.get_mut(tab_id) {
+                    tab.picture_in_picture = already_pip;
+                    (tab.bounds.clone(), tab.audio_muted)
+                } else {
+                    (bounds.clone(), false)
+                }
+            };
+            if !already_pip {
+                let _ = self.host.eval(
+                    &label,
+                    &format!("window.{PAGE_API}?.setMuted({restore_muted})"),
+                );
+                if let Some(bounds) = restore_bounds {
+                    let _ = self.host.set_bounds(&label, Some(bounds));
+                }
+            }
+        };
+
+        if let Err(error) = self.host.set_bounds(&label, None) {
+            rollback();
+            return Err(error);
+        }
+        if !already_pip {
+            let _ = self
+                .host
+                .eval(&label, &format!("window.{PAGE_API}?.setMuted(true)"));
+        }
+        if let Err(error) = self.host.open_pip(&label, options) {
+            rollback();
+            return Err(error);
+        }
+
+        let post = {
+            let tabs = self.lock();
+            tabs.by_id
+                .get(tab_id)
+                .map(|tab| (tab.audio_muted, tab.state(tab_id)))
+        };
+        let Some((audio_muted, state)) = post else {
+            self.host.close_pip(&label);
+            return Err(unknown_tab(tab_id));
+        };
+        if audio_muted {
+            let _ = self.host.eval(
+                &pip_label(&label),
+                &format!("window.{PAGE_API}?.setMuted(true)"),
+            );
+        }
+        if !already_pip {
+            self.publish(tab_id, state);
+        }
+        Ok(())
+    }
+
+    pub fn close_pip(&self, tab_id: &str) -> Result<(), String> {
+        self.restore_from_pip(tab_id, true)
+    }
+
+    pub fn on_pip_closed(&self, tab_id: &str) {
+        let _ = self.restore_from_pip(tab_id, false);
+    }
+
+    fn restore_from_pip(&self, tab_id: &str, close_window: bool) -> Result<(), String> {
+        let (label, was_pip, bounds, audio_muted, sync_url, state) = {
+            let mut tabs = self.lock();
+            let Some(tab) = tabs.by_id.get_mut(tab_id) else {
+                return Ok(());
+            };
+            let was_pip = tab.picture_in_picture;
+            let sync_url = (was_pip && tab.url != tab.inline_url)
+                .then(|| {
+                    tab.url
+                        .as_deref()
+                        .and_then(|raw| Url::parse(raw).ok())
+                        .filter(allows_navigation)
+                })
+                .flatten();
+            tab.picture_in_picture = false;
+            (
+                tab.label.clone(),
+                was_pip,
+                tab.bounds.clone(),
+                tab.audio_muted,
+                sync_url,
+                was_pip.then(|| tab.state(tab_id)),
+            )
+        };
+        if close_window {
+            self.host.close_pip(&label);
+        }
+        if !was_pip {
+            return Ok(());
+        }
+        if let Some(url) = sync_url {
+            let _ = self.host.navigate(&label, url);
+        }
+        let _ = self.host.eval(
+            &label,
+            &format!("window.{PAGE_API}?.setMuted({audio_muted})"),
+        );
+        let bounds_result = match bounds {
+            Some(bounds) => self.host.set_bounds(&label, Some(bounds)),
+            None => Ok(()),
+        };
+        if let Some(state) = state {
+            self.publish(tab_id, state);
+        }
+        bounds_result
     }
 
     pub fn navigate(&self, tab_id: &str, url: &str) -> Result<(), String> {
-        let label = self.label(tab_id)?;
+        let label = self.target_label(tab_id)?;
         let url = Url::parse(url)
             .ok()
             .filter(allows_navigation)
@@ -510,30 +704,33 @@ impl<H: Host + 'static> Preview<H> {
             if !step(&mut tab.history) {
                 return Ok(());
             }
-            tab.label.clone()
+            tab.active_label()
         };
         self.host.eval(&label, script)
     }
 
     pub fn reload(&self, tab_id: &str) -> Result<(), String> {
-        self.host.reload(&self.label(tab_id)?)
+        self.host.reload(&self.target_label(tab_id)?)
     }
 
     pub fn stop_loading(&self, tab_id: &str) -> Result<(), String> {
-        self.host.eval(&self.label(tab_id)?, "window.stop()")
+        self.host.eval(&self.target_label(tab_id)?, "window.stop()")
     }
 
     pub fn zoom(&self, tab_id: &str, factor: impl FnOnce(f64) -> f64) -> Result<(), String> {
-        let (label, current) = {
+        let (label, is_pip, current) = {
             let tabs = self.lock();
             let tab = tabs.by_id.get(tab_id).ok_or_else(|| unknown_tab(tab_id))?;
-            (tab.label.clone(), tab.zoom_factor)
+            (tab.label.clone(), tab.picture_in_picture, tab.zoom_factor)
         };
         let next = factor(current);
         if !next.is_finite() || next <= 0.0 {
             return Err(format!("Zoom factor {next} is out of range."));
         }
         self.host.set_zoom(&label, next)?;
+        if is_pip {
+            let _ = self.host.set_zoom(&pip_label(&label), next);
+        }
         self.update(tab_id, |tab| tab.zoom_factor = next);
         Ok(())
     }
@@ -546,7 +743,7 @@ impl<H: Host + 'static> Preview<H> {
     }
 
     pub fn set_audio_muted(&self, tab_id: &str, muted: bool) -> Result<(), String> {
-        let label = self.label(tab_id)?;
+        let label = self.target_label(tab_id)?;
         self.host
             .eval(&label, &format!("window.{PAGE_API}?.setMuted({muted})"))?;
         self.update(tab_id, |tab| tab.audio_muted = muted);
@@ -572,7 +769,7 @@ impl<H: Host + 'static> Preview<H> {
                     ordinal: 0,
                 };
             }
-            tab.label.clone()
+            tab.active_label()
         };
         let quoted = serde_json::to_string(text).expect("a string serializes");
         let script = format!("window.{PAGE_API}?.find({quoted}, {forward}) ?? 0");
@@ -603,19 +800,21 @@ impl<H: Host + 'static> Preview<H> {
     }
 
     pub fn stop_find(&self, tab_id: &str) -> Result<(), String> {
-        self.lock()
-            .by_id
-            .get_mut(tab_id)
-            .ok_or_else(|| unknown_tab(tab_id))?
-            .find = Find::default();
-        self.host.eval(
-            &self.label(tab_id)?,
-            "window.getSelection()?.removeAllRanges()",
-        )
+        let label = {
+            let mut tabs = self.lock();
+            let tab = tabs
+                .by_id
+                .get_mut(tab_id)
+                .ok_or_else(|| unknown_tab(tab_id))?;
+            tab.find = Find::default();
+            tab.active_label()
+        };
+        self.host
+            .eval(&label, "window.getSelection()?.removeAllRanges()")
     }
 
     pub fn open_devtools(&self, tab_id: &str) -> Result<(), String> {
-        self.host.open_devtools(&self.label(tab_id)?);
+        self.host.open_devtools(&self.target_label(tab_id)?);
         Ok(())
     }
 
@@ -683,8 +882,35 @@ impl<H: Host + 'static> Preview<H> {
         let answer = match message {
             scheme::PickMessage::Picked(picked) => Some(annotation(tab, picked)),
             scheme::PickMessage::Cancelled => None,
+            scheme::PickMessage::Pointer(_) => unreachable!("pointer messages use deliver_pointer"),
         };
         let _ = pick.send(answer);
+        scheme::PickStatus::Accepted
+    }
+
+    fn deliver_pointer(&self, label: &str, pointer: scheme::Pointer) -> scheme::PickStatus {
+        let (tab_id, sequence) = {
+            let mut tabs = self.lock();
+            let Some(tab_id) = tabs
+                .by_surface_label(label)
+                .map(|(tab_id, _, _)| tab_id.clone())
+            else {
+                return scheme::PickStatus::Forbidden;
+            };
+            tabs.pointer_sequence += 1;
+            (tab_id, tabs.pointer_sequence)
+        };
+        self.host.emit(
+            POINTER_EVENT,
+            json!({
+                "tabId": tab_id,
+                "phase": pointer.phase,
+                "x": pointer.x,
+                "y": pointer.y,
+                "sequence": sequence,
+                "createdAt": now(),
+            }),
+        );
         scheme::PickStatus::Accepted
     }
 
@@ -695,8 +921,8 @@ impl<H: Host + 'static> Preview<H> {
         };
         let tab_id = self
             .lock()
-            .by_label(label)
-            .map(|(tab_id, _)| tab_id.clone());
+            .by_surface_label(label)
+            .map(|(tab_id, _, _)| tab_id.clone());
         if let Some(tab_id) = tab_id {
             self.host.emit(
                 OPEN_LINK_EVENT,
@@ -709,21 +935,48 @@ impl<H: Host + 'static> Preview<H> {
         if url.scheme() == "about" {
             return;
         }
-        self.update_by_label(label, |tab| {
-            if started {
-                tab.history.committed(url.as_str());
-                if tab.url.as_deref() != Some(url.as_str()) {
-                    tab.title.clear();
-                }
-                tab.find = Find::default();
-            }
-            tab.url = Some(url.to_string());
-            tab.loading = started;
-        });
+        let published = {
+            let mut tabs = self.lock();
+            tabs.by_surface_label(label)
+                .and_then(|(tab_id, tab, is_pip)| {
+                    if !is_pip {
+                        tab.inline_url = Some(url.to_string());
+                    }
+                    if is_pip != tab.picture_in_picture {
+                        return None;
+                    }
+                    if started {
+                        tab.history.committed(url.as_str());
+                        if tab.url.as_deref() != Some(url.as_str()) {
+                            tab.title.clear();
+                        }
+                        tab.find = Find::default();
+                    }
+                    tab.url = Some(url.to_string());
+                    tab.loading = started;
+                    Some((tab_id.clone(), tab.state(tab_id)))
+                })
+        };
+        if let Some((tab_id, state)) = published {
+            self.publish(&tab_id, state);
+        }
     }
 
     pub fn title_changed(&self, label: &str, title: String) {
-        self.update_by_label(label, |tab| tab.title = title);
+        let published = {
+            let mut tabs = self.lock();
+            tabs.by_surface_label(label)
+                .and_then(|(tab_id, tab, is_pip)| {
+                    if is_pip != tab.picture_in_picture {
+                        return None;
+                    }
+                    tab.title = title;
+                    Some((tab_id.clone(), tab.state(tab_id)))
+                })
+        };
+        if let Some((tab_id, state)) = published {
+            self.publish(&tab_id, state);
+        }
     }
 }
 
