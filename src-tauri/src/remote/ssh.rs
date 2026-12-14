@@ -923,6 +923,31 @@ impl Transport for Session {
     }
 }
 
+/// Whether the server behind a local forward answers an HTTP request within `limit`.
+///
+/// After sleep or a network change the `ssh` process can outlive its connection: the local
+/// listener still accepts, but nothing comes back. Only a reply proves the forward works, so
+/// this sends a request and waits for the status line. Any status counts.
+pub fn forward_answers(local_port: u16, limit: Duration) -> bool {
+    use std::io::{Read, Write};
+    let address = SocketAddr::from(([127, 0, 0, 1], local_port));
+    let Ok(mut stream) = TcpStream::connect_timeout(&address, limit) else {
+        return false;
+    };
+    if stream.set_read_timeout(Some(limit)).is_err()
+        || stream.set_write_timeout(Some(limit)).is_err()
+    {
+        return false;
+    }
+    let request =
+        "GET /.well-known/t3/environment HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut head = [0u8; 5];
+    stream.read_exact(&mut head).is_ok() && &head == b"HTTP/"
+}
+
 fn socket_name(key: &str) -> String {
     use sha2::{Digest, Sha256};
     crate::utils::hex(&Sha256::digest(key.as_bytes())[..8])
