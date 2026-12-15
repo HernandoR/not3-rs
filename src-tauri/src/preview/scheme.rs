@@ -14,6 +14,7 @@ pub enum PickStatus {
     Forbidden,
     Malformed,
     NotPicking,
+    RateLimited,
 }
 
 impl PickStatus {
@@ -23,6 +24,7 @@ impl PickStatus {
             Self::Forbidden => 403,
             Self::Malformed => 400,
             Self::NotPicking => 409,
+            Self::RateLimited => 429,
         }
     }
 }
@@ -61,6 +63,8 @@ pub enum PointerPhase {
     Click,
 }
 
+/// A pointer message is page-reported display data, never trusted input: the shell forwards it
+/// as an event after validation and bounds its rate per active surface.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pointer {

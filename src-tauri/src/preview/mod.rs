@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::Url;
 use tokio::sync::oneshot;
 
@@ -172,53 +173,44 @@ pub fn next_zoom_level(current: f64, direction: ZoomDirection) -> f64 {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Step {
-    Back,
-    Forward,
-}
-
 /// Back and forward from the pages a tab loaded; the system webview does not report them.
+/// One history serves both the inline and picture-in-picture surfaces: stepping navigates the
+/// active surface to the stored URL, so neither surface's independent webview history matters.
 /// In-page `pushState` changes load no page, so they are not counted.
 #[derive(Debug, Default)]
 pub struct History {
     entries: Vec<String>,
     index: usize,
-    pending: Option<Step>,
 }
 
 impl History {
     pub fn committed(&mut self, url: &str) {
-        match self.pending.take() {
-            Some(Step::Back) if self.can_go_back() => self.index -= 1,
-            Some(Step::Forward) if self.can_go_forward() => self.index += 1,
-            _ => {
-                if self.entries.get(self.index).is_some_and(|page| page == url) {
-                    return;
-                }
-                self.entries.truncate(self.index + 1);
-                self.entries.push(url.to_string());
-                self.index = self.entries.len() - 1;
-                return;
-            }
+        if self.entries.get(self.index).is_some_and(|page| page == url) {
+            return;
         }
-        self.entries[self.index] = url.to_string();
+        self.entries.truncate(self.index + 1);
+        self.entries.push(url.to_string());
+        self.index = self.entries.len() - 1;
     }
 
-    pub fn go_back(&mut self) -> bool {
-        let able = self.can_go_back();
-        if able {
-            self.pending = Some(Step::Back);
+    pub fn back_target(&mut self) -> Option<String> {
+        if !self.can_go_back() {
+            return None;
         }
-        able
+        self.index -= 1;
+        self.entries.get(self.index).cloned()
     }
 
-    pub fn go_forward(&mut self) -> bool {
-        let able = self.can_go_forward();
-        if able {
-            self.pending = Some(Step::Forward);
+    pub fn forward_target(&mut self) -> Option<String> {
+        if !self.can_go_forward() {
+            return None;
         }
-        able
+        self.index += 1;
+        self.entries.get(self.index).cloned()
+    }
+
+    fn restore_index(&mut self, index: usize) {
+        self.index = index.min(self.entries.len().saturating_sub(1));
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -263,6 +255,54 @@ struct Find {
     ordinal: u64,
 }
 
+/// A per-surface token bucket for page-reported pointer messages. The page script's own throttle
+/// is only courtesy; this is the native bound on traffic reaching the main UI. Coordinates remain
+/// display-only page reports, never trusted input.
+const POINTER_BURST: u32 = 4;
+const POINTER_REFILL_INTERVAL: Duration = Duration::from_millis(25);
+
+#[derive(Debug)]
+struct PointerGate {
+    surface: Option<String>,
+    tokens: u32,
+    last_refill: Option<Instant>,
+}
+
+impl Default for PointerGate {
+    fn default() -> Self {
+        Self {
+            surface: None,
+            tokens: POINTER_BURST,
+            last_refill: None,
+        }
+    }
+}
+
+impl PointerGate {
+    fn allow(&mut self, surface: &str, now: Instant) -> bool {
+        if self.surface.as_deref() != Some(surface) {
+            self.surface = Some(surface.to_string());
+            self.tokens = POINTER_BURST;
+            self.last_refill = Some(now);
+        } else if let Some(last) = self.last_refill {
+            let refills = (now.saturating_duration_since(last).as_millis()
+                / POINTER_REFILL_INTERVAL.as_millis())
+            .min(POINTER_BURST as u128) as u32;
+            if refills > 0 {
+                self.tokens = (self.tokens + refills).min(POINTER_BURST);
+                self.last_refill = Some(now);
+            }
+        } else {
+            self.last_refill = Some(now);
+        }
+        if self.tokens == 0 {
+            return false;
+        }
+        self.tokens -= 1;
+        true
+    }
+}
+
 struct Tab {
     label: String,
     id: u64,
@@ -279,6 +319,7 @@ struct Tab {
     audio_muted: bool,
     find: Find,
     pick: Option<oneshot::Sender<Option<serde_json::Value>>>,
+    pointer_gate: PointerGate,
 }
 
 impl Tab {
@@ -332,10 +373,6 @@ struct Tabs {
 }
 
 impl Tabs {
-    fn by_label(&mut self, label: &str) -> Option<(&String, &mut Tab)> {
-        self.by_id.iter_mut().find(|(_, tab)| tab.label == label)
-    }
-
     fn by_surface_label(&mut self, label: &str) -> Option<(&String, &mut Tab, bool)> {
         self.by_id.iter_mut().find_map(|(id, tab)| {
             if tab.label == label {
@@ -494,6 +531,7 @@ impl<H: Host + 'static> Preview<H> {
             audio_muted: false,
             find: Find::default(),
             pick: None,
+            pointer_gate: PointerGate::default(),
         };
         let state = tab.state(tab_id);
         self.lock().by_id.insert(tab_id.to_string(), tab);
@@ -536,13 +574,21 @@ impl<H: Host + 'static> Preview<H> {
     }
 
     pub fn open_pip(&self, tab_id: &str) -> Result<(), String> {
-        let (label, options, already_pip, bounds) = {
+        let (label, options, already_pip, bounds, cancelled_pick) = {
             let mut tabs = self.lock();
             let tab = tabs
                 .by_id
                 .get_mut(tab_id)
                 .ok_or_else(|| unknown_tab(tab_id))?;
             let already_pip = tab.picture_in_picture;
+            let cancelled_pick = if already_pip {
+                false
+            } else if let Some(pick) = tab.pick.take() {
+                let _ = pick.send(None);
+                true
+            } else {
+                false
+            };
             tab.picture_in_picture = true;
             let url = tab
                 .url
@@ -556,7 +602,13 @@ impl<H: Host + 'static> Preview<H> {
                 zoom_factor: tab.zoom_factor,
                 incognito: tab.incognito,
             };
-            (tab.label.clone(), options, already_pip, tab.bounds.clone())
+            (
+                tab.label.clone(),
+                options,
+                already_pip,
+                tab.bounds.clone(),
+                cancelled_pick,
+            )
         };
 
         let rollback = || {
@@ -580,6 +632,11 @@ impl<H: Host + 'static> Preview<H> {
             }
         };
 
+        if cancelled_pick {
+            let _ = self
+                .host
+                .eval(&label, &format!("window.{PAGE_API}?.cancelPick()"));
+        }
         if let Err(error) = self.host.set_bounds(&label, None) {
             rollback();
             return Err(error);
@@ -625,12 +682,22 @@ impl<H: Host + 'static> Preview<H> {
     }
 
     fn restore_from_pip(&self, tab_id: &str, close_window: bool) -> Result<(), String> {
-        let (label, was_pip, bounds, audio_muted, sync_url, state) = {
+        let (label, was_pip, bounds, audio_muted, sync_url, state, cancelled_pick) = {
             let mut tabs = self.lock();
             let Some(tab) = tabs.by_id.get_mut(tab_id) else {
                 return Ok(());
             };
             let was_pip = tab.picture_in_picture;
+            let cancelled_pick = if was_pip {
+                if let Some(pick) = tab.pick.take() {
+                    let _ = pick.send(None);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
             let sync_url = (was_pip && tab.url != tab.inline_url)
                 .then(|| {
                     tab.url
@@ -647,8 +714,15 @@ impl<H: Host + 'static> Preview<H> {
                 tab.audio_muted,
                 sync_url,
                 was_pip.then(|| tab.state(tab_id)),
+                cancelled_pick,
             )
         };
+        if cancelled_pick {
+            let _ = self.host.eval(
+                &pip_label(&label),
+                &format!("window.{PAGE_API}?.cancelPick()"),
+            );
+        }
         if close_window {
             self.host.close_pip(&label);
         }
@@ -682,31 +756,48 @@ impl<H: Host + 'static> Preview<H> {
     }
 
     pub fn go_back(&self, tab_id: &str) -> Result<(), String> {
-        self.step(tab_id, History::go_back, "history.back()")
+        self.step(tab_id, History::back_target)
     }
 
     pub fn go_forward(&self, tab_id: &str) -> Result<(), String> {
-        self.step(tab_id, History::go_forward, "history.forward()")
+        self.step(tab_id, History::forward_target)
     }
 
-    fn step(
-        &self,
-        tab_id: &str,
-        step: fn(&mut History) -> bool,
-        script: &str,
-    ) -> Result<(), String> {
-        let label = {
+    fn step(&self, tab_id: &str, step: fn(&mut History) -> Option<String>) -> Result<(), String> {
+        let (label, target, previous_index) = {
             let mut tabs = self.lock();
             let tab = tabs
                 .by_id
                 .get_mut(tab_id)
                 .ok_or_else(|| unknown_tab(tab_id))?;
-            if !step(&mut tab.history) {
+            let previous_index = tab.history.index;
+            let Some(target) = step(&mut tab.history) else {
                 return Ok(());
-            }
-            tab.active_label()
+            };
+            (tab.active_label(), target, previous_index)
         };
-        self.host.eval(&label, script)
+        let url = match Url::parse(&target).ok().filter(allows_navigation) {
+            Some(url) => url,
+            None => {
+                self.restore_history_index(tab_id, previous_index);
+                return Err(format!(
+                    "Preview history entry is not an allowed URL: {target}"
+                ));
+            }
+        };
+        if let Err(error) = self.host.navigate(&label, url) {
+            self.restore_history_index(tab_id, previous_index);
+            return Err(error);
+        }
+        self.update(tab_id, |_| ());
+        Ok(())
+    }
+
+    fn restore_history_index(&self, tab_id: &str, index: usize) {
+        let mut tabs = self.lock();
+        if let Some(tab) = tabs.by_id.get_mut(tab_id) {
+            tab.history.restore_index(index);
+        }
     }
 
     pub fn reload(&self, tab_id: &str) -> Result<(), String> {
@@ -834,7 +925,7 @@ impl<H: Host + 'static> Preview<H> {
             if let Some(earlier) = tab.pick.replace(sender) {
                 let _ = earlier.send(None);
             }
-            tab.label.clone()
+            tab.active_label()
         };
         if let Err(error) = self
             .host
@@ -863,19 +954,23 @@ impl<H: Host + 'static> Preview<H> {
             if let Some(pick) = tab.pick.take() {
                 let _ = pick.send(None);
             }
-            tab.label.clone()
+            tab.active_label()
         };
         let _ = self
             .host
             .eval(&label, &format!("window.{PAGE_API}?.cancelPick()"));
     }
 
-    /// A pick message from the page with this label; refused unless that tab is picking.
+    /// A pick message from the page with this label; refused unless the active surface of a tab
+    /// is picking.
     fn deliver_pick(&self, label: &str, message: scheme::PickMessage) -> scheme::PickStatus {
         let mut tabs = self.lock();
-        let Some((_, tab)) = tabs.by_label(label) else {
+        let Some((_, tab, is_pip)) = tabs.by_surface_label(label) else {
             return scheme::PickStatus::Forbidden;
         };
+        if is_pip != tab.picture_in_picture {
+            return scheme::PickStatus::Forbidden;
+        }
         let Some(pick) = tab.pick.take() else {
             return scheme::PickStatus::NotPicking;
         };
@@ -889,6 +984,15 @@ impl<H: Host + 'static> Preview<H> {
     }
 
     fn deliver_pointer(&self, label: &str, pointer: scheme::Pointer) -> scheme::PickStatus {
+        self.deliver_pointer_at(label, pointer, Instant::now())
+    }
+
+    fn deliver_pointer_at(
+        &self,
+        label: &str,
+        pointer: scheme::Pointer,
+        at: Instant,
+    ) -> scheme::PickStatus {
         let (tab_id, sequence) = {
             let mut tabs = self.lock();
             let Some(tab_id) = tabs
@@ -898,6 +1002,12 @@ impl<H: Host + 'static> Preview<H> {
             else {
                 return scheme::PickStatus::Forbidden;
             };
+            let Some(tab) = tabs.by_id.get_mut(&tab_id) else {
+                return scheme::PickStatus::Forbidden;
+            };
+            if !tab.pointer_gate.allow(label, at) {
+                return scheme::PickStatus::RateLimited;
+            }
             tabs.pointer_sequence += 1;
             (tab_id, tabs.pointer_sequence)
         };

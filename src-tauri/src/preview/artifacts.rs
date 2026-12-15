@@ -5,10 +5,16 @@
 use base64::Engine;
 use serde::Serialize;
 use specta::Type;
+#[cfg(unix)]
+use std::ffi::CString;
 use std::ffi::OsStr;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
+#[cfg(unix)]
+use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 
 pub const ARTIFACTS_DIR_NAME: &str = "preview-artifacts";
@@ -99,42 +105,194 @@ fn ensure_canonical_artifacts_dir(dir: &Path) -> Result<PathBuf, String> {
     canonical_artifacts_dir(dir)
 }
 
-/// Validates that `raw_path` names an existing regular (non-symlink) file strictly inside
-/// `dir` after canonicalization.
-pub fn resolve_existing_artifact_path(dir: &Path, raw_path: &str) -> Result<PathBuf, String> {
-    if raw_path.trim().is_empty() || raw_path.contains('\0') {
-        return Err("Preview artifact path must be non-empty.".to_string());
-    }
-    let canonical_dir = canonical_artifacts_dir(dir)?;
-    let candidate = Path::new(raw_path);
-    let link_meta = std::fs::symlink_metadata(candidate)
-        .map_err(|_| format!("Preview artifact does not exist: {raw_path}"))?;
-    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
-        return Err(format!(
-            "Preview artifact is not a regular file: {raw_path}"
-        ));
-    }
-    let canonical_path = std::fs::canonicalize(candidate)
-        .map_err(|_| format!("Preview artifact does not exist: {raw_path}"))?;
-    if canonical_path == canonical_dir || !canonical_path.starts_with(&canonical_dir) {
-        return Err(format!(
-            "Preview artifact path {raw_path} is outside {}",
-            canonical_dir.display()
-        ));
-    }
-    Ok(canonical_path)
+/// A trusted handle to the artifacts directory. A path is authorized relative to this directory
+/// and then opened through this handle, so a concurrent filesystem change cannot move the open
+/// outside it.
+struct ArtifactsDir {
+    canonical: PathBuf,
+    #[cfg(unix)]
+    handle: File,
 }
 
-fn open_regular_file_no_follow(path: &Path) -> Result<std::fs::File, String> {
+impl ArtifactsDir {
+    fn open(dir: &Path) -> Result<Self, String> {
+        let canonical = canonical_artifacts_dir(dir)?;
+        #[cfg(unix)]
+        let handle = open_dir_handle(&canonical)?;
+        Ok(Self {
+            canonical,
+            #[cfg(unix)]
+            handle,
+        })
+    }
+
+    /// The path below the artifacts directory that `raw_path` names. The parent is resolved first
+    /// only to authorize it against the artifacts directory; the returned relative path is then
+    /// opened without following symlinks or reparse points.
+    fn relative_path(&self, raw_path: &str) -> Result<PathBuf, String> {
+        if raw_path.trim().is_empty() || raw_path.contains('\0') {
+            return Err("Preview artifact path must be non-empty.".to_string());
+        }
+        if raw_path.ends_with(std::path::MAIN_SEPARATOR)
+            || (cfg!(windows) && raw_path.ends_with('/'))
+        {
+            return Err(format!(
+                "Preview artifact is not a regular file: {raw_path}"
+            ));
+        }
+        let candidate = Path::new(raw_path);
+        if !candidate.is_absolute() {
+            return Err(format!(
+                "Preview artifact path {raw_path} is outside {}",
+                self.canonical.display()
+            ));
+        }
+        let Some(Component::Normal(file_name)) = candidate.components().next_back() else {
+            return Err(format!(
+                "Preview artifact is not a regular file: {raw_path}"
+            ));
+        };
+        let parent = candidate
+            .parent()
+            .ok_or_else(|| format!("Preview artifact does not exist: {raw_path}"))?;
+        let canonical_parent = std::fs::canonicalize(parent)
+            .map_err(|_| format!("Preview artifact does not exist: {raw_path}"))?;
+        let relative_parent = canonical_parent
+            .strip_prefix(&self.canonical)
+            .map_err(|_| {
+                format!(
+                    "Preview artifact path {raw_path} is outside {}",
+                    self.canonical.display()
+                )
+            })?;
+        Ok(relative_parent.join(file_name))
+    }
+
+    fn open_relative(&self, relative: &Path) -> Result<File, String> {
+        open_regular_file_no_follow(self, relative)
+    }
+
+    fn path_of(&self, relative: &Path) -> PathBuf {
+        self.canonical.join(relative)
+    }
+}
+
+#[cfg(unix)]
+fn open_dir_handle(canonical: &Path) -> Result<File, String> {
+    use std::os::unix::fs::OpenOptionsExt;
     let mut options = OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    options.custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let handle = options
+        .open(canonical)
+        .map_err(|error| format!("Preview artifacts directory is unavailable: {error}"))?;
+    let meta = handle
+        .metadata()
+        .map_err(|error| format!("Preview artifacts directory is unavailable: {error}"))?;
+    if !meta.is_dir() {
+        return Err("Preview artifacts directory is invalid.".to_string());
     }
-    let file = options
-        .open(path)
+    Ok(handle)
+}
+
+/// Opens `relative` beneath the trusted directory handle, walking each component with `O_NOFOLLOW`
+/// and checking the opened file's own metadata.
+#[cfg(unix)]
+fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<File, String> {
+    let mut components = relative.components().peekable();
+    let mut owned_dir: Option<File> = None;
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err("Preview artifact is not a regular file.".to_string());
+        };
+        let name = CString::new(name.as_bytes())
+            .map_err(|_| "Preview artifact path is not valid.".to_string())?;
+        let is_last = components.peek().is_none();
+        let flags = if is_last {
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK
+        } else {
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
+        };
+        let parent_fd = owned_dir
+            .as_ref()
+            .map_or_else(|| dir.handle.as_raw_fd(), |file| file.as_raw_fd());
+        let fd = unsafe { libc::openat(parent_fd, name.as_ptr(), flags, 0) };
+        if fd < 0 {
+            let error = std::io::Error::last_os_error();
+            return Err(format!("Could not open preview artifact: {error}"));
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        let meta = file
+            .metadata()
+            .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
+        if is_last {
+            if !meta.is_file() {
+                return Err("Preview artifact is not a regular file.".to_string());
+            }
+            return Ok(file);
+        }
+        if !meta.is_dir() {
+            return Err("Preview artifact is not a regular file.".to_string());
+        }
+        owned_dir = Some(file);
+    }
+    Err("Preview artifact is not a regular file.".to_string())
+}
+
+/// Windows has no `openat`; reject reparse points on every intermediate component and open the
+/// final file with `FILE_FLAG_OPEN_REPARSE_POINT`, then verify its attributes on the handle.
+#[cfg(windows)]
+fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<File, String> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let mut parent = dir.canonical.clone();
+    let mut components = relative.components().peekable();
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err("Preview artifact is not a regular file.".to_string());
+        };
+        let path = parent.join(name);
+        if components.peek().is_some() {
+            let meta = std::fs::symlink_metadata(&path)
+                .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
+            if meta.file_type().is_symlink()
+                || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                || !meta.is_dir()
+            {
+                return Err("Preview artifact is not a regular file.".to_string());
+            }
+            parent = path;
+            continue;
+        }
+        let mut options = OpenOptions::new();
+        options.read(true);
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+        let file = options
+            .open(&path)
+            .map_err(|error| format!("Could not open preview artifact: {error}"))?;
+        let meta = file
+            .metadata()
+            .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !meta.is_file() {
+            return Err("Preview artifact is not a regular file.".to_string());
+        }
+        return Ok(file);
+    }
+    Err("Preview artifact is not a regular file.".to_string())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<File, String> {
+    let path = dir.path_of(relative);
+    let link_meta = std::fs::symlink_metadata(&path)
+        .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
+    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
+        return Err("Preview artifact is not a regular file.".to_string());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .open(&path)
         .map_err(|error| format!("Could not open preview artifact: {error}"))?;
     let meta = file
         .metadata()
@@ -143,6 +301,34 @@ fn open_regular_file_no_follow(path: &Path) -> Result<std::fs::File, String> {
         return Err("Preview artifact is not a regular file.".to_string());
     }
     Ok(file)
+}
+
+/// Validates and opens `raw_path` beneath `dir`, returning the trusted path of the opened file.
+pub fn resolve_existing_artifact_path(dir: &Path, raw_path: &str) -> Result<PathBuf, String> {
+    let artifacts = ArtifactsDir::open(dir)?;
+    let relative = artifacts.relative_path(raw_path)?;
+    let _file = artifacts.open_relative(&relative)?;
+    Ok(artifacts.path_of(&relative))
+}
+
+fn read_capped(file: File, max_bytes: u64, what: &str) -> Result<Vec<u8>, String> {
+    let meta = file
+        .metadata()
+        .map_err(|error| format!("Could not inspect {what}: {error}"))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "{what} is {} bytes; the limit is {max_bytes}.",
+            meta.len()
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Could not read {what}: {error}"))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(format!("{what} exceeds the {max_bytes} byte limit."));
+    }
+    Ok(bytes)
 }
 
 fn write_atomic_new(final_path: &Path, temp_path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -226,13 +412,13 @@ fn find_artifact_in_dir(canonical_dir: &Path, artifact_id: &str) -> Result<PathB
         if name.starts_with('.') || name.ends_with(".tmp") {
             continue;
         }
-        let path = entry.path();
+        let filename = PathBuf::from(name);
         if name == artifact_id {
-            exact_match = Some(path);
+            exact_match = Some(filename);
             break;
         }
         if Path::new(name).file_stem() == Some(OsStr::new(artifact_id)) {
-            stem_matches.push(path);
+            stem_matches.push(filename);
         }
     }
 
@@ -257,78 +443,30 @@ pub fn read_artifact(dir: &Path, artifact_id: &str, max_bytes: f64) -> Result<St
     };
     let effective_max = requested_max.min(MAX_ARTIFACT_READ_BYTES);
 
-    let canonical_dir = canonical_artifacts_dir(dir)
+    let artifacts = ArtifactsDir::open(dir)
         .map_err(|_| format!("Preview capture {artifact_id} is unavailable."))?;
-    let candidate = find_artifact_in_dir(&canonical_dir, artifact_id)?;
-
-    let link_meta = std::fs::symlink_metadata(&candidate)
+    let relative = find_artifact_in_dir(&artifacts.canonical, artifact_id)?;
+    let file = artifacts
+        .open_relative(&relative)
         .map_err(|_| format!("Preview capture {artifact_id} is unavailable."))?;
-    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
-        return Err(format!("Preview capture {artifact_id} is unavailable."));
-    }
-    let canonical_path = std::fs::canonicalize(&candidate)
-        .map_err(|_| format!("Preview capture {artifact_id} is unavailable."))?;
-    if canonical_path.parent() != Some(canonical_dir.as_path()) {
-        return Err(format!("Preview capture {artifact_id} is unavailable."));
-    }
-    if link_meta.len() > effective_max {
-        return Err(format!(
-            "Preview capture {artifact_id} is {} bytes; the limit is {effective_max}.",
-            link_meta.len()
-        ));
-    }
-
-    let file = open_regular_file_no_follow(&canonical_path)?;
-    let open_meta = file
-        .metadata()
-        .map_err(|error| format!("Could not inspect preview capture {artifact_id}: {error}"))?;
-    if open_meta.len() > effective_max {
-        return Err(format!(
-            "Preview capture {artifact_id} is {} bytes; the limit is {effective_max}.",
-            open_meta.len()
-        ));
-    }
-
-    let mut bytes = Vec::with_capacity(open_meta.len() as usize);
-    file.take(effective_max + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Could not read preview capture {artifact_id}: {error}"))?;
-    if bytes.len() as u64 > effective_max {
-        return Err(format!(
-            "Preview capture {artifact_id} exceeds the {effective_max} byte limit."
-        ));
-    }
+    let what = format!("Preview capture {artifact_id}");
+    let bytes = read_capped(file, effective_max, &what)?;
 
     Ok(base64::engine::general_purpose::STANDARD.encode(&bytes))
 }
 
 pub fn read_artifact_png_bytes(dir: &Path, raw_path: &str) -> Result<Vec<u8>, String> {
-    let canonical_path = resolve_existing_artifact_path(dir, raw_path)?;
-    let is_png = canonical_path
+    let artifacts = ArtifactsDir::open(dir)?;
+    let relative = artifacts.relative_path(raw_path)?;
+    let file = artifacts.open_relative(&relative)?;
+    let is_png = relative
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
     if !is_png {
         return Err("Only PNG preview artifacts can be copied to the clipboard.".to_string());
     }
-    let file = open_regular_file_no_follow(&canonical_path)?;
-    let meta = file
-        .metadata()
-        .map_err(|error| format!("Could not inspect PNG artifact: {error}"))?;
-    if meta.len() > MAX_ARTIFACT_READ_BYTES {
-        return Err(format!(
-            "Preview PNG artifact is {} bytes; the limit is {MAX_ARTIFACT_READ_BYTES}.",
-            meta.len()
-        ));
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(MAX_ARTIFACT_READ_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| format!("Could not read PNG artifact: {error}"))?;
-    if bytes.len() as u64 > MAX_ARTIFACT_READ_BYTES {
-        return Err("Preview PNG artifact exceeds the size limit.".to_string());
-    }
-    Ok(bytes)
+    read_capped(file, MAX_ARTIFACT_READ_BYTES, "Preview PNG artifact")
 }
 
 #[cfg(test)]
@@ -493,5 +631,22 @@ mod tests {
         assert!(read_artifact_png_bytes(&dir, link.to_str().unwrap()).is_err());
         assert!(read_artifact(&dir, "evil-link", 1024.0).is_err());
         assert!(read_artifact(&dir, "evil-link.png", 1024.0).is_err());
+
+        let outside_dir = root.path().join("outside-dir");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        std::fs::write(outside_dir.join("nested.png"), b"secret-png").unwrap();
+        let linked_dir = dir.join("linked-dir");
+        std::os::unix::fs::symlink(&outside_dir, &linked_dir).unwrap();
+        let nested = linked_dir.join("nested.png");
+        assert!(resolve_existing_artifact_path(&dir, nested.to_str().unwrap()).is_err());
+        assert!(read_artifact_png_bytes(&dir, nested.to_str().unwrap()).is_err());
+
+        let subdir = dir.join("nested");
+        std::fs::create_dir_all(&subdir).unwrap();
+        std::fs::write(subdir.join("ok.png"), b"ok-png").unwrap();
+        assert_eq!(
+            read_artifact_png_bytes(&dir, subdir.join("ok.png").to_str().unwrap()).unwrap(),
+            b"ok-png"
+        );
     }
 }

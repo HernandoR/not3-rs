@@ -1,6 +1,7 @@
 use super::scheme::{self, PickStatus};
 use super::*;
 use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
 
 /// A host that records what the preview asked of its webviews.
 #[derive(Default)]
@@ -38,6 +39,10 @@ impl FakeHost {
 
     fn navigated(&self) -> Vec<(String, Url)> {
         self.navigated.lock().unwrap().clone()
+    }
+
+    fn scripts(&self) -> Vec<(String, String)> {
+        self.scripts.lock().unwrap().clone()
     }
 
     fn events(&self, name: &str) -> Vec<serde_json::Value> {
@@ -254,14 +259,57 @@ fn back_and_forward_follow_the_pages_the_tab_loaded() {
     assert!(history.can_go_back());
     assert!(!history.can_go_forward());
 
-    assert!(history.go_back());
+    assert_eq!(history.back_target().as_deref(), Some("http://a/"));
+    assert!(!history.can_go_back());
+    assert!(history.can_go_forward());
     history.committed("http://a/");
     assert!(!history.can_go_back());
     assert!(history.can_go_forward());
 
+    assert_eq!(history.forward_target().as_deref(), Some("http://b/"));
+    assert_eq!(history.back_target().as_deref(), Some("http://a/"));
     history.committed("http://c/");
     assert!(history.can_go_back());
     assert!(!history.can_go_forward());
+    assert_eq!(history.forward_target(), None);
+    assert_eq!(history.back_target().as_deref(), Some("http://a/"));
+}
+
+#[test]
+fn back_and_forward_navigate_the_active_surface_from_one_shared_history() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let inline = preview.label_of("tab-a").unwrap();
+    let pip = pip_label(&inline);
+    preview.page_load(&inline, &url("http://localhost:5173/a"), true);
+    preview.page_load(&inline, &url("http://localhost:5173/b"), true);
+    preview.open_pip("tab-a").unwrap();
+
+    preview.go_back("tab-a").unwrap();
+    assert_eq!(
+        preview.host().navigated(),
+        vec![(pip.clone(), url("http://localhost:5173/a"))]
+    );
+    preview.page_load(&pip, &url("http://localhost:5173/a"), true);
+    let state = preview.host().events(STATE_EVENT).pop().unwrap();
+    assert_eq!(state["state"]["canGoBack"], false);
+    assert_eq!(state["state"]["canGoForward"], true);
+
+    preview.close_pip("tab-a").unwrap();
+    assert_eq!(
+        preview.host().navigated().last().cloned(),
+        Some((inline.clone(), url("http://localhost:5173/a")))
+    );
+    preview.page_load(&inline, &url("http://localhost:5173/a"), true);
+    preview.go_forward("tab-a").unwrap();
+    assert_eq!(
+        preview.host().navigated().last().cloned(),
+        Some((inline.clone(), url("http://localhost:5173/b")))
+    );
+    preview.page_load(&inline, &url("http://localhost:5173/b"), true);
+    let state = preview.host().events(STATE_EVENT).pop().unwrap();
+    assert_eq!(state["state"]["canGoBack"], true);
+    assert_eq!(state["state"]["canGoForward"], false);
 }
 
 #[test]
@@ -558,6 +606,136 @@ fn pointer_events_emit_without_pending_pick_and_increment_sequence() {
     assert!(events[1]["createdAt"]
         .as_str()
         .is_some_and(|s| !s.is_empty()));
+}
+
+#[test]
+fn pointer_events_are_rate_limited_per_active_surface_including_clicks() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let label = preview.label_of("tab-a").unwrap();
+    let start = Instant::now();
+    let at = |millis: u64| start + Duration::from_millis(millis);
+    let pointer = |phase| scheme::Pointer {
+        phase,
+        x: 1.0,
+        y: 2.0,
+    };
+
+    for _ in 0..(POINTER_BURST - 2) {
+        assert_eq!(
+            preview.deliver_pointer_at(&label, pointer(scheme::PointerPhase::Move), at(0)),
+            PickStatus::Accepted
+        );
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            preview.deliver_pointer_at(&label, pointer(scheme::PointerPhase::Click), at(0)),
+            PickStatus::Accepted
+        );
+    }
+    assert_eq!(
+        preview.deliver_pointer_at(&label, pointer(scheme::PointerPhase::Click), at(0)),
+        PickStatus::RateLimited
+    );
+    assert_eq!(
+        preview.host().events(POINTER_EVENT).len(),
+        POINTER_BURST as usize
+    );
+
+    let refill_ms = POINTER_REFILL_INTERVAL.as_millis() as u64;
+    assert_eq!(
+        preview.deliver_pointer_at(
+            &label,
+            pointer(scheme::PointerPhase::Click),
+            at(refill_ms - 1)
+        ),
+        PickStatus::RateLimited
+    );
+    assert_eq!(
+        preview.deliver_pointer_at(&label, pointer(scheme::PointerPhase::Click), at(refill_ms)),
+        PickStatus::Accepted
+    );
+
+    preview.open_pip("tab-a").unwrap();
+    let pip = pip_label(&label);
+    assert_eq!(
+        preview.deliver_pointer_at(&pip, pointer(scheme::PointerPhase::Click), at(refill_ms)),
+        PickStatus::Accepted
+    );
+    assert_eq!(
+        preview.deliver_pointer_at(&label, pointer(scheme::PointerPhase::Click), at(refill_ms)),
+        PickStatus::Forbidden
+    );
+
+    let sequences: Vec<_> = preview
+        .host()
+        .events(POINTER_EVENT)
+        .iter()
+        .map(|event| event["sequence"].as_u64().unwrap())
+        .collect();
+    assert_eq!(
+        sequences,
+        (1..=POINTER_BURST as u64 + 2).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn picking_follows_the_active_surface_and_transitions_cancel_pending_picks() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let inline = preview.label_of("tab-a").unwrap();
+    preview.page_load(&inline, &url("http://localhost:5173/"), false);
+
+    let picking = {
+        let preview = Arc::clone(&preview);
+        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
+    };
+    wait_until_picking(&preview, "tab-a");
+    preview.open_pip("tab-a").unwrap();
+    assert_eq!(
+        tauri::async_runtime::block_on(picking).unwrap().unwrap(),
+        None
+    );
+    let pip = pip_label(&inline);
+    assert!(preview
+        .host()
+        .scripts()
+        .iter()
+        .any(|(label, script)| label == &inline && script.contains("cancelPick")));
+
+    let picking = {
+        let preview = Arc::clone(&preview);
+        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
+    };
+    wait_until_picking(&preview, "tab-a");
+    assert!(preview
+        .host()
+        .scripts()
+        .last()
+        .is_some_and(|(label, script)| label == &pip && script.contains(".pick()")));
+    assert_eq!(
+        scheme::receive(&preview, &inline, "POST", "/pick", PICK.as_bytes()),
+        PickStatus::Forbidden
+    );
+    assert_eq!(
+        scheme::receive(&preview, &pip, "POST", "/pick", PICK.as_bytes()),
+        PickStatus::Accepted
+    );
+    assert!(tauri::async_runtime::block_on(picking)
+        .unwrap()
+        .unwrap()
+        .is_some());
+
+    let picking = {
+        let preview = Arc::clone(&preview);
+        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
+    };
+    wait_until_picking(&preview, "tab-a");
+    preview.close_pip("tab-a").unwrap();
+    assert_eq!(
+        tauri::async_runtime::block_on(picking).unwrap().unwrap(),
+        None
+    );
 }
 
 #[test]

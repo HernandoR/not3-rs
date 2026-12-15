@@ -182,16 +182,21 @@ Preview pages are untrusted. The shell keeps them away from the app:
 - **No windows.** `window.open` and `target=_blank` never make a window: a web URL becomes a new
   preview tab through `onOpenLink`, and anything else is dropped.
 - **Pick and pointer channel.** The page posts messages to `not3-preview://localhost/pick`
-  (`http://not3-preview.localhost/pick` on Windows). Pick replies answer only a `preview-<n>`
-  webview whose tab has a pending `pickElement`, refuse unknown fields and oversized values,
-  and build the annotation from the URL and title the shell loaded, not from the page. Passive
-  `mousemove` and `click` pointer coordinates are accepted from an active `preview-<n>` or
-  `preview-<n>-pip` surface, validated as finite coordinates, and forwarded to the UI via
-  `preview-pointer-event`.
+  (`http://not3-preview.localhost/pick` on Windows). Pick replies answer only the active
+  `preview-<n>` or `preview-<n>-pip` surface of a tab that has a pending `pickElement`; switching
+  surfaces cancels the pending pick. They refuse unknown fields and oversized values, and build
+  the annotation from the URL and title the shell loaded, not from the page. Passive `mousemove`
+  and `click` pointer coordinates are page-reported display data: the shell validates finite
+  coordinates, rate-limits them per active surface (clicks included) in Rust, and forwards only
+  accepted events to the UI via `preview-pointer-event`.
 - **Picture-in-picture.** Opening Picture-in-Picture hides the inline child webview and creates
   an always-on-top `preview-<n>-pip` window with the exact same restrictions (http(s) navigation
   only, no bridge script, no capabilities, `only_main_webview` rejects all commands, and the same
-  preview or ephemeral incognito store).
+  preview or ephemeral incognito store). Back/forward step one shell-side history shared by both
+  surfaces by navigating the active one, and element picking follows the active surface.
+- **Artifacts.** Saved preview recordings pass identifier, MIME and size checks. Reads, reveals
+  and clipboard copies authorize the path against the artifacts directory before opening, reject
+  symlinks or reparse points at open, and apply the byte cap to the opened handle.
 - **Separate data.** Preview cookies and storage live in their own store (a `preview-browser`
   folder under the app's local data directory; a `WKWebsiteDataStore` identifier on macOS),
   apart from the main UI's. The incognito profile uses an ephemeral store.
@@ -208,7 +213,7 @@ the system webview allows; whether to close the capture gaps through Ferrum is a
 | `setColorScheme` | Sets `prefers-color-scheme` per page | Records the choice in the tab state; pages follow the system scheme |
 | `openDevTools` | Always available | Debug builds only; release builds leave the inspector out |
 | `hardReload` | Reloads bypassing the cache | A normal reload |
-| `goBack` / `goForward` | Chromium's navigation history | A shell-side history of committed loads; `pushState` steps of a single-page app are not counted |
+| `goBack` / `goForward` | Chromium's navigation history | A shell-side history of committed loads shared by the inline and PiP surfaces; `pushState` steps of a single-page app are not counted |
 | Load failures | `navStatus` reports `LoadFailed` | Never reported; a failed load ends as loaded |
 | `findInPage` | Chromium's find bar matches and highlights | `window.find` highlights; the count comes from the page text and can differ from what is visible |
 | `setForwardedShortcuts` | App shortcuts work while a preview has focus | Not forwarded: shortcuts work once the UI has focus |
