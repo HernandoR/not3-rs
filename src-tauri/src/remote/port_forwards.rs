@@ -1,7 +1,8 @@
 //! User-requested SSH port forwards (`preview.forwardPort` / `stopPortForward` /
-//! `listPortForwards` / `sharesLoopback`). Each active forward owns an `ssh -N -L` child process
-//! multiplexed over the SSH environment's session, and stops when stopped, disconnected, or on quit.
+//! `listPortForwards` / `sharesLoopback`). Each active forward owns an OpenSSH listener
+//! and releases it on stop, disconnect, or quit.
 
+use super::ssh::ForwardListener;
 use super::SshEnvironments;
 use crate::commands::connection_catalog::{CatalogLocality, ConnectionCatalog};
 use crate::snapshot::{
@@ -10,7 +11,6 @@ use crate::snapshot::{
 use serde::Serialize;
 use specta::Type;
 use std::collections::HashMap;
-use std::process::Child;
 use std::sync::{Arc, Mutex};
 
 pub const PORT_FORWARDS_EVENT: &str = "preview-port-forwards";
@@ -37,7 +37,7 @@ pub trait PortForwardSink {
 struct ActiveForward {
     forward: DesktopPortForward,
     ssh_key: String,
-    child: Child,
+    listener: ForwardListener,
 }
 
 type StartingLocks = Mutex<HashMap<(String, u16), Arc<Mutex<()>>>>;
@@ -161,53 +161,29 @@ impl PortForwards {
         let op_lock = self.starting_lock(environment_id, remote_port);
         let _op_guard = op_lock.lock().expect("port forward starting lock");
 
-        let mut pruned_on_check;
-        let mut stale_child: Option<Child> = None;
         {
             let mut forwards = self.forwards.lock().expect("port forwards lock");
-            pruned_on_check = prune_dead(&mut forwards);
+            let mut changed = prune_dead(&mut forwards);
             if let Some(index) = forwards.iter().position(|entry| {
                 entry.forward.environment_id == environment_id
                     && entry.forward.remote_port == remote_port
             }) {
-                let ssh_key = forwards[index].ssh_key.clone();
-                if context.ssh.is_session_connected(&ssh_key, environment_id) {
-                    let existing = forwards[index].forward.clone();
-                    let snapshot = pruned_on_check.then(|| collect_forwards(&forwards));
-                    drop(forwards);
-                    if let Some(snapshot) = snapshot {
-                        sink.emit(snapshot);
-                    }
-                    return Ok(existing);
+                let existing = &forwards[index];
+                if context
+                    .ssh
+                    .is_session_connected(&existing.ssh_key, environment_id)
+                {
+                    emit_if_changed(&forwards, changed, sink);
+                    return Ok(existing.forward.clone());
                 }
-                stale_child = Some(forwards.remove(index).child);
-                pruned_on_check = true;
+                drop(forwards.remove(index));
+                changed = true;
             }
-        }
-        if let Some(child) = stale_child {
-            stop_child(child);
+            emit_if_changed(&forwards, changed, sink);
         }
 
-        let maybe_emit_pruned = |pruned: bool| {
-            if pruned {
-                let snapshot = {
-                    let forwards = self.forwards.lock().expect("port forwards lock");
-                    collect_forwards(&forwards)
-                };
-                sink.emit(snapshot);
-            }
-        };
-
-        match self.shares_loopback(environment_id, context) {
-            Ok(true) => {
-                maybe_emit_pruned(pruned_on_check);
-                return Err(SAME_MACHINE_ERROR.to_string());
-            }
-            Ok(false) => {}
-            Err(error) => {
-                maybe_emit_pruned(pruned_on_check);
-                return Err(error);
-            }
+        if self.shares_loopback(environment_id, context)? {
+            return Err(SAME_MACHINE_ERROR.to_string());
         }
 
         let fallback_targets = context
@@ -218,51 +194,28 @@ impl PortForwards {
             .ssh
             .forward_transport_for_environment(environment_id, &fallback_targets)
         else {
-            maybe_emit_pruned(pruned_on_check);
             return Err(UNAVAILABLE_ERROR.to_string());
         };
 
-        let (local_port, child) = match transport.spawn_port_forward(remote_port) {
-            Ok(spawned) => spawned,
-            Err(error) => {
-                maybe_emit_pruned(pruned_on_check);
-                return Err(error);
-            }
-        };
+        let (local_port, mut listener) = transport.open_port_forward(remote_port)?;
 
         let forward = DesktopPortForward {
             environment_id: environment_id.to_string(),
             remote_port,
             local_port,
         };
-        let mut rejected_child: Option<Child> = None;
-        let snapshot = {
-            let mut forwards = self.forwards.lock().expect("port forwards lock");
-            let dead = prune_dead(&mut forwards);
-            if !context.ssh.is_session_connected(&ssh_key, environment_id) {
-                rejected_child = Some(child);
-                (pruned_on_check || dead).then(|| collect_forwards(&forwards))
-            } else {
-                forwards.push(ActiveForward {
-                    forward: forward.clone(),
-                    ssh_key,
-                    child,
-                });
-                Some(collect_forwards(&forwards))
-            }
-        };
-
-        if let Some(child) = rejected_child {
-            stop_child(child);
-            if let Some(snapshot) = snapshot {
-                sink.emit(snapshot);
-            }
+        let mut forwards = self.forwards.lock().expect("port forwards lock");
+        let pruned = prune_dead(&mut forwards);
+        if !context.ssh.is_session_connected(&ssh_key, environment_id) || !listener.is_open() {
+            emit_if_changed(&forwards, pruned, sink);
             return Err(UNAVAILABLE_ERROR.to_string());
         }
-
-        if let Some(snapshot) = snapshot {
-            sink.emit(snapshot);
-        }
+        forwards.push(ActiveForward {
+            forward: forward.clone(),
+            ssh_key,
+            listener,
+        });
+        sink.emit(collect_forwards(&forwards));
         Ok(forward)
     }
 
@@ -272,24 +225,23 @@ impl PortForwards {
         remote_port: u16,
         sink: &impl PortForwardSink,
     ) -> Result<(), String> {
-        let mut removed_child = None;
-        let snapshot = {
-            let mut forwards = self.forwards.lock().expect("port forwards lock");
-            let pruned = prune_dead(&mut forwards);
-            if let Some(index) = forwards.iter().position(|entry| {
-                entry.forward.environment_id == environment_id
-                    && entry.forward.remote_port == remote_port
-            }) {
-                removed_child = Some(forwards.remove(index).child);
+        // If a start is still opening its listener, stop it after it registers.
+        let op_lock = self.starting_lock(environment_id, remote_port);
+        let _op_guard = op_lock.lock().expect("port forward starting lock");
+        let mut forwards = self.forwards.lock().expect("port forwards lock");
+        let mut changed = prune_dead(&mut forwards);
+        if let Some(index) = forwards.iter().position(|entry| {
+            entry.forward.environment_id == environment_id
+                && entry.forward.remote_port == remote_port
+        }) {
+            if let Err(error) = forwards[index].listener.close() {
+                emit_if_changed(&forwards, changed, sink);
+                return Err(error);
             }
-            (pruned || removed_child.is_some()).then(|| collect_forwards(&forwards))
-        };
-        if let Some(child) = removed_child {
-            stop_child(child);
+            drop(forwards.remove(index));
+            changed = true;
         }
-        if let Some(snapshot) = snapshot {
-            sink.emit(snapshot);
-        }
+        emit_if_changed(&forwards, changed, sink);
         Ok(())
     }
 
@@ -297,11 +249,9 @@ impl PortForwards {
         &self,
         sink: Option<&impl PortForwardSink>,
     ) -> Vec<DesktopPortForward> {
-        let (list, pruned) = {
-            let mut forwards = self.forwards.lock().expect("port forwards lock");
-            let pruned = prune_dead(&mut forwards);
-            (collect_forwards(&forwards), pruned)
-        };
+        let mut forwards = self.forwards.lock().expect("port forwards lock");
+        let pruned = prune_dead(&mut forwards);
+        let list = collect_forwards(&forwards);
         if pruned {
             if let Some(sink) = sink {
                 sink.emit(list.clone());
@@ -316,29 +266,14 @@ impl PortForwards {
         environment_id: Option<&str>,
         sink: &impl PortForwardSink,
     ) {
-        let mut removed = Vec::new();
-        let snapshot = {
-            let mut forwards = self.forwards.lock().expect("port forwards lock");
-            let pruned = prune_dead(&mut forwards);
-            let mut index = 0;
-            while index < forwards.len() {
-                let matches = forwards[index].ssh_key == ssh_key
-                    || environment_id
-                        .is_some_and(|id| forwards[index].forward.environment_id == id);
-                if matches {
-                    removed.push(forwards.remove(index).child);
-                } else {
-                    index += 1;
-                }
-            }
-            (pruned || !removed.is_empty()).then(|| collect_forwards(&forwards))
-        };
-        for child in removed {
-            stop_child(child);
-        }
-        if let Some(snapshot) = snapshot {
-            sink.emit(snapshot);
-        }
+        let mut forwards = self.forwards.lock().expect("port forwards lock");
+        let pruned = prune_dead(&mut forwards);
+        let before = forwards.len();
+        forwards.retain(|entry| {
+            entry.ssh_key != ssh_key
+                && environment_id != Some(entry.forward.environment_id.as_str())
+        });
+        emit_if_changed(&forwards, pruned || forwards.len() != before, sink);
     }
 
     pub fn close_all(&self) {
@@ -346,9 +281,7 @@ impl PortForwards {
             let mut forwards = self.forwards.lock().expect("port forwards lock");
             std::mem::take(&mut *forwards)
         };
-        for entry in removed {
-            stop_child(entry.child);
-        }
+        drop(removed);
     }
 
     fn starting_lock(&self, environment_id: &str, remote_port: u16) -> Arc<Mutex<()>> {
@@ -376,7 +309,7 @@ fn normalized_base_url(url: &str) -> String {
 
 fn prune_dead(forwards: &mut Vec<ActiveForward>) -> bool {
     let before = forwards.len();
-    forwards.retain_mut(|entry| matches!(entry.child.try_wait(), Ok(None)));
+    forwards.retain_mut(|entry| entry.listener.is_open());
     forwards.len() != before
 }
 
@@ -384,7 +317,9 @@ fn collect_forwards(forwards: &[ActiveForward]) -> Vec<DesktopPortForward> {
     forwards.iter().map(|entry| entry.forward.clone()).collect()
 }
 
-fn stop_child(mut child: Child) {
-    let _ = child.kill();
-    let _ = child.wait();
+// Publish while holding the registry lock so observers never see snapshots in reverse order.
+fn emit_if_changed(forwards: &[ActiveForward], changed: bool, sink: &impl PortForwardSink) {
+    if changed {
+        sink.emit(collect_forwards(forwards));
+    }
 }

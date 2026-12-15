@@ -158,8 +158,11 @@ Ferrum opens and drives those tabs in its headless Chromium (`runtime: "server"`
 streams them. A tab the user opens for the primary environment loads in a desktop webview; a
 tab for another machine's environment uses that environment's server browser, because the
 shell has no preview tunnel to reach its localhost. For SSH environments, `forwardPort`
-spawns `ssh -N -L` over the session's `ControlMaster` so any browser or tool on this machine
-can reach the forwarded port directly.
+binds `127.0.0.1` on this machine and connects to `127.0.0.1` on the SSH host. When
+OpenSSH supports `ControlMaster`, the app explicitly adds and cancels each listener on its
+authenticated session. Otherwise the app owns a foreground `ssh -N -L` process for each forward.
+Stopping a multiplexed forward closes the listener to new connections; existing connections
+may finish while the SSH session remains open. Disconnecting closes the session and its listeners.
 
 ### What a preview page can reach
 
@@ -205,7 +208,7 @@ the system webview allows; whether to close the capture gaps through Ferrum is a
 | `setBounds` | The `<webview>` element is part of the DOM | A native webview drawn over the UI: DOM popovers and menus above the panel are hidden under it, device-viewport scaling is clipped to the panel, and a click in the preview does not dismiss UI popovers |
 | `pickElement` | Annotation overlay with comments, voice, regions, strokes and a screenshot | Picks one element; source location and stack are empty. A page CSP that blocks the pick request makes the pick never resolve until it is cancelled |
 | Annotation theme, send state, voice | Drive the overlay | Accepted and ignored |
-| Preview tunnel and port forwards | Reach any remote environment's localhost via preview SOCKS5 proxy and WebSocket tunnel | No in-app preview tunnel (`onTunnelAccessRequest` / `resolveTunnelAccess`); port forwarding (`forwardPort`, `stopPortForward`, `listPortForwards`, `sharesLoopback`, `onPortForwards`) forwards SSH environments via `ssh -N -L` and reports locality from host/WSL/SSH/catalog state (non-SSH remote environments have no tunnel forwarding) |
+| Preview tunnel and port forwards | Reach any remote environment's localhost via preview SOCKS5 proxy and WebSocket tunnel | No in-app preview tunnel (`onTunnelAccessRequest` / `resolveTunnelAccess`); port forwarding (`forwardPort`, `stopPortForward`, `listPortForwards`, `sharesLoopback`, `onPortForwards`) uses loopback-only OpenSSH listeners and reports locality from host/WSL/SSH/catalog state (non-SSH remote environments have no tunnel forwarding) |
 | Cookie import | Imports cookies from an installed browser | Lists no source; `importBrowserCookies` is refused |
 | Screenshots, recording, picture-in-picture, artifact actions | Captured from the webview | Capture reports `capture-unavailable`; the other actions are refused. The UI still shows these controls |
 | `onPointerEvent` | Pointer input from the page | Not sent |

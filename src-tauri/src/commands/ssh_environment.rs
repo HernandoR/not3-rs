@@ -316,7 +316,7 @@ async fn forwarded(
     let url = loopback_base(http_base_url)?
         .join(path)
         .map_err(|_| failed(None))?;
-    let client = crate::commands::window::http_client()?;
+    let client = crate::commands::window::loopback_http_client()?;
     let response = request(&client, url)
         .timeout(Duration::from_secs(10))
         .send()

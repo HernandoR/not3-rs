@@ -196,8 +196,8 @@ async fn fetch_bootstrap_environment_id(http_base_url: &str) -> Option<String> {
         .ok()?
         .join(".well-known/t3/environment")
         .ok()?;
-    let client = crate::commands::window::http_client().ok()?;
-    let response = client
+    let client = crate::commands::window::loopback_http_client().ok()?;
+    let mut response = client
         .get(url)
         .timeout(std::time::Duration::from_secs(2))
         .send()
@@ -206,7 +206,13 @@ async fn fetch_bootstrap_environment_id(http_base_url: &str) -> Option<String> {
     if !response.status().is_success() {
         return None;
     }
-    let bytes = response.bytes().await.ok()?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if chunk.len() > 64 * 1024 - bytes.len() {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     let descriptor: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
     descriptor
         .get("environmentId")
@@ -319,4 +325,62 @@ pub async fn preview_list_port_forwards(app: AppHandle) -> Result<Vec<DesktopPor
             .list_port_forwards(Some(&MainWebviewForwards(&app))))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fetch_bootstrap_environment_id;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn bootstrap_identity_stays_on_the_original_loopback_endpoint() {
+        let destination = TcpListener::bind("127.0.0.1:0").unwrap();
+        destination.set_nonblocking(true).unwrap();
+        let redirect = format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{}/descriptor\r\nContent-Length: 0\r\n\r\n",
+            destination.local_addr().unwrap()
+        );
+        let bootstrap = TcpListener::bind("127.0.0.1:0").unwrap();
+        bootstrap.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/", bootstrap.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut stream = loop {
+                match bootstrap.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "no bootstrap request");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            assert!(request.starts_with("GET /.well-known/t3/environment "));
+            loop {
+                request.clear();
+                if reader.read_line(&mut request).unwrap() == 0 || request == "\r\n" {
+                    break;
+                }
+            }
+            stream.write_all(redirect.as_bytes()).unwrap();
+        });
+
+        assert_eq!(
+            tauri::async_runtime::block_on(fetch_bootstrap_environment_id(&url)),
+            None
+        );
+        server.join().unwrap();
+        assert_eq!(
+            destination.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 }

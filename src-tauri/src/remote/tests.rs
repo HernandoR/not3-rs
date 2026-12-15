@@ -875,7 +875,7 @@ while [ $# -gt 0 ]; do
     -N) ;;
     -O) check=1; shift ;;
     -o) case "$2" in ControlPath=*) socket="${2#ControlPath=}" ;; esac; shift ;;
-    -p) shift ;;
+    -p|-F) shift ;;
     --) shift; shift; break ;;
   esac
   shift
@@ -1192,7 +1192,7 @@ while [ $# -gt 0 ]; do
           ControlPath=*) socket="${2#ControlPath=}" ;;
           StrictHostKeyChecking=accept-new) accept_new=1 ;;
         esac; shift ;;
-    -p) shift ;;
+    -p|-F) shift ;;
     --) break ;;
   esac
   shift
@@ -1504,21 +1504,23 @@ fn a_forward_answers_only_when_a_reply_comes_back() {
 /// - `-G`: resolves to `10.0.0.5`
 /// - `-M`: creates the ControlMaster socket and stays alive until SIGTERM
 /// - `-O check`: verifies the socket exists
-/// - `-O forward`: starts a background listener for Ferrum's forwarded port
-/// - `-N ... -L <spec>`: logs args to `$dir/ssh.log` and proxies `127.0.0.1:<local>` -> `127.0.0.1:<remote>`
+/// - `-O forward`: starts a listener owned by the master, not by the short-lived command
+/// - `-O cancel`: stops the corresponding listener
 /// - command (`sh -s`): runs with `HOME="$dir/remote-home"` so the test stays isolated
 const PORT_FORWARD_SSH: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >>"$dir/ssh.log"
-resolve=0; master=0; check=0; ctrl_op=""; socket=""; no_cmd=0; forward_spec=""
+resolve=0; master=0; ctrl_op=""; socket=""; ferrum_forward=0; forward_spec=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -G) resolve=1 ;;
     -M) master=1 ;;
-    -N) no_cmd=1 ;;
-    -O) ctrl_op="$2"; [ "$ctrl_op" = "check" ] && check=1; shift ;;
+    -O) ctrl_op="$2"; shift ;;
     -L) forward_spec="$2"; shift ;;
-    -o) case "$2" in ControlPath=*) socket="${2#ControlPath=}" ;; esac; shift ;;
+    -o) case "$2" in
+          ControlPath=*) socket="${2#ControlPath=}" ;;
+          ControlMaster=no) ferrum_forward=1 ;;
+        esac; shift ;;
     -p|-i|-F|-S|-l) shift ;;
     --) shift; break ;;
     -*) ;;
@@ -1531,11 +1533,11 @@ if [ "$resolve" = 1 ]; then
   printf 'host %s\nhostname 10.0.0.5\nuser deploy\nport 22\n' "$alias"
   exit 0
 fi
-if [ "$check" = 1 ]; then
-  [ -e "$socket" ]
+if [ "$ctrl_op" = "check" ]; then
+  [ -f "$socket" ] && kill -0 "$(cat "$socket")"
   exit $?
 fi
-if [ "$ctrl_op" = "forward" ]; then
+if [ "$ctrl_op" = "forward" ] && [ "$ferrum_forward" = 1 ]; then
   local_port="$(printf '%s' "$forward_spec" | cut -d: -f2)"
   python3 -c '
 import socket, sys, time
@@ -1551,21 +1553,40 @@ while True:
   exit 0
 fi
 if [ "$master" = 1 ]; then
-  : >"$socket"
+  echo "$$" >"$socket"
+  echo "$$" >"$dir/master.pid"
   trap 'exit 0' TERM
   while :; do sleep 1; done
 fi
-if [ "$no_cmd" = 1 ] && [ -n "$forward_spec" ]; then
+if [ "$ctrl_op" = "forward" ] || [ "$ctrl_op" = "cancel" ]; then
   local_host="$(printf '%s' "$forward_spec" | cut -d: -f1)"
   local_port="$(printf '%s' "$forward_spec" | cut -d: -f2)"
   remote_host="$(printf '%s' "$forward_spec" | cut -d: -f3)"
   remote_port="$(printf '%s' "$forward_spec" | cut -d: -f4)"
-  echo "$$" >>"$dir/forward.pids"
-  exec python3 -u -c '
-import signal, socket, sys, threading
+  ready="$dir/listener-$local_port"
+  if [ "$ctrl_op" = "cancel" ]; then
+    if [ -f "$dir/refuse-cancel" ]; then
+      echo "mux_client_forward: forwarding request failed: fixture refused cancel" >&2
+      exit 0
+    fi
+    kill "$(cat "$ready")" || exit 1
+    for _ in $(seq 1 100); do
+      [ ! -e "$ready" ] && exit 0
+      sleep .02
+    done
+    exit 1
+  fi
+  if [ -f "$dir/bind-conflict-once" ]; then
+    rm -f "$dir/bind-conflict-once"
+    echo "Port forwarding failed" >&2
+    exit 1
+  fi
+  python3 -u -c '
+import os, signal, socket, sys, threading
 
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 lh, lp, rh, rp = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
+ready, master_socket = sys.argv[5:7]
 
 def relay(src, dst):
     try:
@@ -1590,29 +1611,51 @@ except OSError as exc:
     sys.stderr.write(f"Address already in use: {exc}\n")
     sys.exit(255)
 srv.listen(16)
+srv.settimeout(.05)
+with open(ready, "w") as output:
+    output.write(str(os.getpid()))
 
-while True:
-    client, _ = srv.accept()
-    def handle(c=client):
-        try:
-            upstream = socket.create_connection((rh, rp), timeout=5)
-        except OSError:
-            c.close()
-            return
-        t1 = threading.Thread(target=relay, args=(c, upstream), daemon=True)
-        t2 = threading.Thread(target=relay, args=(upstream, c), daemon=True)
-        t1.start()
-        t2.start()
-        t1.join()
-        t2.join()
+def handle(c):
+    try:
+        upstream = socket.create_connection((rh, rp), timeout=5)
+    except OSError:
         c.close()
-        upstream.close()
-    threading.Thread(target=handle, daemon=True).start()
-' "$local_host" "$local_port" "$remote_host" "$remote_port"
+        return
+    t1 = threading.Thread(target=relay, args=(c, upstream), daemon=True)
+    t2 = threading.Thread(target=relay, args=(upstream, c), daemon=True)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    c.close()
+    upstream.close()
+
+try:
+    while os.path.exists(master_socket):
+        try:
+            client, _ = srv.accept()
+        except socket.timeout:
+            continue
+        threading.Thread(target=handle, args=(client,), daemon=True).start()
+finally:
+    srv.close()
+    os.unlink(ready)
+' "$local_host" "$local_port" "$remote_host" "$remote_port" "$ready" "$socket" </dev/null >/dev/null 2>>"$dir/ssh.log" &
+  pid=$!
+  echo "$pid" >>"$dir/bg.pids"
+  for _ in $(seq 1 250); do
+    [ -s "$ready" ] && exit 0
+    kill -0 "$pid" 2>/dev/null || break
+    sleep .02
+  done
+  echo "Port forwarding failed" >&2
+  exit 1
 fi
 shift
 HOME="$dir/remote-home"
 export HOME
+export PATH="$dir/remote-bin:$PATH"
+export FAKE_FERRUM_PID_LOG="$dir/bg.pids"
 mkdir -p "$HOME"
 cd "$HOME" || exit 1
 exec sh -c "$*"
@@ -1649,11 +1692,16 @@ impl PortForwardHarness {
         let client = fake_ssh_client(root);
         write_executable(&root.join("ssh"), PORT_FORWARD_SSH);
         write_executable(
-            &root.join(format!(
-                "build/ferrum-{}-unknown-linux-musl",
-                std::env::consts::ARCH
-            )),
-            FAKE_FERRUM,
+            &root.join("remote-bin/uname"),
+            "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
+        );
+        write_executable(
+            &root.join("build/ferrum-x86_64-unknown-linux-musl"),
+            &FAKE_FERRUM.replacen(
+                "#!/bin/sh\n",
+                "#!/bin/sh\necho \"$$\" >>\"$FAKE_FERRUM_PID_LOG\"\n",
+                1,
+            ),
         );
         let userdata = root.join("userdata");
         std::fs::create_dir_all(&userdata).unwrap();
@@ -1724,13 +1772,6 @@ impl Drop for PortForwardHarness {
     fn drop(&mut self) {
         self.forwards.close_all();
         self.environments.close_all();
-        if let Ok(pid) =
-            std::fs::read_to_string(self.dir.path().join("remote-home/.not3/ferrum/server/pid"))
-        {
-            if let Ok(pid) = pid.trim().parse::<i32>() {
-                unsafe { libc::kill(pid, libc::SIGKILL) };
-            }
-        }
         if let Ok(pids) = std::fs::read_to_string(self.dir.path().join("bg.pids")) {
             for line in pids.lines() {
                 if let Ok(pid) = line.trim().parse::<i32>() {
@@ -1959,8 +2000,9 @@ fn forwards_ssh_ports_falls_back_when_taken_and_cleans_up_on_stop_disconnect_and
         "{unavailable}"
     );
 
-    // 1. Free remote_port -> keeps local_port == remote_port and tunnels TCP traffic.
+    // 1. A busy remote port falls back to an ephemeral port, and a raced bind retries.
     let echo_port = spawn_echo_server();
+    std::fs::write(harness.dir.path().join("bind-conflict-once"), "").unwrap();
     let forward = harness
         .forwards
         .forward_port(
@@ -1969,8 +2011,10 @@ fn forwards_ssh_ports_falls_back_when_taken_and_cleans_up_on_stop_disconnect_and
             harness.context(Some("host-env"), &bootstraps),
             &sink,
         )
-        .unwrap();
-    // Wait: echo_port is currently bound on 127.0.0.1 in the same test process! So local_port != echo_port here!
+        .unwrap_or_else(|error| {
+            let log = std::fs::read_to_string(harness.dir.path().join("ssh.log")).unwrap();
+            panic!("{error}\nssh.log:\n{log}")
+        });
     assert_ne!(forward.local_port, echo_port);
     assert_eq!(forward.remote_port, echo_port);
     assert_eq!(forward.environment_id, "ssh-env-1");
@@ -2010,20 +2054,32 @@ fn forwards_ssh_ports_falls_back_when_taken_and_cleans_up_on_stop_disconnect_and
         vec![vec![forward.clone(), same_port_forward.clone()]]
     );
 
-    // Verify ssh invocation reused ControlMaster and passed ExitOnForwardFailure=yes.
+    // Verify the control request ignores ambient SSH config and uses loopback at both ends.
     let log = std::fs::read_to_string(harness.dir.path().join("ssh.log")).unwrap();
-    let forward_logs: Vec<_> = log.lines().filter(|line| line.contains(" -N ")).collect();
     assert!(
-        forward_logs.iter().any(|line| {
-            line.contains("ExitOnForwardFailure=yes")
-                && line.contains("ControlMaster=no")
-                && line.contains("ControlPath=")
+        log.lines().any(|line| {
+            line.starts_with("-F none -o ControlPath=")
+                && line.contains(" -O forward ")
                 && line.contains(&format!("-L 127.0.0.1:{free_port}:127.0.0.1:{free_port}"))
         }),
-        "{forward_logs:?}"
+        "{log}"
     );
 
-    // 3. stop_port_forward kills child, frees port, and emits updated list.
+    // 3. A failed cancel leaves the forward listed and can be retried.
+    let refuse_cancel = harness.dir.path().join("refuse-cancel");
+    std::fs::write(&refuse_cancel, "").unwrap();
+    assert!(harness
+        .forwards
+        .stop_port_forward("ssh-env-1", free_port, &sink)
+        .is_err());
+    assert!(sink.take().is_empty());
+    assert_eq!(
+        harness.forwards.list_port_forwards(Some(&sink)),
+        vec![forward.clone(), same_port_forward]
+    );
+    std::fs::remove_file(refuse_cancel).unwrap();
+
+    // 4. A successful stop frees the port and emits the updated list.
     harness
         .forwards
         .stop_port_forward("ssh-env-1", free_port, &sink)
@@ -2034,8 +2090,15 @@ fn forwards_ssh_ports_falls_back_when_taken_and_cleans_up_on_stop_disconnect_and
         vec![forward.clone()]
     );
     assert!(std::net::TcpListener::bind(("127.0.0.1", free_port)).is_ok());
+    let log = std::fs::read_to_string(harness.dir.path().join("ssh.log")).unwrap();
+    assert!(log.lines().any(|line| {
+        line.starts_with("-F none -o ControlPath=")
+            && line.contains(&format!(
+                " -O cancel -L 127.0.0.1:{free_port}:127.0.0.1:{free_port}"
+            ))
+    }));
 
-    // 4. disconnect_session + stop_for_ssh tears down remaining forwards and emits [].
+    // 5. disconnect_session + stop_for_ssh tears down remaining forwards and emits [].
     let disconnected = harness.environments.disconnect_session(&target()).unwrap();
     harness.forwards.stop_for_ssh(
         &disconnected.ssh_key,
@@ -2044,7 +2107,18 @@ fn forwards_ssh_ports_falls_back_when_taken_and_cleans_up_on_stop_disconnect_and
     );
     assert_eq!(sink.take(), vec![Vec::new()]);
     assert!(harness.forwards.list_port_forwards(Some(&sink)).is_empty());
-    assert!(std::net::TcpStream::connect(("127.0.0.1", forward.local_port)).is_err());
+    wait_for_forward_to_close(forward.local_port);
+}
+
+fn wait_for_forward_to_close(port: u16) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "port {port} stayed open"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
@@ -2069,19 +2143,21 @@ fn prunes_exited_forwards_and_cleans_up_on_drop() {
         .unwrap();
     sink.take();
 
-    // 1. External forward child exit is pruned on list_port_forwards and emits [].
-    let pid: i32 = std::fs::read_to_string(harness.dir.path().join("forward.pids"))
-        .unwrap()
-        .lines()
-        .last()
+    // 1. Losing the master is pruned on list_port_forwards and emits [].
+    let pid: i32 = std::fs::read_to_string(harness.dir.path().join("master.pid"))
         .unwrap()
         .trim()
         .parse()
         .unwrap();
     unsafe { libc::kill(pid, libc::SIGKILL) };
+    // Observe the process exit through the session, which also removes its fake socket.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
-        if harness.forwards.list_port_forwards(Some(&sink)).is_empty() {
+        if harness
+            .forwards
+            .shares_loopback("ssh-env-1", harness.context(None, &[]))
+            .is_err()
+        {
             break;
         }
         assert!(
@@ -2090,8 +2166,10 @@ fn prunes_exited_forwards_and_cleans_up_on_drop() {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+    assert!(harness.forwards.list_port_forwards(Some(&sink)).is_empty());
     assert_eq!(sink.take(), vec![Vec::new()]);
-    assert!(std::net::TcpListener::bind(("127.0.0.1", forward.local_port)).is_ok());
+    wait_for_forward_to_close(forward.local_port);
+    harness.connect_ssh(&target(), Some("ssh-env-1"));
 
     // 2. Forcing reprovision replaces the session and tears down old forwards.
     let replaced_port = {
@@ -2127,9 +2205,9 @@ fn prunes_exited_forwards_and_cleans_up_on_drop() {
         .forwards
         .stop_for_ssh(&replaced.ssh_key, replaced.environment_id.as_deref(), &sink);
     assert_eq!(sink.take(), vec![Vec::new()]);
-    assert!(std::net::TcpListener::bind(("127.0.0.1", replaced_forward.local_port)).is_ok());
+    wait_for_forward_to_close(replaced_forward.local_port);
 
-    // 3. Dropping PortForwards kills active forward children and releases bound ports.
+    // 3. Dropping PortForwards cancels the remaining listeners.
     harness
         .environments
         .record_environment_id(&bootstrap.http_base_url, "ssh-env-1");
