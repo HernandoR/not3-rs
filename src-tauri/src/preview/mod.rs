@@ -893,6 +893,7 @@ impl<H: Host + 'static> Preview<H> {
             let mut tabs = self.lock();
             let Some(tab_id) = tabs
                 .by_surface_label(label)
+                .filter(|(_, tab, is_pip)| *is_pip == tab.picture_in_picture)
                 .map(|(tab_id, _, _)| tab_id.clone())
             else {
                 return scheme::PickStatus::Forbidden;

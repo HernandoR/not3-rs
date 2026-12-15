@@ -1,6 +1,6 @@
 //! The `not3-preview://` scheme carries the element-pick and pointer messages, a preview page's
 //! only way back to the app. Pick replies are answered only for a `preview-<n>` webview that is
-//! picking; pointer events are accepted from any valid `preview-<n>` webview.
+//! picking; pointer events are accepted only from the tab's active inline or PiP surface.
 
 use super::{Host, Preview, LABEL_PREFIX, PAGE_API};
 use serde::{Deserialize, Serialize};

@@ -596,6 +596,38 @@ fn pointer_events_validate_payload_and_surface_label() {
 }
 
 #[test]
+fn pointer_events_follow_the_active_surface_through_pip_transitions() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let inline = preview.label_of("tab-a").unwrap();
+    let pip = pip_label(&inline);
+    let send_pointer = |label| {
+        scheme::receive(
+            &preview,
+            label,
+            "POST",
+            "/pick",
+            br#"{"type":"pointer","phase":"click","x":40,"y":50}"#,
+        )
+    };
+
+    assert_eq!(send_pointer(&inline), PickStatus::Accepted);
+    assert_eq!(send_pointer(&pip), PickStatus::Forbidden);
+
+    preview.open_pip("tab-a").unwrap();
+    assert_eq!(send_pointer(&inline), PickStatus::Forbidden);
+    assert_eq!(send_pointer(&pip), PickStatus::Accepted);
+
+    preview.close_pip("tab-a").unwrap();
+    assert_eq!(send_pointer(&pip), PickStatus::Forbidden);
+    assert_eq!(send_pointer(&inline), PickStatus::Accepted);
+
+    let events = preview.host().events(POINTER_EVENT);
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[2]["sequence"], 3);
+}
+
+#[test]
 fn picture_in_picture_hides_inline_webview_restores_bounds_and_syncs_url_on_close() {
     let preview = preview();
     preview
