@@ -1501,22 +1501,26 @@ fn a_forward_answers_only_when_a_reply_comes_back() {
 }
 
 /// Fake `ssh` for port forwarding tests:
-/// - `-G`: resolves to `10.0.0.5`
+/// - `-G`: resolves to `10.0.0.5` and reports the requested `-L` forward
 /// - `-M`: creates the ControlMaster socket and stays alive until SIGTERM
 /// - `-O check`: verifies the socket exists
 /// - `-O forward`: starts a listener owned by the master, not by the short-lived command
 /// - `-O cancel`: stops the corresponding listener
+/// - `-N`: a standalone listener that logs readiness to `-E` and relays TCP
+///   (pauses before bind when `pause-once` exists, until `resume` appears)
 /// - command (`sh -s`): runs with `HOME="$dir/remote-home"` so the test stays isolated
 const PORT_FORWARD_SSH: &str = r#"#!/bin/sh
 dir="$(dirname "$0")"
 echo "$*" >>"$dir/ssh.log"
-resolve=0; master=0; ctrl_op=""; socket=""; ferrum_forward=0; forward_spec=""
+resolve=0; master=0; standalone=0; ctrl_op=""; socket=""; ferrum_forward=0; forward_spec=""; logpath=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -G) resolve=1 ;;
     -M) master=1 ;;
+    -N) standalone=1 ;;
     -O) ctrl_op="$2"; shift ;;
     -L) forward_spec="$2"; shift ;;
+    -E) logpath="$2"; shift ;;
     -o) case "$2" in
           ControlPath=*) socket="${2#ControlPath=}" ;;
           ControlMaster=no) ferrum_forward=1 ;;
@@ -1531,6 +1535,7 @@ done
 if [ "$resolve" = 1 ]; then
   alias="${1:-build}"
   printf 'host %s\nhostname 10.0.0.5\nuser deploy\nport 22\n' "$alias"
+  [ -z "$forward_spec" ] || printf 'localforward %s\n' "$forward_spec"
   exit 0
 fi
 if [ "$ctrl_op" = "check" ]; then
@@ -1557,6 +1562,88 @@ if [ "$master" = 1 ]; then
   echo "$$" >"$dir/master.pid"
   trap 'exit 0' TERM
   while :; do sleep 1; done
+fi
+if [ "$standalone" = 1 ]; then
+  lh="$(printf '%s' "$forward_spec" | cut -d: -f1)"
+  lp="$(printf '%s' "$forward_spec" | cut -d: -f2)"
+  rh="$(printf '%s' "$forward_spec" | cut -d: -f3)"
+  rp="$(printf '%s' "$forward_spec" | cut -d: -f4)"
+  exec python3 -u - "$lh" "$lp" "$rh" "$rp" "$dir" "$logpath" <<'PY'
+import os, socket, sys, threading, time
+
+lh, lp, rh, rp, root, log_path = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4]), sys.argv[5], sys.argv[6]
+
+def log(line):
+    if log_path:
+        with open(log_path, "a") as output:
+            output.write(line + "\n")
+
+pause = os.path.join(root, "pause-once")
+if os.path.exists(pause):
+    try:
+        os.unlink(pause)
+    except FileNotFoundError:
+        pass
+    partial = os.path.join(root, "paused.part")
+    with open(partial, "w") as output:
+        output.write(f"{lp} {os.getpid()}\n")
+    os.replace(partial, os.path.join(root, "paused"))
+    deadline = time.monotonic() + 8
+    while not os.path.exists(os.path.join(root, "resume")):
+        if time.monotonic() > deadline:
+            log("ssh: setup timed out before bind")
+            sys.exit(1)
+        time.sleep(.02)
+
+def relay(src, dst):
+    try:
+        while True:
+            data = src.recv(4096)
+            if not data:
+                break
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        try:
+            dst.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    srv.bind((lh, lp))
+except OSError as exc:
+    log("bind: Address already in use: " + str(exc))
+    log("channel_setup_fwd_listener_tcpip: cannot listen to port: " + str(lp))
+    sys.exit(255)
+srv.listen(16)
+log("debug1: Local connections to %s:%d forwarded to remote address %s:%d" % (lh, lp, rh, rp))
+log("debug1: Entering interactive session.")
+
+def handle(c):
+    try:
+        upstream = socket.create_connection((rh, rp), timeout=5)
+    except OSError:
+        c.close()
+        return
+    t1 = threading.Thread(target=relay, args=(c, upstream), daemon=True)
+    t2 = threading.Thread(target=relay, args=(upstream, c), daemon=True)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    c.close()
+    upstream.close()
+
+while True:
+    try:
+        client, _ = srv.accept()
+    except OSError:
+        break
+    threading.Thread(target=handle, args=(client,), daemon=True).start()
+PY
 fi
 if [ "$ctrl_op" = "forward" ] || [ "$ctrl_op" = "cancel" ]; then
   local_host="$(printf '%s' "$forward_spec" | cut -d: -f1)"
@@ -1687,9 +1774,16 @@ struct PortForwardHarness {
 
 impl PortForwardHarness {
     fn new() -> Self {
+        Self::with_control_master(true)
+    }
+
+    fn with_control_master(use_control_master: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let client = fake_ssh_client(root);
+        let mut client = fake_ssh_client(root);
+        if !use_control_master {
+            client.control_dir = None;
+        }
         write_executable(&root.join("ssh"), PORT_FORWARD_SSH);
         write_executable(
             &root.join("remote-bin/uname"),
@@ -1942,8 +2036,11 @@ fn shares_loopback_recognizes_host_wsl_catalog_and_connected_ssh() {
         false
     );
 
-    let disconnected = harness.environments.disconnect_session(&target()).unwrap();
-    assert_eq!(disconnected.environment_id.as_deref(), Some("ssh-env-1"));
+    assert!(harness
+        .environments
+        .disconnect_session(&target())
+        .unwrap()
+        .is_some());
     let after_disconnect = harness
         .forwards
         .shares_loopback("ssh-env-1", harness.context(Some("host-env"), &bootstraps))
@@ -2099,12 +2196,12 @@ fn forwards_ssh_ports_falls_back_when_taken_and_cleans_up_on_stop_disconnect_and
     }));
 
     // 5. disconnect_session + stop_for_ssh tears down remaining forwards and emits [].
-    let disconnected = harness.environments.disconnect_session(&target()).unwrap();
-    harness.forwards.stop_for_ssh(
-        &disconnected.ssh_key,
-        disconnected.environment_id.as_deref(),
-        &sink,
-    );
+    let disconnected = harness
+        .environments
+        .disconnect_session(&target())
+        .unwrap()
+        .unwrap();
+    harness.forwards.stop_for_ssh(&disconnected, &sink);
     assert_eq!(sink.take(), vec![Vec::new()]);
     assert!(harness.forwards.list_port_forwards(Some(&sink)).is_empty());
     wait_for_forward_to_close(forward.local_port);
@@ -2201,9 +2298,7 @@ fn prunes_exited_forwards_and_cleans_up_on_drop() {
         )
         .unwrap();
     let replaced = replaced.expect("reprovision replaces previous ssh session");
-    harness
-        .forwards
-        .stop_for_ssh(&replaced.ssh_key, replaced.environment_id.as_deref(), &sink);
+    harness.forwards.stop_for_ssh(&replaced, &sink);
     assert_eq!(sink.take(), vec![Vec::new()]);
     wait_for_forward_to_close(replaced_forward.local_port);
 
@@ -2228,4 +2323,170 @@ fn prunes_exited_forwards_and_cleans_up_on_drop() {
         fwd.local_port
     };
     assert!(std::net::TcpListener::bind(("127.0.0.1", drop_local_port)).is_ok());
+}
+
+fn wait_for_file(path: &Path) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !path.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} did not appear",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn paused_forward(dir: &Path) -> (u16, i32) {
+    let contents = std::fs::read_to_string(dir.join("paused")).unwrap();
+    let mut fields = contents.split_whitespace();
+    let port = fields.next().unwrap().parse().unwrap();
+    let pid = fields.next().unwrap().parse().unwrap();
+    (port, pid)
+}
+
+fn wait_for_process_exit(pid: i32) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while unsafe { libc::kill(pid, 0) == 0 } {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "process {pid} stayed alive"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn standalone_forward_setup_cancels_when_its_session_is_replaced() {
+    let harness = PortForwardHarness::with_control_master(false);
+    let sink = SinkRecorder::default();
+    let bootstraps: [crate::snapshot::LocalEnvironmentBootstrap; 0] = [];
+    harness.connect_ssh(&target(), Some("ssh-env-1"));
+    let echo_port = spawn_echo_server();
+    let dir = harness.dir.path();
+    std::fs::write(dir.join("pause-once"), "").unwrap();
+
+    let (old_result, old_lifetime, old_pid) = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            harness.forwards.forward_port(
+                "ssh-env-1",
+                echo_port,
+                harness.context(Some("host-env"), &bootstraps),
+                &sink,
+            )
+        });
+        wait_for_file(&dir.join("paused"));
+        let (_, old_pid) = paused_forward(dir);
+        let (bootstrap, replaced) = harness
+            .environments
+            .ensure_session(
+                &target(),
+                true,
+                &super::EnsureHooks {
+                    prompt: &|_| None,
+                    trust_host_key: &never_trusts,
+                    confirm_stop_electron: &|_| false,
+                    download: &|_, _| Err("unused".to_string()),
+                    backup_taken: &|_, _| {},
+                },
+            )
+            .unwrap();
+        harness
+            .environments
+            .record_environment_id(&bootstrap.http_base_url, "ssh-env-1");
+        let old_lifetime = replaced.expect("reprovision replaces the old session");
+        // The old session's cleanup runs while its standalone forward is still in setup.
+        harness.forwards.stop_for_ssh(&old_lifetime, &sink);
+        assert!(sink.take().is_empty());
+        std::fs::write(dir.join("resume"), "").unwrap();
+        let result = handle.join().unwrap();
+        (result, old_lifetime, old_pid)
+    });
+    assert!(
+        old_result
+            .as_ref()
+            .is_err_and(|error| error.contains("LoopbackTunnelUnavailableError")),
+        "{old_result:?}"
+    );
+    wait_for_process_exit(old_pid);
+    assert!(harness.forwards.list_port_forwards(Some(&sink)).is_empty());
+    assert!(sink.take().is_empty());
+
+    // A forward on the replacement session keeps working when old cleanup arrives late.
+    let current = harness
+        .forwards
+        .forward_port(
+            "ssh-env-1",
+            echo_port,
+            harness.context(Some("host-env"), &bootstraps),
+            &sink,
+        )
+        .unwrap();
+    assert_eq!(roundtrip_echo(current.local_port, b"new"), b"new");
+    sink.take();
+    harness.forwards.stop_for_ssh(&old_lifetime, &sink);
+    assert!(sink.take().is_empty());
+    assert_eq!(
+        harness.forwards.list_port_forwards(Some(&sink)),
+        vec![current.clone()]
+    );
+    assert_eq!(roundtrip_echo(current.local_port, b"ok"), b"ok");
+}
+
+#[test]
+fn standalone_forward_waits_for_its_own_ssh_bind_and_falls_back_when_taken() {
+    let harness = PortForwardHarness::with_control_master(false);
+    let sink = SinkRecorder::default();
+    let bootstraps: [crate::snapshot::LocalEnvironmentBootstrap; 0] = [];
+    harness.connect_ssh(&target(), Some("ssh-env-1"));
+    let echo_port = spawn_echo_server();
+    let dir = harness.dir.path();
+    std::fs::write(dir.join("pause-once"), "").unwrap();
+
+    let (result, unrelated, reserved) = std::thread::scope(|scope| {
+        let handle = scope.spawn(|| {
+            harness.forwards.forward_port(
+                "ssh-env-1",
+                echo_port,
+                harness.context(Some("host-env"), &bootstraps),
+                &sink,
+            )
+        });
+        wait_for_file(&dir.join("paused"));
+        let (reserved, _) = paused_forward(dir);
+        assert_ne!(reserved, echo_port);
+        let squatter = std::net::TcpListener::bind(("127.0.0.1", reserved))
+            .expect("an unrelated local listener takes the released reservation");
+        assert!(std::net::TcpStream::connect(("127.0.0.1", reserved)).is_ok());
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(
+            !handle.is_finished(),
+            "readiness accepted an unrelated local listener"
+        );
+        std::fs::write(dir.join("resume"), "").unwrap();
+        let result = handle.join().unwrap();
+        (result, squatter, reserved)
+    });
+    let forward = result.unwrap_or_else(|error| {
+        let log = std::fs::read_to_string(dir.join("ssh.log")).unwrap_or_default();
+        panic!("{error}\nssh.log:\n{log}")
+    });
+    assert_ne!(forward.local_port, reserved);
+    assert_ne!(forward.local_port, echo_port);
+    assert_eq!(
+        roundtrip_echo(forward.local_port, b"through-ssh"),
+        b"through-ssh"
+    );
+    assert!(std::net::TcpStream::connect(("127.0.0.1", reserved)).is_ok());
+    drop(unrelated);
+    assert_eq!(sink.take(), vec![vec![forward.clone()]]);
+    let log = std::fs::read_to_string(dir.join("ssh.log")).unwrap();
+    assert!(
+        log.lines().any(|line| {
+            line.contains("-L 127.0.0.1:")
+                && line.contains(&format!(":127.0.0.1:{echo_port}"))
+                && line.contains("GatewayPorts=no")
+        }),
+        "{log}"
+    );
 }

@@ -16,7 +16,9 @@ use artifacts::{Artifacts, Download};
 use install::{LaunchHooks, LaunchRequest};
 use serde::Serialize;
 use specta::Type;
-use ssh::{ForwardTransport, HostKeyPrompt, Prompt, Session, SshClient, SshTarget};
+use ssh::{
+    ForwardTransport, HostKeyPrompt, Prompt, Session, SessionLifetime, SshClient, SshTarget,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -64,12 +66,6 @@ pub struct EnsureHooks<'a> {
     pub download: Download<'a>,
     /// Told the host and the path of a database backup the launcher took there.
     pub backup_taken: &'a dyn Fn(&str, &str),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DisconnectedSsh {
-    pub ssh_key: String,
-    pub environment_id: Option<String>,
 }
 
 struct Connected {
@@ -173,15 +169,15 @@ impl SshEnvironments {
             .map_err(|(error, _)| error)
     }
 
-    /// Same as [`Self::ensure`], also returning any previous SSH session that was replaced
-    /// (whether the new connect succeeded or failed) so callers can drop its port forwards
-    /// after releasing the session lock.
-    pub fn ensure_session(
+    /// Same as [`Self::ensure`], also returning the lifetime of any previous SSH session
+    /// that was replaced (whether the new connect succeeded or failed) so callers can drop
+    /// its port forwards after releasing the session lock.
+    pub(crate) fn ensure_session(
         &self,
         target: &SshTarget,
         issue_pairing: bool,
         hooks: &EnsureHooks<'_>,
-    ) -> Result<(SshBootstrap, Option<DisconnectedSsh>), (String, Option<DisconnectedSsh>)> {
+    ) -> Result<(SshBootstrap, Option<SessionLifetime>), (String, Option<SessionLifetime>)> {
         let database_dir =
             install::database_dir_text(target.database_dir.as_deref().unwrap_or_default())
                 .map_err(|error| (error, None))?;
@@ -210,10 +206,9 @@ impl SshEnvironments {
             }
         }
         let previous = connected.take();
-        let replaced = previous.as_ref().map(|prev| DisconnectedSsh {
-            ssh_key: key.clone(),
-            environment_id: prev.environment_id.clone(),
-        });
+        let replaced = previous
+            .as_ref()
+            .map(|previous| previous.session.lifetime().clone());
         if previous.is_some() {
             self.clear_environment_keys_for(&key);
         }
@@ -301,7 +296,6 @@ impl SshEnvironments {
                 && connected.session.is_open()
             {
                 connected.environment_id = Some(environment_id.to_string());
-                drop(guard);
                 self.set_environment_key(environment_id, &key);
                 return;
             }
@@ -349,7 +343,6 @@ impl SshEnvironments {
         let connected = guard.as_mut()?;
         if !connected.session.is_open() {
             *guard = None;
-            drop(guard);
             self.clear_environment_keys_for(key);
             return None;
         }
@@ -361,44 +354,55 @@ impl SshEnvironments {
             return None;
         }
         let transport = connected.session.forward_transport()?;
-        let should_record = record_if_matched && connected.environment_id.is_none();
-        if should_record {
+        if record_if_matched && connected.environment_id.is_none() {
             connected.environment_id = Some(environment_id.to_string());
-        }
-        drop(guard);
-        if should_record {
             self.set_environment_key(environment_id, key);
         }
         Some(transport)
     }
 
-    pub fn is_session_connected(&self, ssh_key: &str, environment_id: &str) -> bool {
+    /// Runs `publish` while holding the session lock and confirming that `lifetime` is the
+    /// connected generation for `environment_id`. Registration and cleanup stay on the exact
+    /// SSH session that authorized a listener, even across a reconnect.
+    pub(crate) fn with_forward_session<T>(
+        &self,
+        ssh_key: &str,
+        environment_id: &str,
+        lifetime: &SessionLifetime,
+        publish: impl FnOnce() -> T,
+    ) -> Option<T> {
         let slot = self.slot(ssh_key);
         let mut guard = slot.lock().expect("ssh connection lock");
-        let Some(connected) = guard.as_mut() else {
-            return false;
-        };
+        let connected = guard.as_mut()?;
         if !connected.session.is_open() {
             *guard = None;
-            drop(guard);
             self.clear_environment_keys_for(ssh_key);
-            return false;
+            return None;
         }
-        connected
-            .environment_id
-            .as_deref()
-            .is_none_or(|id| id == environment_id)
+        if !connected.session.lifetime().is_same(lifetime)
+            || !connected
+                .environment_id
+                .as_deref()
+                .is_none_or(|id| id == environment_id)
+        {
+            return None;
+        }
+        Some(publish())
     }
 
-    pub fn disconnect_session(&self, target: &SshTarget) -> Result<DisconnectedSsh, String> {
+    pub(crate) fn disconnect_session(
+        &self,
+        target: &SshTarget,
+    ) -> Result<Option<SessionLifetime>, String> {
         let (resolved, _) = self.resolve(target)?;
         let key = resolved.key();
-        let removed = self.slot(&key).lock().expect("ssh connection lock").take();
+        let slot = self.slot(&key);
+        let mut connected = slot.lock().expect("ssh connection lock");
+        let removed = connected
+            .take()
+            .map(|entry| entry.session.lifetime().clone());
         self.clear_environment_keys_for(&key);
-        Ok(DisconnectedSsh {
-            ssh_key: key,
-            environment_id: removed.and_then(|connected| connected.environment_id),
-        })
+        Ok(removed)
     }
 
     pub fn close_all(&self) {
