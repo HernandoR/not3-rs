@@ -3,14 +3,45 @@
 //! credential store under the id of the entry it belongs to.
 
 use crate::credentials::{Credentials, KeyringStore};
+use crate::remote::ssh::SshTarget;
 use crate::snapshot::{BridgeSnapshot, SnapshotState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Url};
 
 pub const CATALOG_FILE: &str = "tauri-connection-catalog.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CatalogLocality {
+    Loopback,
+    NonLoopback,
+}
+
+pub fn is_loopback_url(raw: &str) -> bool {
+    let Ok(url) = Url::parse(raw) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let normalized = host
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if normalized == "localhost" || normalized.ends_with(".localhost") {
+        return true;
+    }
+    normalized.parse::<IpAddr>().is_ok_and(|ip| match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    })
+}
 
 /// The catalog arrays whose entries hold secrets, and the field that identifies each entry.
 const SECRET_FIELDS: [(&str, &str); 2] = [
@@ -62,6 +93,80 @@ impl ConnectionCatalog {
     /// Whether the shell has saved a catalog, without asking the OS store for its secrets.
     pub fn is_saved(&self) -> bool {
         self.path.exists()
+    }
+
+    /// Whether saved direct routes for `environment_id` target loopback (`127.0.0.1` / `localhost`
+    /// / `::1`) or another host. Reads only `tauri-connection-catalog.json`, never the OS store.
+    pub fn environment_locality(
+        &self,
+        environment_id: &str,
+    ) -> Result<Option<CatalogLocality>, String> {
+        let _file = self.lock();
+        let Some(StoredCatalog { catalog, .. }) = self.read()? else {
+            return Ok(None);
+        };
+        let Some(profiles) = catalog.get("profiles").and_then(Value::as_array) else {
+            return Ok(None);
+        };
+        let mut has_loopback = false;
+        let mut has_non_loopback = false;
+        for profile in profiles {
+            if profile.get("_tag").and_then(Value::as_str) != Some("BearerConnectionProfile") {
+                continue;
+            }
+            if profile.get("environmentId").and_then(Value::as_str) != Some(environment_id) {
+                continue;
+            }
+            let Some(url) = profile
+                .get("httpBaseUrl")
+                .or_else(|| profile.get("wsBaseUrl"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            if is_loopback_url(url) {
+                has_loopback = true;
+            } else {
+                has_non_loopback = true;
+            }
+        }
+        if has_loopback {
+            Ok(Some(CatalogLocality::Loopback))
+        } else if has_non_loopback {
+            Ok(Some(CatalogLocality::NonLoopback))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Saved `SshConnectionProfile` targets for `environment_id`, without reading the OS store.
+    pub fn ssh_targets_for_environment(
+        &self,
+        environment_id: &str,
+    ) -> Result<Vec<SshTarget>, String> {
+        let _file = self.lock();
+        let Some(StoredCatalog { catalog, .. }) = self.read()? else {
+            return Ok(Vec::new());
+        };
+        let Some(profiles) = catalog.get("profiles").and_then(Value::as_array) else {
+            return Ok(Vec::new());
+        };
+        let mut targets = Vec::new();
+        for profile in profiles {
+            if profile.get("_tag").and_then(Value::as_str) != Some("SshConnectionProfile") {
+                continue;
+            }
+            if profile.get("environmentId").and_then(Value::as_str) != Some(environment_id) {
+                continue;
+            }
+            let Some(raw_target) = profile.get("target") else {
+                continue;
+            };
+            if let Ok(target) = serde_json::from_value::<SshTarget>(raw_target.clone()) {
+                targets.push(target);
+            }
+        }
+        Ok(targets)
     }
 
     /// The catalog with its secrets put back, from the OS store or this session's memory.
@@ -262,5 +367,95 @@ mod tests {
         let restored = json(&next_session.get().unwrap().unwrap());
         assert_eq!(restored["credentials"], json("[]"));
         assert_eq!(restored["profiles"], json(SSH_CATALOG)["profiles"]);
+    }
+
+    #[test]
+    fn classifies_loopback_and_non_loopback_urls() {
+        for url in [
+            "http://127.0.0.1:3773/",
+            "http://127.0.1.1:8080/",
+            "http://localhost:3773/",
+            "http://LOCALHOST./",
+            "http://app.localhost:5173/",
+            "http://[::1]:3773/",
+            "http://[::ffff:127.0.0.1]:3773/",
+        ] {
+            assert!(is_loopback_url(url), "{url} should be loopback");
+        }
+        for url in [
+            "http://192.168.1.10:3773/",
+            "https://pod.tailnet.ts.net/",
+            "http://0.0.0.0:3773/",
+            "not-a-url",
+        ] {
+            assert!(!is_loopback_url(url), "{url} should not be loopback");
+        }
+    }
+
+    #[test]
+    fn reads_saved_profile_locality_and_ssh_targets_without_keyring() {
+        let home = tempfile::tempdir().unwrap();
+        let catalog = ConnectionCatalog::new(home.path(), Credentials::new(Box::new(FailingStore)));
+        let raw = r#"{
+            "schemaVersion": 1,
+            "targets": [],
+            "profiles": [
+                {
+                    "_tag": "BearerConnectionProfile",
+                    "connectionId": "bearer:local-copy",
+                    "environmentId": "env-loopback",
+                    "label": "Local Copy",
+                    "httpBaseUrl": "http://localhost:4100/",
+                    "wsBaseUrl": "ws://localhost:4100/"
+                },
+                {
+                    "_tag": "BearerConnectionProfile",
+                    "connectionId": "bearer:ipv6-local",
+                    "environmentId": "env-v6",
+                    "label": "IPv6 Local",
+                    "httpBaseUrl": "http://[::1]:4100/",
+                    "wsBaseUrl": "ws://[::1]:4100/"
+                },
+                {
+                    "_tag": "BearerConnectionProfile",
+                    "connectionId": "bearer:lan",
+                    "environmentId": "env-remote",
+                    "label": "LAN",
+                    "httpBaseUrl": "http://192.168.1.50:3773/",
+                    "wsBaseUrl": "ws://192.168.1.50:3773/"
+                },
+                {
+                    "_tag": "SshConnectionProfile",
+                    "connectionId": "ssh:env-ssh",
+                    "environmentId": "env-ssh",
+                    "label": "Devbox",
+                    "target": {"alias": "devbox", "hostname": "devbox.lan", "username": "me", "port": 2222}
+                }
+            ],
+            "credentials": [],
+            "remoteDpopTokens": [],
+            "disabledEnvironmentIds": []
+        }"#;
+        catalog.set(raw).unwrap();
+
+        assert_eq!(
+            catalog.environment_locality("env-loopback").unwrap(),
+            Some(CatalogLocality::Loopback)
+        );
+        assert_eq!(
+            catalog.environment_locality("env-v6").unwrap(),
+            Some(CatalogLocality::Loopback)
+        );
+        assert_eq!(
+            catalog.environment_locality("env-remote").unwrap(),
+            Some(CatalogLocality::NonLoopback)
+        );
+        assert_eq!(catalog.environment_locality("env-ssh").unwrap(), None);
+        assert_eq!(catalog.environment_locality("unknown").unwrap(), None);
+
+        let ssh_targets = catalog.ssh_targets_for_environment("env-ssh").unwrap();
+        assert_eq!(ssh_targets.len(), 1);
+        assert_eq!(ssh_targets[0].alias, "devbox");
+        assert_eq!(ssh_targets[0].port, Some(2222));
     }
 }

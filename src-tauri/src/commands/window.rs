@@ -45,21 +45,40 @@ pub fn reveal_main_window(app: &AppHandle) {
 /// One HTTP client for the shell; TLS uses the ring provider, as the updater does.
 pub fn http_client() -> Result<reqwest::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
-    CLIENT
+    cached_http_client(&CLIENT, false)
+}
+
+/// Requests to local bootstraps and SSH forwards must not leave the loopback endpoint.
+pub(super) fn loopback_http_client() -> Result<reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    cached_http_client(&CLIENT, true)
+}
+
+fn cached_http_client(
+    client: &OnceLock<Result<reqwest::Client, String>>,
+    loopback_only: bool,
+) -> Result<reqwest::Client, String> {
+    client
         .get_or_init(|| {
             if rustls::crypto::CryptoProvider::get_default().is_none() {
                 let _ = rustls::crypto::ring::default_provider().install_default();
             }
-            reqwest::Client::builder()
+            let builder = reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(15))
                 .read_timeout(Duration::from_secs(60))
                 .user_agent(format!(
                     "{}/{}",
                     crate::brand::URL_SCHEME,
                     env!("CARGO_PKG_VERSION")
-                ))
-                .build()
-                .map_err(|error| error.to_string())
+                ));
+            let builder = if loopback_only {
+                builder
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::none())
+            } else {
+                builder
+            };
+            builder.build().map_err(|error| error.to_string())
         })
         .clone()
 }

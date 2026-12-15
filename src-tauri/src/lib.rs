@@ -89,6 +89,7 @@ fn manage_bridge_state(
         userdata.clone(),
         artifacts()?,
     ));
+    app.manage(remote::port_forwards::PortForwards::default());
     app.manage(remote::wsl::WslBackend::new(
         remote::wsl::WslClient::system(),
         remote::wsl::installed(),
@@ -168,6 +169,13 @@ fn create_main_window(
 fn stop_local_sidecar(app: &tauri::AppHandle) {
     if let Some(environment) = app.try_state::<LocalEnvironment>() {
         environment.stop();
+    }
+}
+
+/// Ends every user-requested SSH port forward.
+fn close_port_forwards(app: &tauri::AppHandle) {
+    if let Some(forwards) = app.try_state::<remote::port_forwards::PortForwards>() {
+        forwards.close_all();
     }
 }
 
@@ -404,12 +412,14 @@ pub fn run() {
                 RunEvent::ExitRequested { .. } => {
                     clear_notification_badge(app_handle);
                     stop_local_sidecar(app_handle);
+                    close_port_forwards(app_handle);
                     close_ssh_sessions(app_handle);
                     stop_wsl_backend(app_handle);
                 }
                 RunEvent::Exit => {
                     log::info!("Application exiting");
                     stop_local_sidecar(app_handle);
+                    close_port_forwards(app_handle);
                     close_ssh_sessions(app_handle);
                     stop_wsl_backend(app_handle);
                 }

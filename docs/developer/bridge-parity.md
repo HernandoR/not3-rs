@@ -157,7 +157,18 @@ window; `src-tauri/src/commands/preview.rs` exposes them. Agent automation never
 Ferrum opens and drives those tabs in its headless Chromium (`runtime: "server"`), and the UI
 streams them. A tab the user opens for the primary environment loads in a desktop webview; a
 tab for another machine's environment uses that environment's server browser, because the
-shell has no preview tunnel to reach its localhost.
+shell has no preview tunnel to reach its localhost. For SSH environments, `forwardPort`
+binds `127.0.0.1` on this machine and connects to `127.0.0.1` on the SSH host. When
+OpenSSH supports `ControlMaster`, the app explicitly adds and cancels each listener on its
+authenticated session. Otherwise the app owns a foreground `ssh -N -L` process for each forward.
+Each forward belongs to the exact authenticated session generation that authorized it, so a
+reconnect cancels an in-flight standalone setup and old cleanup cannot remove the replacement
+session's listeners. A local port is published only after the owning process confirms that it
+bound the listener (`-O forward` success, or OpenSSH's own `-v` diagnostic log written with
+`-E` for a standalone child), never from a TCP connect that another local listener could
+answer; a taken port falls back to an ephemeral loopback port. Stopping a multiplexed forward
+closes the listener to new connections; existing connections may finish while the SSH session
+remains open. Disconnecting closes the session and its listeners.
 
 ### What a preview page can reach
 
@@ -203,7 +214,7 @@ the system webview allows; whether to close the capture gaps through Ferrum is a
 | `setBounds` | The `<webview>` element is part of the DOM | A native webview drawn over the UI: DOM popovers and menus above the panel are hidden under it, device-viewport scaling is clipped to the panel, and a click in the preview does not dismiss UI popovers |
 | `pickElement` | Annotation overlay with comments, voice, regions, strokes and a screenshot | Picks one element; source location and stack are empty. A page CSP that blocks the pick request makes the pick never resolve until it is cancelled |
 | Annotation theme, send state, voice | Drive the overlay | Accepted and ignored |
-| Preview tunnel and port forwards | Reach a remote environment's localhost | None: remote environments use their server browser; `forwardPort` and `sharesLoopback` are refused and no forward events come |
+| Preview tunnel and port forwards | Reach any remote environment's localhost via preview SOCKS5 proxy and WebSocket tunnel | No in-app preview tunnel (`onTunnelAccessRequest` / `resolveTunnelAccess`); port forwarding (`forwardPort`, `stopPortForward`, `listPortForwards`, `sharesLoopback`, `onPortForwards`) uses loopback-only OpenSSH listeners and reports locality from host/WSL/SSH/catalog state (non-SSH remote environments have no tunnel forwarding) |
 | Cookie import | Imports cookies from an installed browser | Lists no source; `importBrowserCookies` is refused |
 | Screenshots, recording, picture-in-picture, artifact actions | Captured from the webview | Capture reports `capture-unavailable`; the other actions are refused. The UI still shows these controls |
 | `onPointerEvent` | Pointer input from the page | Not sent |
@@ -235,12 +246,12 @@ state saved before it is kept.
 ## Summary
 
 - Implemented: synchronous, from the bridge snapshot: 16
-- Implemented in the webview, no command: 17
-- Implemented: Rust command: 75
-- Implemented: event the shell emits: 10
-- Subscribes; the shell does not emit this event yet: 8
+- Implemented in the webview, no command: 15
+- Implemented: Rust command: 80
+- Implemented: event the shell emits: 13
+- Subscribes; the shell does not emit this event yet: 7
 - Reports unavailable (not in v1): 19
-- Refused: rejects with a message the UI shows: 8
+- Refused: rejects with a message the UI shows: 6
 - Not implemented: rejects with `BridgeMethodNotImplementedError`: 0
 
 ## Methods
@@ -349,10 +360,10 @@ methods this shell adds to the contract: the local server state behind the block
 | `preview.clearCache` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.getPreviewConfig` | preview | Implemented in the webview, no command |
 | `preview.resolveTunnelAccess` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
-| `preview.forwardPort` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
-| `preview.stopPortForward` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
-| `preview.listPortForwards` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
-| `preview.sharesLoopback` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
+| `preview.forwardPort` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.stopPortForward` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.listPortForwards` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
+| `preview.sharesLoopback` | preview | Implemented: Rust command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.listBrowserImportSources` | preview | Reports unavailable (not in v1); partial parity, see [Preview browser](#preview-browser) |
 | `preview.importBrowserCookies` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
 | `preview.setAnnotationTheme` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
@@ -370,7 +381,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `preview.recording.stopScreencast` | preview | Implemented in the webview, no command; partial parity, see [Preview browser](#preview-browser) |
 | `preview.recording.save` | preview | Refused: rejects with a message the UI shows; partial parity, see [Preview browser](#preview-browser) |
 | `preview.onTunnelAccessRequest` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
-| `preview.onPortForwards` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
+| `preview.onPortForwards` | preview | Implemented: event the shell emits; partial parity, see [Preview browser](#preview-browser) |
 | `preview.annotationVoice.onEvent` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
 | `preview.recording.onInput` | preview | Subscribes; the shell does not emit this event yet; partial parity, see [Preview browser](#preview-browser) |
 | `preview.onStateChange` | preview | Implemented: event the shell emits; partial parity, see [Preview browser](#preview-browser) |

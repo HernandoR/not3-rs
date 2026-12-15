@@ -558,6 +558,38 @@ async previewPickElement(tabId: string) : Promise<Result<JsonValue | null, strin
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async previewSharesLoopback(environmentId: string) : Promise<Result<boolean, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_shares_loopback", { environmentId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewForwardPort(environmentId: string, remotePort: number) : Promise<Result<DesktopPortForward, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_forward_port", { environmentId, remotePort }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewStopPortForward(environmentId: string, remotePort: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_stop_port_forward", { environmentId, remotePort }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async previewListPortForwards() : Promise<Result<DesktopPortForward[], string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("preview_list_port_forwards") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -616,6 +648,7 @@ export type ColorScheme = "system" | "light" | "dark"
 export type ContextMenuItem = { id: string; label: string; detail?: string | null; disabled?: boolean | null; header?: boolean | null; iconImage?: string | null; separatorBefore?: boolean | null; checked?: boolean | null; children?: ContextMenuItem[] | null }
 export type ContextMenuSource = "mouse" | "keyboard"
 export type DesktopCompatibility = "compatible"
+export type DesktopPortForward = { environmentId: string; remotePort: number; localPort: number }
 export type DesktopTheme = "light" | "dark" | "system"
 /**
  * A host the UI offers (`DesktopDiscoveredSshHost`).

@@ -12,6 +12,10 @@ use std::collections::BTreeMap;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::{Duration, Instant};
 
 /// Set in the environment of an `ssh` this app starts, so the app answers as its askpass helper.
@@ -510,6 +514,7 @@ impl SshClient {
             master: None,
             forward: None,
             accept_new_host_key: false,
+            lifetime: SessionLifetime::new(),
         };
         let mut prompts = 0;
         let mut asked_host_key = false;
@@ -643,79 +648,313 @@ pub struct Session {
     /// The password or code the user typed; kept in memory for this session only.
     pub secret: Option<String>,
     master: Option<(Child, PathBuf)>,
-    forward: Option<Child>,
+    forward: Option<StandaloneForward>,
     /// Set for the one sign-in after the user trusted a changed host key.
     accept_new_host_key: bool,
+    lifetime: SessionLifetime,
+}
+
+/// Identifies and cancels one authenticated session. Clones share an identity, so replacing
+/// a session ends its previous generation: setup and cleanup for that session cannot touch
+/// its replacement.
+#[derive(Clone, Debug)]
+pub(crate) struct SessionLifetime(Arc<AtomicBool>);
+
+impl SessionLifetime {
+    fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    pub(super) fn is_active(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn end(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+/// A standalone `ssh -N -L` child and the private file holding its own diagnostic log.
+struct StandaloneForward {
+    child: Child,
+    log_path: PathBuf,
+    // OpenSSH keeps the log open for its lifetime; remove the directory after reaping it.
+    _log_dir: tempfile::TempDir,
+}
+
+impl StandaloneForward {
+    fn is_open(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        match self.child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {}
+            Err(error) => return Err(format!("Could not stop SSH port forward: {error}")),
+        }
+        if let Err(error) = self.child.kill() {
+            if !matches!(self.child.try_wait(), Ok(Some(_))) {
+                return Err(format!("Could not stop SSH port forward: {error}"));
+            }
+        }
+        self.child
+            .wait()
+            .map_err(|error| format!("Could not stop SSH port forward: {error}"))?;
+        Ok(())
+    }
+}
+
+impl Drop for StandaloneForward {
+    fn drop(&mut self) {
+        if self.is_open() {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// What a port forward needs to open a listener without holding the session lock.
+pub struct ForwardTransport {
+    client: SshClient,
+    host: String,
+    target: SshTarget,
+    identity_files: Vec<String>,
+    secret: Option<String>,
+    master_socket: Option<PathBuf>,
+    pub(super) lifetime: SessionLifetime,
+}
+
+pub(super) struct ForwardListener(Option<ListenerKind>);
+
+enum ListenerKind {
+    Master(MasterListener),
+    Child(StandaloneForward),
+}
+
+/// A multiplexed listener needs only the control socket, not authentication state.
+struct MasterListener {
+    client: SshClient,
+    socket: PathBuf,
+    host: String,
+    spec: String,
+}
+
+impl MasterListener {
+    fn control_forward(&self, operation: &str) -> Result<(), BindOrSshError> {
+        let output = self
+            .client
+            .command()
+            .args(["-F", "none", "-o"])
+            .arg(format!("ControlPath={}", self.socket.display()))
+            .args(["-O", operation, "-L", &self.spec, "--", &self.host])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| BindOrSshError::Other(format!("Could not run ssh: {error}")))?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Some OpenSSH versions report a failed cancellation on stderr but exit successfully.
+        if output.status.success() && (operation != "cancel" || stderr.trim().is_empty()) {
+            return Ok(());
+        }
+        if operation == "forward" && stderr.contains("Port forwarding failed") {
+            return Err(BindOrSshError::BindConflict);
+        }
+        Err(BindOrSshError::Other(failure_message(
+            &self.host,
+            &stderr,
+            &[],
+        )))
+    }
+}
+
+impl ForwardListener {
+    pub(super) fn is_open(&mut self) -> bool {
+        match self.0.as_mut() {
+            Some(ListenerKind::Master(listener)) => {
+                listener.socket.exists()
+                    && check_master(&listener.client, &listener.socket, &listener.host)
+            }
+            Some(ListenerKind::Child(listener)) => listener.is_open(),
+            None => false,
+        }
+    }
+
+    pub(super) fn close(&mut self) -> Result<(), String> {
+        match self.0.as_mut() {
+            Some(ListenerKind::Master(listener)) => {
+                if listener.socket.exists() {
+                    listener
+                        .control_forward("cancel")
+                        .map_err(BindOrSshError::into_message)?;
+                }
+            }
+            Some(ListenerKind::Child(listener)) => listener.stop()?,
+            None => {}
+        }
+        self.0 = None;
+        Ok(())
+    }
+}
+
+impl Drop for ForwardListener {
+    fn drop(&mut self) {
+        if let Err(error) = self.close() {
+            log::warn!("Could not stop SSH port forward: {error}");
+        }
+    }
+}
+
+impl ForwardTransport {
+    fn standalone_command(&self, spec: &str) -> Command {
+        let mut command =
+            authenticating_command_for(&self.client, &self.target, self.secret.as_deref(), false);
+        command.args([
+            "-N",
+            "-v",
+            "-S",
+            "none",
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "IgnoreUnknown=ForkAfterAuthentication",
+            "-o",
+            "ForkAfterAuthentication=no",
+            "-o",
+            "GatewayPorts=no",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-L",
+            spec,
+        ]);
+        command
+    }
+
+    /// Listens on `127.0.0.1:<remote_port>` if free, otherwise on an ephemeral loopback port.
+    pub(super) fn open_port_forward(
+        &self,
+        remote_port: u16,
+    ) -> Result<(u16, ForwardListener), String> {
+        // The reservation is released before ssh binds, so even a fallback port may be taken.
+        let mut local_port = reserve_local_port(remote_port)?;
+        for _ in 0..2 {
+            match self.spawn_port_forward_on(local_port, remote_port) {
+                Ok(listener) => return Ok((local_port, listener)),
+                Err(BindOrSshError::BindConflict) => local_port = reserve_ephemeral_port()?,
+                Err(error) => return Err(error.into_message()),
+            }
+        }
+        self.spawn_port_forward_on(local_port, remote_port)
+            .map(|listener| (local_port, listener))
+            .map_err(BindOrSshError::into_message)
+    }
+
+    fn spawn_port_forward_on(
+        &self,
+        local_port: u16,
+        remote_port: u16,
+    ) -> Result<ForwardListener, BindOrSshError> {
+        self.check_session()?;
+        let spec = format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}");
+        if let Some(socket) = &self.master_socket {
+            // A multiplexed `ssh -N -L` can leave its listener on the master after
+            // the client exits. Explicitly undo the same request when the forward stops.
+            let listener = MasterListener {
+                client: self.client.clone(),
+                socket: socket.clone(),
+                host: self.host.clone(),
+                spec,
+            };
+            listener.control_forward("forward")?;
+            self.check_session()?;
+            return Ok(ForwardListener(Some(ListenerKind::Master(listener))));
+        }
+        // A standalone client reads the user's SSH config for authentication and routing.
+        // Refuse extra forwards rather than opening listeners the UI did not request.
+        let config = self
+            .standalone_command(&spec)
+            .args(["-G", "--", &self.host])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| {
+                BindOrSshError::Other(format!("Could not read SSH configuration: {error}"))
+            })?;
+        let effective = String::from_utf8_lossy(&config.stdout);
+        if !config.status.success()
+            || effective
+                .lines()
+                .filter(|line| line.starts_with("localforward "))
+                .count()
+                != 1
+            || effective.lines().any(|line| {
+                line.starts_with("remoteforward ") || line.starts_with("dynamicforward ")
+            })
+        {
+            return Err(BindOrSshError::Other(
+                "The SSH configuration must allow the requested forward without additional forwards.".to_string(),
+            ));
+        }
+        self.check_session()?;
+        let forward = spawn_standalone_forward(
+            &self.host,
+            &self.identity_files,
+            &self.lifetime,
+            |log_path| {
+                let mut command = self.standalone_command(&spec);
+                command.arg("-E").arg(log_path).args(["--", &self.host]);
+                command
+            },
+        )?;
+        Ok(ForwardListener(Some(ListenerKind::Child(forward))))
+    }
+
+    fn check_session(&self) -> Result<(), BindOrSshError> {
+        if self.lifetime.is_active() {
+            Ok(())
+        } else {
+            Err(BindOrSshError::Other(
+                super::port_forwards::UNAVAILABLE_ERROR.to_string(),
+            ))
+        }
+    }
+}
+
+enum BindOrSshError {
+    BindConflict,
+    Other(String),
+}
+
+impl BindOrSshError {
+    fn into_message(self) -> String {
+        match self {
+            Self::BindConflict => "Could not bind a local forwarding port.".to_string(),
+            Self::Other(message) => message,
+        }
+    }
 }
 
 impl Session {
-    fn base_args(&self, batch: bool) -> Vec<String> {
-        let mut args: Vec<String> = [
-            "-o",
-            if batch {
-                "BatchMode=yes"
-            } else {
-                "BatchMode=no"
-            },
-            "-o",
-            "ConnectTimeout=10",
-            "-o",
-            "RemoteCommand=none",
-            "-o",
-            "RequestTTY=no",
-            "-o",
-            "ServerAliveInterval=15",
-            "-o",
-            "ServerAliveCountMax=3",
-            // The server's WebSocket replies are uncompressed JSON. On a slow link (a dev pod
-            // across a VPN: ~190 ms RTT, ~50 KB/s), a reconnect burst of snapshots queues for
-            // tens of seconds in the tunnel; zlib cuts that JSON several times over.
-            "-o",
-            "Compression=yes",
-        ]
-        .map(String::from)
-        .to_vec();
-        if self.accept_new_host_key {
-            args.extend(["-o", "StrictHostKeyChecking=accept-new"].map(String::from));
-        }
-        if let Some(port) = self.target.port {
-            args.extend(["-p".to_string(), port.to_string()]);
-        }
-        args
-    }
-
-    /// An `ssh` that signs in itself: with keys and the agent only, or with the typed secret.
     fn authenticating_command(&self) -> Command {
-        let mut command = self.client.command();
-        command.args(self.base_args(self.secret.is_none()));
-        if let Some(secret) = &self.secret {
-            command
-                .env("SSH_ASKPASS", &self.client.askpass)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env(ASKPASS_MARKER, "1")
-                .env(ASKPASS_SECRET, secret);
-            if std::env::var_os("DISPLAY").is_none() {
-                command.env("DISPLAY", crate::brand::URL_SCHEME);
-            }
-        }
-        command
+        authenticating_command_for(
+            &self.client,
+            &self.target,
+            self.secret.as_deref(),
+            self.accept_new_host_key,
+        )
     }
 
     /// An `ssh` for one command: through the master when there is one.
     fn command(&self) -> Command {
-        match &self.master {
-            Some((_, socket)) => {
-                let mut command = self.client.command();
-                command.args(self.base_args(true)).args([
-                    "-o".to_string(),
-                    "ControlMaster=no".to_string(),
-                    "-o".to_string(),
-                    format!("ControlPath={}", socket.display()),
-                ]);
-                command
-            }
-            None => self.authenticating_command(),
-        }
+        command_for(
+            &self.client,
+            &self.target,
+            self.secret.as_deref(),
+            self.master.as_ref().map(|(_, socket)| socket.as_path()),
+            self.accept_new_host_key,
+        )
     }
 
     /// Signs in once; `Err` carries ssh's stderr.
@@ -723,7 +962,14 @@ impl Session {
         let Some(control_dir) = self.client.control_dir.clone() else {
             let output = self
                 .command()
-                .args(["--", &self.host, "exit", "0"])
+                .args([
+                    "-o",
+                    "ClearAllForwardings=yes",
+                    "--",
+                    &self.host,
+                    "exit",
+                    "0",
+                ])
                 .stdin(Stdio::null())
                 .output()
                 .map_err(|error| format!("Could not run ssh: {error}"))?;
@@ -733,11 +979,23 @@ impl Session {
                 Err(String::from_utf8_lossy(&output.stderr).to_string())
             };
         };
-        let socket = control_dir.join(socket_name(&self.target.key()));
-        let _ = std::fs::remove_file(&socket);
+        // A pending cancellation from an old session must never reach its replacement.
+        let socket = control_dir.join(socket_name(&crate::utils::random_hex(16)));
         let mut master = self
             .authenticating_command()
-            .args(["-M", "-N", "-o", "ControlPersist=no", "-o"])
+            .args([
+                "-M",
+                "-N",
+                "-o",
+                "ControlPersist=no",
+                "-o",
+                "IgnoreUnknown=ForkAfterAuthentication",
+                "-o",
+                "ForkAfterAuthentication=no",
+                "-o",
+                "ClearAllForwardings=yes",
+                "-o",
+            ])
             .arg(format!("ControlPath={}", socket.display()))
             .args(["--", &self.host])
             .stdin(Stdio::null())
@@ -755,7 +1013,8 @@ impl Session {
                 }
                 return Err(stderr);
             }
-            if socket.exists() && self.check_master(&socket) {
+            if socket.exists() && check_master(&self.client, &socket, &self.host) {
+                drain_stderr(master.stderr.take());
                 self.master = Some((master, socket));
                 return Ok(());
             }
@@ -768,23 +1027,11 @@ impl Session {
         }
     }
 
-    fn check_master(&self, socket: &Path) -> bool {
-        self.client
-            .command()
-            .arg("-o")
-            .arg(format!("ControlPath={}", socket.display()))
-            .args(["-O", "check", "--", &self.host])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-
     /// Runs `remote` on the host with `stdin` written to it.
     fn run(&self, remote: &[&str], stdin: &mut dyn std::io::Read) -> Result<Output, String> {
         let mut child = self
             .command()
+            .args(["-o", "ClearAllForwardings=yes"])
             .arg("--")
             .arg(&self.host)
             .args(remote)
@@ -820,7 +1067,7 @@ impl Session {
         if self.master.is_some() {
             let output = self
                 .command()
-                .args(["-O", "forward", "-L", &spec, "--", &self.host])
+                .args(["-F", "none", "-O", "forward", "-L", &spec, "--", &self.host])
                 .stdin(Stdio::null())
                 .output()
                 .map_err(|error| format!("Could not run ssh: {error}"))?;
@@ -831,47 +1078,75 @@ impl Session {
                     &self.identity_files,
                 ));
             }
-        } else {
-            let child = self
-                .command()
-                .args([
-                    "-N",
-                    "-o",
-                    "ExitOnForwardFailure=yes",
-                    "-L",
-                    &spec,
-                    "--",
-                    &self.host,
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|error| format!("Could not run ssh: {error}"))?;
-            self.forward = Some(child);
+            // `-O forward` returns only after the master bound its listener.
+            return Ok(local_port);
         }
-        let address = SocketAddr::from(([127, 0, 0, 1], local_port));
-        let deadline = Instant::now() + CONNECT_WAIT;
-        while TcpStream::connect_timeout(&address, Duration::from_millis(500)).is_err() {
-            if !self.is_open() || Instant::now() > deadline {
-                return Err(format!(
-                    "The port forward to {} did not come up.",
-                    self.host
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let forward = spawn_standalone_forward(
+            &self.host,
+            &self.identity_files,
+            &self.lifetime,
+            |log_path| {
+                let mut command = self.command();
+                command
+                    .args([
+                        "-N",
+                        "-v",
+                        "-S",
+                        "none",
+                        "-o",
+                        "ControlMaster=no",
+                        "-o",
+                        "IgnoreUnknown=ForkAfterAuthentication",
+                        "-o",
+                        "ForkAfterAuthentication=no",
+                        "-o",
+                        "GatewayPorts=no",
+                        "-o",
+                        "ExitOnForwardFailure=yes",
+                    ])
+                    .arg("-E")
+                    .arg(log_path)
+                    .args(["-L", &spec, "--", &self.host]);
+                command
+            },
+        )
+        .map_err(BindOrSshError::into_message)?;
+        self.forward = Some(forward);
         Ok(local_port)
+    }
+
+    pub fn forward_transport(&mut self) -> Option<ForwardTransport> {
+        if !self.is_open() {
+            return None;
+        }
+        Some(ForwardTransport {
+            client: self.client.clone(),
+            host: self.host.clone(),
+            target: self.target.clone(),
+            identity_files: self.identity_files.clone(),
+            secret: if self.master.is_none() {
+                self.secret.clone()
+            } else {
+                None
+            },
+            master_socket: self.master.as_ref().map(|(_, socket)| socket.clone()),
+            lifetime: self.lifetime.clone(),
+        })
+    }
+
+    pub(super) fn lifetime(&self) -> &SessionLifetime {
+        &self.lifetime
     }
 
     /// Whether the master (or the forward, without one) still runs.
     pub fn is_open(&mut self) -> bool {
-        let process = match (&mut self.master, &mut self.forward) {
-            (Some((master, _)), _) => master,
-            (None, Some(forward)) => forward,
-            (None, None) => return true,
-        };
-        matches!(process.try_wait(), Ok(None))
+        if let Some((master, _)) = self.master.as_mut() {
+            return matches!(master.try_wait(), Ok(None));
+        }
+        match self.forward.as_mut() {
+            Some(forward) => forward.is_open(),
+            None => true,
+        }
     }
 
     pub fn host(&self) -> &str {
@@ -881,17 +1156,13 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        for child in [
-            self.forward.as_mut(),
-            self.master.as_mut().map(|(master, _)| master),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
+        self.lifetime.end();
+        if let Some(forward) = self.forward.as_mut() {
+            let _ = forward.stop();
         }
-        if let Some((_, socket)) = &self.master {
+        if let Some((master, socket)) = self.master.as_mut() {
+            let _ = master.kill();
+            let _ = master.wait();
             let _ = std::fs::remove_file(socket);
         }
     }
@@ -948,6 +1219,242 @@ pub fn forward_answers(local_port: u16, limit: Duration) -> bool {
     stream.read_exact(&mut head).is_ok() && &head == b"HTTP/"
 }
 
+fn base_args_for(target: &SshTarget, batch: bool, accept_new_host_key: bool) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-o",
+        if batch {
+            "BatchMode=yes"
+        } else {
+            "BatchMode=no"
+        },
+        "-o",
+        "ConnectTimeout=10",
+        "-o",
+        "RemoteCommand=none",
+        "-o",
+        "RequestTTY=no",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=3",
+        // The server's WebSocket replies are uncompressed JSON. On a slow link (a dev pod
+        // across a VPN: ~190 ms RTT, ~50 KB/s), a reconnect burst of snapshots queues for
+        // tens of seconds in the tunnel; zlib cuts that JSON several times over.
+        "-o",
+        "Compression=yes",
+    ]
+    .map(String::from)
+    .to_vec();
+    if accept_new_host_key {
+        args.extend(["-o", "StrictHostKeyChecking=accept-new"].map(String::from));
+    }
+    if let Some(port) = target.port {
+        args.extend(["-p".to_string(), port.to_string()]);
+    }
+    args
+}
+
+/// An `ssh` that signs in itself: with keys and the agent only, or with the typed secret.
+fn authenticating_command_for(
+    client: &SshClient,
+    target: &SshTarget,
+    secret: Option<&str>,
+    accept_new_host_key: bool,
+) -> Command {
+    let mut command = client.command();
+    command.args(base_args_for(target, secret.is_none(), accept_new_host_key));
+    if let Some(secret) = secret {
+        command
+            .env("SSH_ASKPASS", &client.askpass)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(ASKPASS_MARKER, "1")
+            .env(ASKPASS_SECRET, secret);
+        if std::env::var_os("DISPLAY").is_none() {
+            command.env("DISPLAY", crate::brand::URL_SCHEME);
+        }
+    }
+    command
+}
+
+fn command_for(
+    client: &SshClient,
+    target: &SshTarget,
+    secret: Option<&str>,
+    master_socket: Option<&Path>,
+    accept_new_host_key: bool,
+) -> Command {
+    match master_socket {
+        Some(socket) => {
+            let mut command = client.command();
+            command
+                .args(base_args_for(target, true, accept_new_host_key))
+                .args([
+                    "-o".to_string(),
+                    "ControlMaster=no".to_string(),
+                    "-o".to_string(),
+                    format!("ControlPath={}", socket.display()),
+                ]);
+            command
+        }
+        None => authenticating_command_for(client, target, secret, accept_new_host_key),
+    }
+}
+
+fn check_master(client: &SshClient, socket: &Path, host: &str) -> bool {
+    client
+        .command()
+        .args(["-F", "none"])
+        .arg("-o")
+        .arg(format!("ControlPath={}", socket.display()))
+        .args(["-O", "check", "--", host])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn is_bind_conflict(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("address already in use")
+        || lower.contains("cannot listen to port")
+        || lower.contains("could not request local forwarding")
+}
+
+/// Runs one standalone `ssh -N -L` child and waits until OpenSSH itself confirms that the
+/// listener bound. A TCP connect to the local port proves nothing while setup can pause: an
+/// unrelated local listener could answer it and be published as the forward.
+fn spawn_standalone_forward(
+    host: &str,
+    identity_files: &[String],
+    lifetime: &SessionLifetime,
+    build: impl FnOnce(&Path) -> Command,
+) -> Result<StandaloneForward, BindOrSshError> {
+    // Keep readiness in OpenSSH's own diagnostic log, away from stderr where the remote
+    // server and helper programs may print arbitrary text.
+    let log_dir = tempfile::tempdir().map_err(|error| {
+        BindOrSshError::Other(format!(
+            "Could not create a private SSH log directory: {error}"
+        ))
+    })?;
+    let log_path = log_dir.path().join("startup.log");
+    let child = build(&log_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| BindOrSshError::Other(format!("Could not run ssh: {error}")))?;
+    let mut forward = StandaloneForward {
+        child,
+        log_path,
+        _log_dir: log_dir,
+    };
+    if let Err(error) = wait_for_standalone_forward(&mut forward, host, identity_files, lifetime) {
+        let _ = forward.stop();
+        return Err(error);
+    }
+    Ok(forward)
+}
+
+fn wait_for_standalone_forward(
+    forward: &mut StandaloneForward,
+    host: &str,
+    identity_files: &[String],
+    lifetime: &SessionLifetime,
+) -> Result<(), BindOrSshError> {
+    let deadline = Instant::now() + CONNECT_WAIT;
+    loop {
+        if !lifetime.is_active() {
+            return Err(BindOrSshError::Other(
+                super::port_forwards::UNAVAILABLE_ERROR.to_string(),
+            ));
+        }
+        if !forward.is_open() {
+            let log = read_ssh_log(&forward.log_path);
+            if is_bind_conflict(&log) {
+                return Err(BindOrSshError::BindConflict);
+            }
+            return Err(BindOrSshError::Other(failure_message(
+                host,
+                &ssh_log_message(&log),
+                identity_files,
+            )));
+        }
+        let log = read_ssh_log(&forward.log_path);
+        if ssh_log_confirms_forward(&log) {
+            if !lifetime.is_active() {
+                return Err(BindOrSshError::Other(
+                    super::port_forwards::UNAVAILABLE_ERROR.to_string(),
+                ));
+            }
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(BindOrSshError::Other(format!(
+                "The port forward to {host} did not come up."
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// OpenSSH logs this in `client_loop`, which it enters only after `ssh_init_forwarding`
+/// bound every requested `-L` listener under `ExitOnForwardFailure=yes`.
+fn ssh_log_confirms_forward(log: &str) -> bool {
+    log.lines()
+        .any(|line| line.trim_end() == "debug1: Entering interactive session.")
+}
+
+fn read_ssh_log(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    const LIMIT: u64 = 32 * 1024;
+    let mut bytes = Vec::new();
+    if let Ok(mut file) = std::fs::File::open(path) {
+        if let Ok(metadata) = file.metadata() {
+            let start = metadata.len().saturating_sub(LIMIT);
+            if file.seek(SeekFrom::Start(start)).is_ok() {
+                let _ = file.take(LIMIT).read_to_end(&mut bytes);
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Keeps ssh's error lines for the UI out of `-v` diagnostic noise.
+fn ssh_log_message(log: &str) -> String {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with("debug1: ")
+                && !line.starts_with("debug2: ")
+                && !line.starts_with("debug3: ")
+        })
+        .collect();
+    if lines.is_empty() {
+        log.trim().to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn drain_stderr(stream: Option<std::process::ChildStderr>) {
+    let Some(stream) = stream else { return };
+    let spawned = std::thread::Builder::new()
+        .name("ssh-forward-stderr".into())
+        .spawn(move || {
+            use std::io::{BufRead, BufReader};
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                log::debug!(target: "ssh", "{line}");
+            }
+        });
+    if let Err(error) = spawned {
+        log::warn!("Could not drain ssh forward stderr: {error}");
+    }
+}
+
 fn socket_name(key: &str) -> String {
     use sha2::{Digest, Sha256};
     crate::utils::hex(&Sha256::digest(key.as_bytes())[..8])
@@ -958,4 +1465,48 @@ fn free_local_port() -> Result<u16, String> {
         .and_then(|listener| listener.local_addr())
         .map(|address| address.port())
         .map_err(|error| format!("Could not reserve a local port: {error}"))
+}
+
+fn ipv6_loopback_taken(port: u16) -> bool {
+    matches!(
+        TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, port)),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse
+    )
+}
+
+pub(crate) fn reserve_local_port(preferred: u16) -> Result<u16, String> {
+    if preferred == 0 {
+        return Err("Remote port must be between 1 and 65535.".to_string());
+    }
+    if let Ok(listener) = TcpListener::bind(("127.0.0.1", preferred)) {
+        if !ipv6_loopback_taken(preferred) {
+            drop(listener);
+            return Ok(preferred);
+        }
+    }
+    reserve_ephemeral_port()
+}
+
+fn reserve_ephemeral_port() -> Result<u16, String> {
+    const ATTEMPTS: usize = 8;
+    let mut held = Vec::with_capacity(ATTEMPTS);
+    for _ in 0..ATTEMPTS {
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|error| format!("Could not reserve a local port: {error}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|error| format!("Could not read reserved local port: {error}"))?
+            .port();
+        if !ipv6_loopback_taken(port) {
+            drop(listener);
+            drop(held);
+            return Ok(port);
+        }
+        held.push(listener);
+    }
+    held.into_iter()
+        .next()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|address| address.port())
+        .ok_or_else(|| "Could not reserve a local port.".to_string())
 }

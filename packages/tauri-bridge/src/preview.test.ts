@@ -1,4 +1,7 @@
-import { INCOGNITO_BROWSER_PROFILE_ID } from '@t3tools/contracts'
+import {
+  type EnvironmentId,
+  INCOGNITO_BROWSER_PROFILE_ID,
+} from '@t3tools/contracts'
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { afterEach, describe, expect, it } from 'vite-plus/test'
 
@@ -130,5 +133,81 @@ describe('createPreviewBridge', () => {
 
     expect(states).toEqual(['tab-a'])
     expect(links).toEqual([link])
+  })
+
+  it('forwards, lists, stops, and checks loopback sharing through Tauri commands', async () => {
+    const sshEnv = 'ssh:host' as EnvironmentId
+    const forward = { environmentId: sshEnv, remotePort: 3000, localPort: 3001 }
+    const calls = recordCalls(command => {
+      switch (command) {
+        case 'preview_shares_loopback':
+          return false
+        case 'preview_forward_port':
+          return forward
+        case 'preview_list_port_forwards':
+          return [forward]
+        default:
+          return null
+      }
+    })
+    const preview = createPreviewBridge(silent)
+
+    await expect(preview.sharesLoopback(sshEnv)).resolves.toBe(false)
+    await expect(preview.forwardPort(sshEnv, 3000)).resolves.toEqual(forward)
+    await expect(preview.listPortForwards()).resolves.toEqual([forward])
+    await preview.stopPortForward(sshEnv, 3000)
+
+    expect(calls).toEqual([
+      ['preview_shares_loopback', { environmentId: 'ssh:host' }],
+      ['preview_forward_port', { environmentId: 'ssh:host', remotePort: 3000 }],
+      ['preview_list_port_forwards', {}],
+      [
+        'preview_stop_port_forward',
+        { environmentId: 'ssh:host', remotePort: 3000 },
+      ],
+    ])
+  })
+
+  it('surfaces Rust error tags from sharesLoopback and forwardPort', async () => {
+    mockIPC(command => {
+      if (command === 'preview_shares_loopback') {
+        return Promise.reject(
+          'LoopbackTunnelUnavailableError: Connect to this SSH environment before forwarding a port.'
+        )
+      }
+      if (command === 'preview_forward_port') {
+        return Promise.reject(
+          'LoopbackTunnelSameMachineError: This environment already shares loopback with this machine.'
+        )
+      }
+      return null
+    })
+    const preview = createPreviewBridge(silent)
+
+    await expect(
+      preview.sharesLoopback('ssh:offline' as EnvironmentId)
+    ).rejects.toThrow('LoopbackTunnelUnavailableError')
+    await expect(
+      preview.forwardPort('local' as EnvironmentId, 3000)
+    ).rejects.toThrow('LoopbackTunnelSameMachineError')
+  })
+
+  it('delivers array port forward events and ignores non-array payloads', () => {
+    const handlers = new Map<string, (payload: unknown) => void>()
+    const listen: Listen = (event, handler) => {
+      handlers.set(event, handler as (payload: unknown) => void)
+      return () => handlers.delete(event)
+    }
+    const preview = createPreviewBridge(listen)
+    const delivered: unknown[] = []
+    preview.onPortForwards(forwards => delivered.push(forwards))
+
+    const snapshot = [
+      { environmentId: 'ssh:host', remotePort: 5173, localPort: 5173 },
+    ]
+    handlers.get(BRIDGE_EVENTS.previewPortForwards)?.({ invalid: true })
+    handlers.get(BRIDGE_EVENTS.previewPortForwards)?.(snapshot)
+
+    expect(delivered).toEqual([snapshot])
   })
 })
