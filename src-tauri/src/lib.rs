@@ -230,6 +230,7 @@ pub fn run() {
         app_builder = app_builder.plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_state_flags(tauri_plugin_window_state::StateFlags::all())
+                .with_filter(|label| label == MAIN_WEBVIEW)
                 .build(),
         );
     }

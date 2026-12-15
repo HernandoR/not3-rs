@@ -1,6 +1,6 @@
-//! The `not3-preview://` scheme carries the element-pick message, a preview page's only way
-//! back to the app. The handler answers only a webview labelled `preview-<n>` whose tab is
-//! picking, so a page cannot push a pick nobody asked for.
+//! The `not3-preview://` scheme carries the element-pick and pointer messages, a preview page's
+//! only way back to the app. Pick replies are answered only for a `preview-<n>` webview that is
+//! picking; pointer events are accepted only from the tab's active inline or PiP surface.
 
 use super::{Host, Preview, LABEL_PREFIX, PAGE_API};
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ pub enum PickStatus {
     Forbidden,
     Malformed,
     NotPicking,
+    RateLimited,
 }
 
 impl PickStatus {
@@ -23,6 +24,7 @@ impl PickStatus {
             Self::Forbidden => 403,
             Self::Malformed => 400,
             Self::NotPicking => 409,
+            Self::RateLimited => 429,
         }
     }
 }
@@ -54,33 +56,54 @@ pub struct Picked {
     pub rect: Rect,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PointerPhase {
+    Move,
+    Click,
+}
+
+/// A pointer message is page-reported display data, never trusted input: the shell forwards it
+/// as an event after validation and bounds its rate per active surface.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pointer {
+    pub phase: PointerPhase,
+    pub x: f64,
+    pub y: f64,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PickMessage {
     Picked(Picked),
     Cancelled,
+    Pointer(Pointer),
 }
 
 impl PickMessage {
     fn within_limits(&self) -> bool {
-        let Self::Picked(Picked { element, rect }) = self else {
-            return true;
-        };
-        let short = |value: &str, max: usize| value.len() <= max;
-        short(&element.tag_name, 64)
-            && element
-                .selector
-                .as_deref()
-                .is_none_or(|selector| short(selector, 2048))
-            && short(&element.html_preview, 4096)
-            && element
-                .component_name
-                .as_deref()
-                .is_none_or(|name| short(name, 256))
-            && short(&element.styles, 16 * 1024)
-            && [rect.x, rect.y, rect.width, rect.height]
-                .iter()
-                .all(|value| value.is_finite())
+        match self {
+            Self::Picked(Picked { element, rect }) => {
+                let short = |value: &str, max: usize| value.len() <= max;
+                short(&element.tag_name, 64)
+                    && element
+                        .selector
+                        .as_deref()
+                        .is_none_or(|selector| short(selector, 2048))
+                    && short(&element.html_preview, 4096)
+                    && element
+                        .component_name
+                        .as_deref()
+                        .is_none_or(|name| short(name, 256))
+                    && short(&element.styles, 16 * 1024)
+                    && [rect.x, rect.y, rect.width, rect.height]
+                        .iter()
+                        .all(|value| value.is_finite())
+            }
+            Self::Cancelled => true,
+            Self::Pointer(Pointer { x, y, .. }) => x.is_finite() && y.is_finite(),
+        }
     }
 }
 
@@ -108,6 +131,7 @@ pub fn receive<H: Host + 'static>(
         return PickStatus::Malformed;
     }
     match parse(body) {
+        Some(PickMessage::Pointer(pointer)) => preview.deliver_pointer(label, pointer),
         Some(message) => preview.deliver_pick(label, message),
         None => PickStatus::Malformed,
     }
