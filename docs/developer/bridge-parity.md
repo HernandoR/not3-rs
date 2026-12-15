@@ -161,8 +161,14 @@ shell has no preview tunnel to reach its localhost. For SSH environments, `forwa
 binds `127.0.0.1` on this machine and connects to `127.0.0.1` on the SSH host. When
 OpenSSH supports `ControlMaster`, the app explicitly adds and cancels each listener on its
 authenticated session. Otherwise the app owns a foreground `ssh -N -L` process for each forward.
-Stopping a multiplexed forward closes the listener to new connections; existing connections
-may finish while the SSH session remains open. Disconnecting closes the session and its listeners.
+Each forward belongs to the exact authenticated session generation that authorized it, so a
+reconnect cancels an in-flight standalone setup and old cleanup cannot remove the replacement
+session's listeners. A local port is published only after the owning process confirms that it
+bound the listener (`-O forward` success, or OpenSSH's own `-v` diagnostic log written with
+`-E` for a standalone child), never from a TCP connect that another local listener could
+answer; a taken port falls back to an ephemeral loopback port. Stopping a multiplexed forward
+closes the listener to new connections; existing connections may finish while the SSH session
+remains open. Disconnecting closes the session and its listeners.
 
 ### What a preview page can reach
 

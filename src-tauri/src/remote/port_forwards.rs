@@ -2,7 +2,7 @@
 //! `listPortForwards` / `sharesLoopback`). Each active forward owns an OpenSSH listener
 //! and releases it on stop, disconnect, or quit.
 
-use super::ssh::ForwardListener;
+use super::ssh::{ForwardListener, SessionLifetime};
 use super::SshEnvironments;
 use crate::commands::connection_catalog::{CatalogLocality, ConnectionCatalog};
 use crate::snapshot::{
@@ -37,6 +37,7 @@ pub trait PortForwardSink {
 struct ActiveForward {
     forward: DesktopPortForward,
     ssh_key: String,
+    lifetime: SessionLifetime,
     listener: ForwardListener,
 }
 
@@ -169,12 +170,14 @@ impl PortForwards {
                     && entry.forward.remote_port == remote_port
             }) {
                 let existing = &forwards[index];
-                if context
-                    .ssh
-                    .is_session_connected(&existing.ssh_key, environment_id)
-                {
+                if let Some(forward) = context.ssh.with_forward_session(
+                    &existing.ssh_key,
+                    environment_id,
+                    &existing.lifetime,
+                    || existing.forward.clone(),
+                ) {
                     emit_if_changed(&forwards, changed, sink);
-                    return Ok(existing.forward.clone());
+                    return Ok(forward);
                 }
                 drop(forwards.remove(index));
                 changed = true;
@@ -198,6 +201,7 @@ impl PortForwards {
         };
 
         let (local_port, mut listener) = transport.open_port_forward(remote_port)?;
+        let lifetime = transport.lifetime.clone();
 
         let forward = DesktopPortForward {
             environment_id: environment_id.to_string(),
@@ -206,16 +210,26 @@ impl PortForwards {
         };
         let mut forwards = self.forwards.lock().expect("port forwards lock");
         let pruned = prune_dead(&mut forwards);
-        if !context.ssh.is_session_connected(&ssh_key, environment_id) || !listener.is_open() {
+        let published =
+            context
+                .ssh
+                .with_forward_session(&ssh_key, environment_id, &lifetime, || {
+                    if !listener.is_open() {
+                        return false;
+                    }
+                    forwards.push(ActiveForward {
+                        forward: forward.clone(),
+                        ssh_key: ssh_key.clone(),
+                        lifetime: lifetime.clone(),
+                        listener,
+                    });
+                    sink.emit(collect_forwards(&forwards));
+                    true
+                });
+        if published != Some(true) {
             emit_if_changed(&forwards, pruned, sink);
             return Err(UNAVAILABLE_ERROR.to_string());
         }
-        forwards.push(ActiveForward {
-            forward: forward.clone(),
-            ssh_key,
-            listener,
-        });
-        sink.emit(collect_forwards(&forwards));
         Ok(forward)
     }
 
@@ -260,19 +274,11 @@ impl PortForwards {
         list
     }
 
-    pub fn stop_for_ssh(
-        &self,
-        ssh_key: &str,
-        environment_id: Option<&str>,
-        sink: &impl PortForwardSink,
-    ) {
+    pub(crate) fn stop_for_ssh(&self, lifetime: &SessionLifetime, sink: &impl PortForwardSink) {
         let mut forwards = self.forwards.lock().expect("port forwards lock");
         let pruned = prune_dead(&mut forwards);
         let before = forwards.len();
-        forwards.retain(|entry| {
-            entry.ssh_key != ssh_key
-                && environment_id != Some(entry.forward.environment_id.as_str())
-        });
+        forwards.retain(|entry| !entry.lifetime.is_same(lifetime));
         emit_if_changed(&forwards, pruned || forwards.len() != before, sink);
     }
 
@@ -309,7 +315,7 @@ fn normalized_base_url(url: &str) -> String {
 
 fn prune_dead(forwards: &mut Vec<ActiveForward>) -> bool {
     let before = forwards.len();
-    forwards.retain_mut(|entry| entry.listener.is_open());
+    forwards.retain_mut(|entry| entry.lifetime.is_active() && entry.listener.is_open());
     forwards.len() != before
 }
 

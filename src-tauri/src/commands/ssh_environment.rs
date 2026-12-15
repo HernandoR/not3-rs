@@ -242,8 +242,7 @@ pub async fn ensure_ssh_environment(
         };
         if let Some(replaced) = replaced {
             app.state::<PortForwards>().stop_for_ssh(
-                &replaced.ssh_key,
-                replaced.environment_id.as_deref(),
+                &replaced,
                 &crate::commands::preview::MainWebviewForwards(&app),
             );
         }
@@ -258,12 +257,12 @@ pub async fn ensure_ssh_environment(
 #[specta::specta]
 pub async fn disconnect_ssh_environment(app: AppHandle, target: SshTarget) -> Result<(), String> {
     blocking(move || {
-        let disconnected = app.state::<SshEnvironments>().disconnect_session(&target)?;
-        app.state::<PortForwards>().stop_for_ssh(
-            &disconnected.ssh_key,
-            disconnected.environment_id.as_deref(),
-            &crate::commands::preview::MainWebviewForwards(&app),
-        );
+        if let Some(disconnected) = app.state::<SshEnvironments>().disconnect_session(&target)? {
+            app.state::<PortForwards>().stop_for_ssh(
+                &disconnected,
+                &crate::commands::preview::MainWebviewForwards(&app),
+            );
+        }
         Ok(())
     })
     .await
