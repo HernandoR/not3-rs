@@ -110,18 +110,18 @@ fn ensure_canonical_artifacts_dir(dir: &Path) -> Result<PathBuf, String> {
 /// outside it.
 struct ArtifactsDir {
     canonical: PathBuf,
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     handle: File,
 }
 
 impl ArtifactsDir {
     fn open(dir: &Path) -> Result<Self, String> {
         let canonical = canonical_artifacts_dir(dir)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         let handle = open_dir_handle(&canonical)?;
         Ok(Self {
             canonical,
-            #[cfg(unix)]
+            #[cfg(any(unix, windows))]
             handle,
         })
     }
@@ -196,7 +196,8 @@ fn open_dir_handle(canonical: &Path) -> Result<File, String> {
 }
 
 /// Opens `relative` beneath the trusted directory handle, walking each component with `O_NOFOLLOW`
-/// and checking the opened file's own metadata.
+/// and checking the opened file's own metadata. `O_NONBLOCK` keeps a FIFO or other special file
+/// from blocking the open before the regular-file check rejects it.
 #[cfg(unix)]
 fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<File, String> {
     let mut components = relative.components().peekable();
@@ -209,7 +210,7 @@ fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<Fi
             .map_err(|_| "Preview artifact path is not valid.".to_string())?;
         let is_last = components.peek().is_none();
         let flags = if is_last {
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | libc::O_NOCTTY
         } else {
             libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC
         };
@@ -239,68 +240,147 @@ fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<Fi
     Err("Preview artifact is not a regular file.".to_string())
 }
 
-/// Windows has no `openat`; reject reparse points on every intermediate component and open the
-/// final file with `FILE_FLAG_OPEN_REPARSE_POINT`, then verify its attributes on the handle.
+#[cfg(windows)]
+fn open_dir_handle(canonical: &Path) -> Result<File, String> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_TRAVERSE,
+    };
+
+    let mut options = OpenOptions::new();
+    options.read(true);
+    options.access_mode(FILE_GENERIC_READ | FILE_TRAVERSE);
+    options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+    let handle = options
+        .open(canonical)
+        .map_err(|error| format!("Preview artifacts directory is unavailable: {error}"))?;
+    let meta = handle
+        .metadata()
+        .map_err(|error| format!("Preview artifacts directory is unavailable: {error}"))?;
+    if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0
+    {
+        return Err("Preview artifacts directory is invalid.".to_string());
+    }
+    Ok(handle)
+}
+
+#[cfg(windows)]
+fn open_windows_relative(parent: &File, name: &OsStr, directory: bool) -> Result<File, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        NtCreateFile, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN,
+        FILE_OPEN_REPARSE_POINT, FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use windows_sys::Win32::Foundation::{OBJ_CASE_INSENSITIVE, UNICODE_STRING};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_GENERIC_READ, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    let wide: Vec<u16> = name.encode_wide().collect();
+    let length = wide
+        .len()
+        .checked_mul(std::mem::size_of::<u16>())
+        .and_then(|length| u16::try_from(length).ok())
+        .ok_or_else(|| "Preview artifact path is not valid.".to_string())?;
+    if length == 0 {
+        return Err("Preview artifact path is not valid.".to_string());
+    }
+    let object_name = UNICODE_STRING {
+        Length: length,
+        MaximumLength: length,
+        Buffer: wide.as_ptr() as *mut u16,
+    };
+    let mut attributes = OBJECT_ATTRIBUTES::default();
+    attributes.Length = std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32;
+    attributes.RootDirectory = parent.as_raw_handle();
+    attributes.ObjectName = &object_name;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE;
+
+    let access = if directory {
+        FILE_GENERIC_READ | FILE_TRAVERSE
+    } else {
+        FILE_GENERIC_READ
+    };
+    let create_options = FILE_OPEN_REPARSE_POINT
+        | FILE_SYNCHRONOUS_IO_NONALERT
+        | if directory {
+            FILE_DIRECTORY_FILE
+        } else {
+            FILE_NON_DIRECTORY_FILE
+        };
+    let mut handle: windows_sys::Win32::Foundation::HANDLE = std::ptr::null_mut();
+    let mut io_status = IO_STATUS_BLOCK::default();
+    let status = unsafe {
+        NtCreateFile(
+            &mut handle,
+            access,
+            &attributes,
+            &mut io_status,
+            std::ptr::null(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            FILE_OPEN,
+            create_options,
+            std::ptr::null(),
+            0,
+        )
+    };
+    if status < 0 {
+        return Err(format!(
+            "Could not open preview artifact: NTSTATUS 0x{:08X}",
+            status as u32
+        ));
+    }
+    if handle.is_null() {
+        return Err("Could not open preview artifact.".to_string());
+    }
+    Ok(unsafe { File::from_raw_handle(handle) })
+}
+
+/// Opens `relative` by walking each component through the trusted directory handle with
+/// `NtCreateFile`, opening reparse points themselves and rejecting them before continuing.
 #[cfg(windows)]
 fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<File, String> {
-    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    let mut parent = dir.canonical.clone();
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
     let mut components = relative.components().peekable();
+    let mut owned_dir: Option<File> = None;
     while let Some(component) = components.next() {
         let Component::Normal(name) = component else {
             return Err("Preview artifact is not a regular file.".to_string());
         };
-        let path = parent.join(name);
-        if components.peek().is_some() {
-            let meta = std::fs::symlink_metadata(&path)
-                .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
-            if meta.file_type().is_symlink()
-                || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-                || !meta.is_dir()
-            {
-                return Err("Preview artifact is not a regular file.".to_string());
-            }
-            parent = path;
-            continue;
-        }
-        let mut options = OpenOptions::new();
-        options.read(true);
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-        let file = options
-            .open(&path)
-            .map_err(|error| format!("Could not open preview artifact: {error}"))?;
+        let is_last = components.peek().is_none();
+        let parent = owned_dir.as_ref().unwrap_or(&dir.handle);
+        let file = open_windows_relative(parent, name, !is_last)?;
         let meta = file
             .metadata()
             .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 || !meta.is_file() {
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
             return Err("Preview artifact is not a regular file.".to_string());
         }
-        return Ok(file);
+        if is_last {
+            if !meta.is_file() {
+                return Err("Preview artifact is not a regular file.".to_string());
+            }
+            return Ok(file);
+        }
+        if !meta.is_dir() {
+            return Err("Preview artifact is not a regular file.".to_string());
+        }
+        owned_dir = Some(file);
     }
     Err("Preview artifact is not a regular file.".to_string())
 }
 
 #[cfg(not(any(unix, windows)))]
-fn open_regular_file_no_follow(dir: &ArtifactsDir, relative: &Path) -> Result<File, String> {
-    let path = dir.path_of(relative);
-    let link_meta = std::fs::symlink_metadata(&path)
-        .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
-    if link_meta.file_type().is_symlink() || !link_meta.file_type().is_file() {
-        return Err("Preview artifact is not a regular file.".to_string());
-    }
-    let file = OpenOptions::new()
-        .read(true)
-        .open(&path)
-        .map_err(|error| format!("Could not open preview artifact: {error}"))?;
-    let meta = file
-        .metadata()
-        .map_err(|error| format!("Could not inspect preview artifact: {error}"))?;
-    if !meta.is_file() {
-        return Err("Preview artifact is not a regular file.".to_string());
-    }
-    Ok(file)
+fn open_regular_file_no_follow(_dir: &ArtifactsDir, _relative: &Path) -> Result<File, String> {
+    Err("Preview artifacts are not available on this platform.".to_string())
 }
 
 /// Validates and opens `raw_path` beneath `dir`, returning the trusted path of the opened file.
@@ -640,13 +720,39 @@ mod tests {
         let nested = linked_dir.join("nested.png");
         assert!(resolve_existing_artifact_path(&dir, nested.to_str().unwrap()).is_err());
         assert!(read_artifact_png_bytes(&dir, nested.to_str().unwrap()).is_err());
+    }
 
+    #[test]
+    fn reads_nested_artifacts_inside_the_artifacts_dir() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(ARTIFACTS_DIR_NAME);
         let subdir = dir.join("nested");
         std::fs::create_dir_all(&subdir).unwrap();
         std::fs::write(subdir.join("ok.png"), b"ok-png").unwrap();
+
         assert_eq!(
             read_artifact_png_bytes(&dir, subdir.join("ok.png").to_str().unwrap()).unwrap(),
             b"ok-png"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_special_files_without_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::time::{Duration, Instant};
+
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join(ARTIFACTS_DIR_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("pipe.png");
+        let path = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+
+        let started = Instant::now();
+        assert!(resolve_existing_artifact_path(&dir, fifo.to_str().unwrap()).is_err());
+        assert!(read_artifact_png_bytes(&dir, fifo.to_str().unwrap()).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

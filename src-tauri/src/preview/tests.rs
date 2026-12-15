@@ -313,6 +313,32 @@ fn back_and_forward_navigate_the_active_surface_from_one_shared_history() {
 }
 
 #[test]
+fn inactive_surface_loads_do_not_commit_the_shared_history() {
+    let preview = preview();
+    preview.create_tab("tab-a", TabDefaults::default()).unwrap();
+    let inline = preview.label_of("tab-a").unwrap();
+    let pip = pip_label(&inline);
+    preview.page_load(&inline, &url("http://localhost:5173/a"), true);
+    preview.open_pip("tab-a").unwrap();
+
+    // A late inline load while popped out records what inline will show, not a history entry.
+    preview.page_load(&inline, &url("http://localhost:5173/b"), true);
+    preview.page_load(&pip, &url("http://localhost:5173/c"), true);
+    preview.close_pip("tab-a").unwrap();
+    assert_eq!(
+        preview.host().navigated().last().cloned(),
+        Some((inline.clone(), url("http://localhost:5173/c")))
+    );
+    preview.page_load(&inline, &url("http://localhost:5173/c"), true);
+
+    preview.go_back("tab-a").unwrap();
+    assert_eq!(
+        preview.host().navigated().last().cloned(),
+        Some((inline.clone(), url("http://localhost:5173/a")))
+    );
+}
+
+#[test]
 fn page_loads_report_the_tab_state_to_the_main_webview() {
     let preview = preview();
     preview.create_tab("tab-a", TabDefaults::default()).unwrap();

@@ -201,8 +201,9 @@ Preview pages are untrusted. The shell keeps them away from the app:
   preview or ephemeral incognito store). Back/forward step one shell-side history shared by both
   surfaces by navigating the active one, and element picking follows the active surface.
 - **Artifacts.** Saved preview recordings pass identifier, MIME and size checks. Reads, reveals
-  and clipboard copies authorize the path against the artifacts directory before opening, reject
-  symlinks or reparse points at open, and apply the byte cap to the opened handle.
+  and clipboard copies authorize the path against the artifacts directory, open it relative to a
+  trusted directory handle, reject symlinks or reparse points at open, and apply the byte cap to
+  the opened handle.
 - **Separate data.** Preview cookies and storage live in their own store (a `preview-browser`
   folder under the app's local data directory; a `WKWebsiteDataStore` identifier on macOS),
   apart from the main UI's. The incognito profile uses an ephemeral store.

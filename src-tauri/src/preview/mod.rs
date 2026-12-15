@@ -1050,7 +1050,9 @@ impl<H: Host + 'static> Preview<H> {
             let mut tabs = self.lock();
             tabs.by_surface_label(label)
                 .and_then(|(tab_id, tab, is_pip)| {
-                    if !is_pip {
+                    // Only the active surface commits shared history; a hidden surface's load
+                    // records its own URL for docking but cannot append or duplicate entries.
+                    if !is_pip && started {
                         tab.inline_url = Some(url.to_string());
                     }
                     if is_pip != tab.picture_in_picture {
