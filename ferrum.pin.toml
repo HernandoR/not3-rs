@@ -41,10 +41,22 @@
 # - HernandoR/Ferrum#26: in-app sign-in, sign-out and status for Claude Code
 #   (`claude auth login`) and Codex (`codex app-server` account login) through provider.auth.*;
 #   the workers control plane reports canAuthenticate false (also offered upstream as
-#   ttulttul/Ferrum#508).
+#   ttulttul/Ferrum#508);
+# - HernandoR/Ferrum#27: workflow definition editing through `workflows.getDefinition`,
+#   `workflows.saveDefinition` and `workflows.deleteDefinition`, with `workflows.subscribe`
+#   revisions for edits made on disk and `workflowSkippedRunsKept` pruning of imported
+#   skipped-run history; it reads and writes source only, and does not run JavaScript or
+#   TypeScript definitions;
+# - HernandoR/Ferrum#28: `provider.mcpSignIn.start` and `.complete` through gateway-owned OAuth
+#   and live Claude and Codex sessions, signed-in HTTP MCP servers routed through
+#   `/mcp/up/<name>` with the provider credential, grant cleanup on settings changes and sign-in
+#   notices; the workers control plane still returns typed refusals;
+# - HernandoR/Ferrum#29: `server.getProviderRuntimeModeLimits` in the reference's request and
+#   response shape, discovering Claude Auto limits from settings files on the native server
+#   (the workers control plane reports none).
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "7ce0a2257a3189e4b86e2ca806e6c18eb52078dd"
+commit = "6f8f309dbd47574275f2adc43be791777e22344a"
 contract = "0.1.15"
 database_migration = 133
 
