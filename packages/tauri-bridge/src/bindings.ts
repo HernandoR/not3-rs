@@ -19,6 +19,9 @@ async getBridgeSnapshot() : Promise<BridgeSnapshot> {
 async refreshWindowControls() : Promise<void> {
     await TAURI_INVOKE("refresh_window_controls");
 },
+async quitKey(key: QuitKey) : Promise<void> {
+    await TAURI_INVOKE("quit_key", { key });
+},
 async sendNativeNotification(title: string, body: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("send_native_notification", { title, body }) };
@@ -770,6 +773,7 @@ export type PreflightOutcome =
  */
 export type PreviewRecordingArtifact = { id: string; tabId: string; path: string; mimeType: string; sizeBytes: number; createdAt: string }
 export type ProviderKind = "core" | "private-network"
+export type QuitKey = "press" | "repeat" | "release" | "cancel"
 export type Reachability = "loopback" | "lan" | "private-network"
 export type RuntimeArch = "arm64" | "x64" | "other"
 export type ServerExposureState = { mode: ExposureMode; endpointUrl: string | null; advertisedHost: string | null; tailscaleServeEnabled: boolean; tailscaleServePort: number }

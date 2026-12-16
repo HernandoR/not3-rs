@@ -3,6 +3,7 @@ import { listen as listenToTauri } from '@tauri-apps/api/event'
 import { commands } from './bindings.ts'
 import { BRIDGE_EVENTS, createDesktopBridge, type Listen } from './bridge.ts'
 import { importLegacyLocalStorage } from './legacyLocalStorage.ts'
+import { installQuitShortcut } from './quitShortcut.ts'
 import { SnapshotStore, type BridgeSnapshot } from './snapshot.ts'
 import { installWindowControls } from './windowControls.ts'
 import { installWindowDrag } from './windowDrag.ts'
@@ -82,6 +83,14 @@ export function install(boot: BridgeBoot): void {
   if (boot.snapshot.clientPlatform === 'darwin') {
     installWindowDrag()
     installWindowControls(snapshot, () => commands.refreshWindowControls())
+  } else {
+    installQuitShortcut(key => {
+      commands
+        .quitKey(key)
+        .catch((error: unknown) =>
+          console.warn('Could not handle quit shortcut', error)
+        )
+    })
   }
   Object.defineProperty(window, 'desktopBridge', {
     value: createDesktopBridge({ snapshot, listen }),

@@ -14,8 +14,11 @@ mod deep_link;
 mod home;
 mod import;
 mod init_script;
+#[cfg(target_os = "macos")]
+mod mac_input;
 mod menu;
 mod preview;
+mod quit_shortcut;
 mod remote;
 mod sidecar;
 mod snapshot;
@@ -59,9 +62,11 @@ fn manage_bridge_state(
         LegacyImport::run(&electron, &userdata, &client_settings, &catalog);
     let exposure = commands::server_exposure::ServerExposure::open(&userdata);
     let mut snapshot = BridgeSnapshot::new(AppBranding::for_build(tauri::is_dev()));
-    snapshot.language = client_settings.saved_language();
+    let saved = client_settings.get().ok().flatten();
+    snapshot.language = saved.as_ref().and_then(commands::client_settings::language);
     snapshot.local_environment_enabled = exposure.local_environment_enabled();
     app.manage(SnapshotState::new(snapshot));
+    app.manage(quit_shortcut::Shortcut::new(saved.as_ref()));
     app.manage(client_settings);
     app.manage(catalog);
     app.manage(legacy_import);
@@ -159,6 +164,8 @@ fn create_main_window(
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(16.0, 24.0));
     let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    mac_input::install(&window)?;
     // The menu bar stays hidden; the accelerators stay.
     if !cfg!(target_os = "macos") {
         window.hide_menu()?;
@@ -326,6 +333,7 @@ pub fn run() {
             let app = window.app_handle();
             match event {
                 WindowEvent::Focused(true) => clear_notification_badge(app),
+                WindowEvent::Focused(false) => quit_shortcut::cancel(app),
                 WindowEvent::Resized(_) => {
                     let fullscreen = window.is_fullscreen().unwrap_or(false);
                     let snapshot = app.state::<SnapshotState>();

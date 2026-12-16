@@ -260,8 +260,8 @@ state saved before it is kept.
 - Implemented: synchronous, from the bridge snapshot: 16
 - Implemented in the webview, no command: 14
 - Implemented: Rust command: 86
-- Implemented: event the shell emits: 14
-- Subscribes; the shell does not emit this event yet: 6
+- Implemented: event the shell emits: 17
+- Subscribes; the shell does not emit this event yet: 3
 - Reports unavailable (not in v1): 19
 - Refused: rejects with a message the UI shows: 1
 - Not implemented: rejects with `BridgeMethodNotImplementedError`: 0
@@ -421,9 +421,9 @@ methods this shell adds to the contract: the local server state behind the block
 | `getPathForFile` | preload | Implemented in the webview, no command |
 | `getWindowZoomFactor` | preload | Implemented: synchronous, from the bridge snapshot |
 | `onMenuAction` | preload | Implemented: event the shell emits |
-| `onQuitShortcut` | preload | Subscribes; the shell does not emit this event yet |
-| `onTrackpadScrollBegin` | preload | Subscribes; the shell does not emit this event yet |
-| `onTrackpadScrollEnd` | preload | Subscribes; the shell does not emit this event yet |
+| `onQuitShortcut` | preload | Implemented: event the shell emits; Cmd+Q on macOS, Ctrl+Q in the main webview elsewhere. `confirmQuit` selects direct, hold or double press. Menu clicks quit directly. |
+| `onTrackpadScrollBegin` | preload | Implemented: event the shell emits; macOS AppKit scroll phase began |
+| `onTrackpadScrollEnd` | preload | Implemented: event the shell emits; macOS scroll ended (including momentum) or cancelled |
 | `getLocalServerState` | shell | Implemented: synchronous, from the bridge snapshot |
 | `onLocalServerStateChange` | shell | Implemented: synchronous, from the bridge snapshot |
 | `getSavedLanguage` | shell | Implemented: synchronous, from the bridge snapshot |
