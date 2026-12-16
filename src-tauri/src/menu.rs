@@ -25,6 +25,7 @@ const ZOOM_IN: &str = "zoom-in";
 const ZOOM_OUT: &str = "zoom-out";
 const TOGGLE_FULLSCREEN: &str = "toggle-fullscreen";
 const CLOSE_WINDOW: &str = "close-window";
+const QUIT: &str = "quit";
 const CONTEXT_PREFIX: &str = "context:";
 
 /// Chromium's zoom steps: half a level each, a level being a factor of 1.2.
@@ -68,7 +69,8 @@ pub fn application_menu(app: &AppHandle) -> MenuResult<Menu<Wry>> {
         file.item(&MenuItemBuilder::with_id(CLOSE_WINDOW, "Close Window").build(app)?)
     } else {
         let quit = if cfg!(windows) { "Exit" } else { "Quit" };
-        file.item(&PredefinedMenuItem::quit(app, Some(quit))?)
+        // The predefined accelerator would quit before the webview sees Ctrl+Q.
+        file.item(&MenuItemBuilder::with_id(QUIT, quit).build(app)?)
     };
 
     let edit = SubmenuBuilder::new(app, "Edit")
@@ -193,6 +195,7 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     }
     let window = main_window(app);
     match id {
+        QUIT => app.exit(0),
         OPEN_SETTINGS | PASTE_AS_TEXT => emit_menu_action(app, id),
         RELOAD | FORCE_RELOAD => {
             if let Some(webview) = main_webview(app) {

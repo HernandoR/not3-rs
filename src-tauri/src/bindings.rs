@@ -13,10 +13,12 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         provider_auth, server_exposure, ssh_environment, updates, web_links, window, wsl,
     };
     use crate::menu;
+    use crate::quit_shortcut;
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
         bridge::get_bridge_snapshot,
         bridge::refresh_window_controls,
+        quit_shortcut::quit_key,
         notifications::send_native_notification,
         window::get_local_environment_bearer_token,
         window::reveal_window,

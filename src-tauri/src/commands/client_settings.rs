@@ -1,5 +1,4 @@
-//! The webview's client settings, kept in the shell's own file. The shell reads only the UI
-//! language out of them, for the snapshot.
+//! The webview's client settings. The shell reads the snapshot language and quit mode.
 
 use crate::snapshot::{BridgeSnapshot, SnapshotState};
 use serde_json::Value;
@@ -47,10 +46,6 @@ impl ClientSettings {
         crate::home::write_atomic_with(&self.path, &contents, rename).map_err(failed)
     }
 
-    pub fn saved_language(&self) -> Option<String> {
-        language(&self.get().ok()??)
-    }
-
     /// Saves `settings` and puts their language in the snapshot; the snapshot to publish if it
     /// changed.
     pub fn apply(
@@ -64,7 +59,7 @@ impl ClientSettings {
     }
 }
 
-fn language(settings: &Value) -> Option<String> {
+pub fn language(settings: &Value) -> Option<String> {
     settings.get("language")?.as_str().map(str::to_string)
 }
 
@@ -81,10 +76,13 @@ pub async fn get_client_settings(
 pub async fn set_client_settings(
     app: AppHandle,
     store: State<'_, ClientSettings>,
+    shortcut: State<'_, crate::quit_shortcut::Shortcut>,
     snapshot: State<'_, SnapshotState>,
     settings: Value,
 ) -> Result<(), String> {
-    if let Some(updated) = store.apply(&snapshot, &settings)? {
+    let updated = store.apply(&snapshot, &settings)?;
+    shortcut.settings_changed(&settings);
+    if let Some(updated) = updated {
         crate::snapshot::publish(&app, updated);
     }
     Ok(())

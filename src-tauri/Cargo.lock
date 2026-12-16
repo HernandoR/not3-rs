@@ -2681,6 +2681,7 @@ name = "not3code"
 version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "chrono",
  "drag",
  "getrandom 0.3.4",
