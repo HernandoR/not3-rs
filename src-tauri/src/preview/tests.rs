@@ -399,10 +399,19 @@ fn find_in_page_reports_the_match_count_and_active_match() {
 const PICK: &str = r#"{"type":"picked","element":{"tagName":"button","selector":"main > button","htmlPreview":"<button>Go</button>","componentName":"Toolbar","styles":"color: red;"},"rect":{"x":1,"y":2,"width":30,"height":40}}"#;
 
 /// Waits on another thread until the tab has asked its page for a pick.
-fn wait_until_picking(preview: &Preview<FakeHost>, tab_id: &str) {
-    while !preview.is_picking(tab_id) {
-        std::thread::yield_now();
-    }
+fn start_pick(preview: &Arc<Preview<FakeHost>>) -> Picking {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    // is_picking becomes true before the host receives .pick(). Run through
+    // dispatch to the first await before the test changes the active surface.
+    let preview = Arc::clone(preview);
+    let mut pick = Box::pin(async move { preview.pick_element("tab-a").await });
+    assert!(pick
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+        .is_pending());
+    tauri::async_runtime::spawn(pick)
 }
 
 #[test]
@@ -417,11 +426,7 @@ fn the_pick_channel_answers_only_a_preview_webview_that_is_picking() {
         PickStatus::NotPicking
     );
 
-    let picking = {
-        let preview = Arc::clone(&preview);
-        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
-    };
-    wait_until_picking(&preview, "tab-a");
+    let picking = start_pick(&preview);
 
     assert_eq!(
         scheme::receive(&preview, "main", "POST", "/pick", PICK.as_bytes()),
@@ -456,11 +461,7 @@ fn the_pick_channel_answers_only_a_preview_webview_that_is_picking() {
 fn a_cancelled_pick_resolves_to_nothing() {
     let preview = preview();
     preview.create_tab("tab-a", TabDefaults::default()).unwrap();
-    let picking = {
-        let preview = Arc::clone(&preview);
-        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
-    };
-    wait_until_picking(&preview, "tab-a");
+    let picking = start_pick(&preview);
     preview.cancel_pick("tab-a");
     assert_eq!(
         tauri::async_runtime::block_on(picking).unwrap().unwrap(),
@@ -491,11 +492,7 @@ fn picking_tab() -> (Arc<Preview<FakeHost>>, String, Picking) {
     preview.create_tab("tab-a", TabDefaults::default()).unwrap();
     let label = preview.label_of("tab-a").unwrap();
     preview.page_load(&label, &url("http://localhost:5173/"), false);
-    let picking = {
-        let preview = Arc::clone(&preview);
-        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
-    };
-    wait_until_picking(&preview, "tab-a");
+    let picking = start_pick(&preview);
     (preview, label, picking)
 }
 
@@ -712,11 +709,7 @@ fn picking_follows_the_active_surface_and_transitions_cancel_pending_picks() {
     let inline = preview.label_of("tab-a").unwrap();
     preview.page_load(&inline, &url("http://localhost:5173/"), false);
 
-    let picking = {
-        let preview = Arc::clone(&preview);
-        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
-    };
-    wait_until_picking(&preview, "tab-a");
+    let picking = start_pick(&preview);
     preview.open_pip("tab-a").unwrap();
     assert_eq!(
         tauri::async_runtime::block_on(picking).unwrap().unwrap(),
@@ -729,11 +722,7 @@ fn picking_follows_the_active_surface_and_transitions_cancel_pending_picks() {
         .iter()
         .any(|(label, script)| label == &inline && script.contains("cancelPick")));
 
-    let picking = {
-        let preview = Arc::clone(&preview);
-        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
-    };
-    wait_until_picking(&preview, "tab-a");
+    let picking = start_pick(&preview);
     assert!(preview
         .host()
         .scripts()
@@ -752,11 +741,7 @@ fn picking_follows_the_active_surface_and_transitions_cancel_pending_picks() {
         .unwrap()
         .is_some());
 
-    let picking = {
-        let preview = Arc::clone(&preview);
-        tauri::async_runtime::spawn(async move { preview.pick_element("tab-a").await })
-    };
-    wait_until_picking(&preview, "tab-a");
+    let picking = start_pick(&preview);
     preview.close_pip("tab-a").unwrap();
     assert_eq!(
         tauri::async_runtime::block_on(picking).unwrap().unwrap(),
