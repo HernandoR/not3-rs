@@ -53,10 +53,15 @@
 #   notices; the workers control plane still returns typed refusals;
 # - HernandoR/Ferrum#29: `server.getProviderRuntimeModeLimits` in the reference's request and
 #   response shape, discovering Claude Auto limits from settings files on the native server
-#   (the workers control plane reports none).
+#   (the workers control plane reports none);
+# - HernandoR/Ferrum#30: routed `pullRequests.reportState` reports are validated and duplicate
+#   state or draft reports are ignored, rechecking linked snapshots in active threads and
+#   coalescing forced refreshes; `pullRequests.reviewGuide` and the MCP
+#   `read_pull_request_guide` tool serve the stored SQLite guide with the current PR head, while
+#   generation is not implemented and `run` stays null.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "6f8f309dbd47574275f2adc43be791777e22344a"
+commit = "60bc5eefab4ca514009ecd5ec566fa64a1523c16"
 contract = "0.1.15"
 database_migration = 133
 
