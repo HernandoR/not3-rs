@@ -57,11 +57,12 @@
 # - HernandoR/Ferrum#30: routed `pullRequests.reportState` reports are validated and duplicate
 #   state or draft reports are ignored, rechecking linked snapshots in active threads and
 #   coalescing forced refreshes; `pullRequests.reviewGuide` and the MCP
-#   `read_pull_request_guide` tool serve the stored SQLite guide with the current PR head, while
-#   generation is not implemented and `run` stays null.
+#   `read_pull_request_guide` tool serve the stored SQLite guide with the current PR head;
+# - HernandoR/Ferrum#31: native `pullRequests.generateReviewGuide` and MCP generation with
+#   `reviewGuideModelSelection`, `reviewGuideInstructions`, live run status and persisted guides.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "60bc5eefab4ca514009ecd5ec566fa64a1523c16"
+commit = "9b522a8cf2163f2205640794a4aba725a3c5d4cf"
 contract = "0.1.15"
 database_migration = 133
 
