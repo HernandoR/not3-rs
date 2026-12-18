@@ -64,9 +64,11 @@
 #   including authenticated runtime verification and logout.
 # - HernandoR/Ferrum#34: keep the host awake while agent runs are active, with platform-specific
 #   inhibitors and a 60-second release delay.
+# - HernandoR/Ferrum#36: release keep-awake holds when projects or provider runtimes remove active
+#   work, and hide the Windows inhibitor console window.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "ff7a9d1a385cde2c04b333f92bad27f9b8a10d07"
+commit = "ae2c4217c0cddb7cf215e11c8f10c2af99ded7a7"
 contract = "0.1.15"
 database_migration = 133
 
