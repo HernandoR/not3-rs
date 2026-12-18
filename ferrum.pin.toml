@@ -60,9 +60,13 @@
 #   `read_pull_request_guide` tool serve the stored SQLite guide with the current PR head;
 # - HernandoR/Ferrum#31: native `pullRequests.generateReviewGuide` and MCP generation with
 #   `reviewGuideModelSelection`, `reviewGuideInstructions`, live run status and persisted guides.
+# - HernandoR/Ferrum#33: Claude vendor installation and Antigravity personal Google sign-in,
+#   including authenticated runtime verification and logout.
+# - HernandoR/Ferrum#34: keep the host awake while agent runs are active, with platform-specific
+#   inhibitors and a 60-second release delay.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "9b522a8cf2163f2205640794a4aba725a3c5d4cf"
+commit = "ff7a9d1a385cde2c04b333f92bad27f9b8a10d07"
 contract = "0.1.15"
 database_migration = 133
 
