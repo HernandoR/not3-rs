@@ -248,7 +248,7 @@ jobs:
             **Full Changelog**: https://github.com/${{ github.repository }}/commits/${{ env.TAG }}
           releaseDraft: ${{ env.PRERELEASE != 'true' }}
           prerelease: ${{ env.PRERELEASE == 'true' }}
-          includeUpdaterJson: true
+          uploadUpdaterJson: true
           # OS and arch come from the matrix, so every asset name says which system it is for and
           # stays the same across releases (the README links to releases/latest/download/<name>).
           releaseAssetNamePattern: 'Not3-Code_${{ matrix.os }}-${{ matrix.arch }}[setup][ext]'
