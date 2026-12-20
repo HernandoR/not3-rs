@@ -9,7 +9,7 @@ import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/te
 import "vite-plus/test/config";
 import { defineConfig, type Connect, type Plugin } from "vite-plus";
 import * as Hash from "effect/Hash";
-import pkg from "./package.json" with { type: "json" };
+import rootPkg from "../../package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
 import { BRAND_NAME } from "@t3tools/shared/brand";
@@ -421,8 +421,8 @@ export default defineConfig(({ command, mode }) => {
   const configuredAppVersion =
     process.env.APP_VERSION?.trim() ||
     (command === "build" && !builtDev
-      ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
-      : pkg.version);
+      ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, rootPkg.version)
+      : rootPkg.version);
   return {
     run: {
       tasks: {
