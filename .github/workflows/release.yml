@@ -300,13 +300,9 @@ jobs:
       - name: Build Ferrum
         run: pnpm run ferrum:build --target ${{ matrix.target }}
 
-      - name: Upload release asset
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Prepare Ferrum release asset
         run: |
           cp src-tauri/binaries/ferrum-${{ matrix.target }} ferrum-${{ matrix.target }}
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --title "$TAG" --notes ""
-          gh release upload "$TAG" ferrum-${{ matrix.target }} --repo "$GITHUB_REPOSITORY" --clobber
           sha256sum ferrum-${{ matrix.target }} > ${{ matrix.target }}.sha256
 
       - name: Upload digest
@@ -322,6 +318,26 @@ jobs:
           name: ferrum-npm-${{ matrix.target }}
           path: ferrum-${{ matrix.target }}
           if-no-files-found: error
+
+  # Remote Ferrum assets must be attached after tauri-action creates the release. Uploading from
+  # build-ferrum-remote races tauri-action and those assets can disappear when the release is finalized.
+  attach-ferrum-release-assets:
+    needs: [publish-tauri, build-ferrum-remote]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download Ferrum binaries
+        uses: actions/download-artifact@v5
+        with:
+          pattern: ferrum-npm-*
+          merge-multiple: true
+          path: ferrum-release
+      - name: Attach Ferrum release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$TAG" ferrum-release/ferrum-x86_64-unknown-linux-musl ferrum-release/ferrum-aarch64-unknown-linux-musl --repo "$GITHUB_REPOSITORY" --clobber
 
   # `npx @not3code/not3` runs Ferrum on any machine. scripts/assemble-npm.ts packs one
   # @not3code/not3-<os>-<cpu> package per platform and the @not3code/not3 launcher; see
