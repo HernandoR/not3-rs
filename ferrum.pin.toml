@@ -68,9 +68,11 @@
 #   work, and hide the Windows inhibitor console window.
 # - HernandoR/Ferrum#37: robust Claude sign-in link discovery and requested MCP sign-in notices.
 # - HernandoR/Ferrum#38: Codex and Antigravity CLI installation plus Antigravity non-personal auth.
+# - HernandoR/Ferrum#39: force Antigravity personal Google auth into profile-scoped file-token storage,
+#   avoiding conflicts with an existing unified Google session.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "9093b2b40a484abc1e4e0a86b4d36abdcfc85cb6"
+commit = "a36b423676d0f093e865a2675eb85ef535c4cc27"
 contract = "0.1.15"
 database_migration = 133
 
