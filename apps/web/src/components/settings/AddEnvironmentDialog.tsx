@@ -128,6 +128,17 @@ export function AddEnvironmentDialog({
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
+  const pendingSsh = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the SSH tunnel on unmount or controlled dismissal outside onOpenChange
+  useEffect(() => {
+    if (!open) return;
+    return () => {
+      savedBackendSessionRef.current += 1;
+      pendingSsh.current?.abort();
+      pendingSsh.current = null;
+      setIsAddingSavedBackend(false);
+    };
+  }, [open]);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
     isSshDiscoveryActive ? desktopSshHostsStateAtom : null,
@@ -160,6 +171,9 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
+      pendingSsh.current?.abort();
+      pendingSsh.current = null;
+      setIsAddingSavedBackend(false);
       setSavedBackendMode("remote");
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
@@ -177,24 +191,27 @@ export function AddEnvironmentDialog({
     onErrorChange(null);
     const expected = routeTarget ?? prefill;
     const databaseDir = savedBackendSshDatabaseDir.trim();
-    const result = await connectSshEnvironment({
-      target: {
-        ...target,
-        ...(savedBackendSshHostKeyPolicy === "ask" ? { hostKeyPolicy: "ask" as const } : {}),
-        ...(databaseDir === "" ? {} : { databaseDir }),
+    const controller = new AbortController();
+    pendingSsh.current?.abort();
+    pendingSsh.current = controller;
+    const result = await connectSshEnvironment(
+      {
+        target: {
+          ...target,
+          ...(savedBackendSshHostKeyPolicy === "ask" ? { hostKeyPolicy: "ask" as const } : {}),
+          ...(databaseDir === "" ? {} : { databaseDir }),
+        },
+        label: "",
+        ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
       },
-      label: "",
-      ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
-    });
+      { signal: controller.signal },
+    );
+    if (pendingSsh.current !== controller || session !== savedBackendSessionRef.current) return;
+    pendingSsh.current = null;
     if (result._tag === "Failure") {
-      if (session === savedBackendSessionRef.current && !isAtomCommandInterrupted(result)) {
+      if (!isAtomCommandInterrupted(result)) {
         pipe(squashAtomCommandFailure(result), formatDesktopSshConnectionError, onErrorChange);
       }
-      setIsAddingSavedBackend(false);
-      return;
-    }
-
-    if (session !== savedBackendSessionRef.current) {
       setIsAddingSavedBackend(false);
       return;
     }
@@ -320,14 +337,11 @@ export function AddEnvironmentDialog({
     } catch (error) {
       if (session === savedBackendSessionRef.current) {
         onErrorChange(formatDesktopSshConnectionError(error));
+        setIsAddingSavedBackend(false);
       }
-      setIsAddingSavedBackend(false);
       return;
     }
-    if (session !== savedBackendSessionRef.current) {
-      setIsAddingSavedBackend(false);
-      return;
-    }
+    if (session !== savedBackendSessionRef.current) return;
     if (target.port !== null) resolved = { ...resolved, port: target.port };
     setSavedBackendSshUsername(resolved.username ?? "");
     setSavedBackendSshPort(resolved.port === null ? "" : String(resolved.port));
