@@ -72,9 +72,11 @@
 #   avoiding conflicts with an existing unified Google session.
 # - HernandoR/Ferrum#40: automatic sidebar settlement, Codex and Claude prompt suggestions,
 #   GitHub agent credit removal, and typed unsupported ChatGPT transfer errors.
+# - HernandoR/Ferrum#41: remote ChatGPT browser authorization, saved reconnect hints and
+#   separate homes for managed Codex accounts using the vendor CLI.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "e350ddcd800471fa1aacc73374ece748039178f4"
+commit = "91ebce26c97c7892250ed4f9778f6f517b59c1fe"
 contract = "0.1.15"
 database_migration = 133
 

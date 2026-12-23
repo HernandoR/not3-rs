@@ -27,7 +27,7 @@ Workers support is tracked separately.
 
 | Request | Native behavior |
 | --- | --- |
-| `provider.chatgpt.reconnect-profile`, `import-profile` and `handoff.subscribe` | Ferrum does not transfer saved ChatGPT profiles. Default account sign-in can use the target server's device flow. See [bridge parity](./bridge-parity.md). |
+| `provider.chatgpt.reconnect-profile`, `import-profile` and `handoff.subscribe` | With [Ferrum #41](https://github.com/HernandoR/Ferrum/pull/41), CLI accounts reconnect through fresh browser authorization on the primary. The destination keeps the credentials. The reference app-managed token bundle is unsupported. Older servers can use device sign-in for the default account. See [bridge parity](./bridge-parity.md). |
 | `orchestration.dispatchCommand` with `checkpoint.rollback` | Pi can fork at a captured prompt entry in the current session. An uncaptured boundary or a switch to an earlier session file still fails in `checkpoint_rollback.rs`. |
 | `git.preparePullRequestThread` | Azure DevOps refuses local checkout of a fork. Worktree mode takes a separate path. The local restriction also exists in the copied Azure DevOps provider. |
 | `issues.templates`, `issues.react`, `issues.comment` | Jira advertises no templates or reactions. Linear rejects internal comments to avoid publishing a private note. |
