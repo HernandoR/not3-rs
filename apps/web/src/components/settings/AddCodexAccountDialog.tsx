@@ -52,7 +52,9 @@ export function AddCodexAccountDialog({
   const provider = providers?.find((candidate) => candidate.instanceId === instanceId);
   // Closes itself once the new account connects; the owner unmounts it after
   // the close animation.
-  const connected = usesChatGptSharing(provider);
+  const connected =
+    usesChatGptSharing(provider) ||
+    (provider?.auth.status === "authenticated" && provider.auth.type === "chatgpt");
 
   const createAccount = async () => {
     if (pending || !name.trim() || !readEnvironmentScope(environmentId, AuthProvidersManageScope))

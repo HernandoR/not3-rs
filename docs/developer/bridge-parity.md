@@ -153,6 +153,10 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   the code. Neither side reads the other machine's CLI files. Saved entries are email hints for
   fresh authorization, scoped to a provider instance and Codex home. Removing a hint leaves the
   CLI login alone. Both servers must support this extension.
+- New managed accounts use the vendor Codex CLI with an isolated home per instance. An explicit
+  shadow home or home path overrides that default. A successful CLI login closes the account
+  dialog without claiming ChatGPT subscription sharing. The shared-state overlay and conversion
+  of an application-managed credential bundle are outside this flow.
 - When a remote Ferrum server explicitly declines ChatGPT profile export, the default ChatGPT
   sign-in starts on that server through `provider.auth.start`. The Codex setup card shows the
   device code and opens the verification URL without starting a desktop callback listener.

@@ -280,15 +280,28 @@ function ManagedCodexSetup({
   const handoffSequence = useRef(0);
   const importedAttempt = useRef<string | null>(null);
   const [transferFailed, setTransferFailed] = useState(false);
+  const remoteProfile = handoff?.input.profile;
+  const remoteFlowId = remoteProfile && "kind" in remoteProfile ? remoteProfile.flowId : null;
+  const [failedRemoteFlow, setFailedRemoteFlow] = useState<string | null>(null);
   const transferProfile = async (profile: ChatGptTransferredProfile) => {
+    if (("kind" in profile ? profile.flowId : null) !== remoteFlowId) {
+      setError(gt`ChatGPT sign-in could not finish. Try again.`);
+      setFailedRemoteFlow(remoteFlowId);
+      setHandoff(null);
+      return;
+    }
     const succeeded = await run(() =>
       importProfile({ environmentId, input: { instanceId, profile } }),
     );
     if (succeeded) {
       setAwaitingProvider("handoff");
       setHandoff(null);
+    } else if (remoteFlowId) {
+      // A callback code can only be redeemed once. Start a new flow on retry.
+      setFailedRemoteFlow(remoteFlowId);
+      setHandoff(null);
     }
-    setTransferFailed(!succeeded);
+    setTransferFailed(!succeeded && !remoteFlowId);
   };
   const transferFinishedProfile = useEffectEvent((profile: ChatGptTransferredProfile) =>
     transferProfile(profile),
@@ -301,9 +314,6 @@ function ManagedCodexSetup({
     importedAttempt.current = attemptId;
     void transferFinishedProfile(handoffQuery.data.profile);
   }, [handoff, handoffQuery.data]);
-  const remoteProfile = handoff?.input.profile;
-  const remoteFlowId = remoteProfile && "kind" in remoteProfile ? remoteProfile.flowId : null;
-  const [failedRemoteFlow, setFailedRemoteFlow] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the destination CLI after a failed handoff
   useEffect(() => {
     if (failedRemoteFlow) {
