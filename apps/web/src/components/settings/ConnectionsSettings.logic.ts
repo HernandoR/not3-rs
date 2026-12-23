@@ -401,6 +401,20 @@ export function selectPairingEndpoint(
   );
 }
 
+/** Save the selection before enabling. Editing an active selection already restarts Ferrum. */
+export async function applyDesktopNetworkAccess(
+  bridge: Pick<DesktopBridge, "setPrivateNetworkHosts" | "setServerExposureMode">,
+  enable: boolean,
+  active: boolean,
+  selected: string[] | undefined,
+) {
+  if (enable && bridge.setPrivateNetworkHosts && selected) {
+    await bridge.setPrivateNetworkHosts(selected);
+    if (active) return;
+  }
+  await bridge.setServerExposureMode(enable ? "network-accessible" : "local-only");
+}
+
 /** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;

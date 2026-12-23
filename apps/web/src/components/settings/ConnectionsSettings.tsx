@@ -17,6 +17,7 @@ import {
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
+  type DesktopPrivateNetworkHosts,
   type DesktopServerExposureState,
   type DesktopWslState,
   EnvironmentId,
@@ -80,6 +81,7 @@ import {
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Checkbox } from "../ui/checkbox";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -133,6 +135,7 @@ import {
   toDesktopPairingLinkRecord,
   toDesktopClientSessionRecord,
   selectPairingEndpoint,
+  applyDesktopNetworkAccess,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
@@ -504,6 +507,34 @@ function ConnectionsSettingsContent({
     isTailscaleServePortValid,
   );
 
+  const [privateHosts, setPrivateHosts] = useState<DesktopPrivateNetworkHosts | null>(null);
+  const canChooseHosts =
+    !!desktopBridge?.getPrivateNetworkHosts && !!desktopBridge.setPrivateNetworkHosts;
+  const openNetworkAccess = async (enable: boolean) => {
+    if (enable && canChooseHosts && desktopBridge.getPrivateNetworkHosts) {
+      setIsUpdatingDesktopServerExposure(true);
+      setDesktopServerExposureMutationError(null);
+      try {
+        setPrivateHosts(await desktopBridge.getPrivateNetworkHosts());
+      } catch (error) {
+        setDesktopServerExposureMutationError(
+          error instanceof Error ? error.message : gt`Network exposure information is unavailable.`,
+        );
+        return;
+      } finally {
+        setIsUpdatingDesktopServerExposure(false);
+      }
+    } else {
+      setPrivateHosts(null);
+    }
+    setPendingDesktopServerExposureMode(enable ? "network-accessible" : "local-only");
+  };
+  const editingAddresses =
+    pendingDesktopServerExposureMode === "network-accessible" && isLocalBackendNetworkAccessible;
+  const needsAddress =
+    privateHosts !== null &&
+    !privateHosts.selected.some((ip) => privateHosts.available.includes(ip));
+
   const handleDesktopServerExposureChange = async (checked: boolean) => {
     if (
       !desktopBridge ||
@@ -514,7 +545,12 @@ function ConnectionsSettingsContent({
     setIsUpdatingDesktopServerExposure(true);
     setDesktopServerExposureMutationError(null);
     try {
-      await desktopBridge.setServerExposureMode(checked ? "network-accessible" : "local-only");
+      await applyDesktopNetworkAccess(
+        desktopBridge,
+        checked,
+        isLocalBackendNetworkAccessible,
+        privateHosts?.selected,
+      );
       refreshDesktopNetworkAccessState();
       setPendingDesktopServerExposureMode(null);
       setIsUpdatingDesktopServerExposure(false);
@@ -808,14 +844,26 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const renderNetworkAccessToggle = () => (
-    <Switch
-      checked={desktopServerExposureState?.mode === "network-accessible"}
-      disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
-      onCheckedChange={(checked) => {
-        setPendingDesktopServerExposureMode(checked ? "network-accessible" : "local-only");
-      }}
-      aria-label={gt`Enable network access`}
-    />
+    <div className="flex items-center gap-3">
+      {isLocalBackendNetworkAccessible && canChooseHosts ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={isUpdatingDesktopServerExposure || !!remoteClientsDenial}
+          onClick={() => void openNetworkAccess(true)}
+        >
+          {gt`Listen addresses`}
+        </Button>
+      ) : null}
+      <Switch
+        checked={desktopServerExposureState?.mode === "network-accessible"}
+        disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
+        onCheckedChange={(checked) => {
+          void openNetworkAccess(checked);
+        }}
+        aria-label={gt`Enable network access`}
+      />
+    </div>
   );
   const renderEndpointRows = () =>
     isAdvertisedEndpointListExpanded
@@ -1144,6 +1192,8 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       {renderPairingClientsList(visibleDesktopPairingLinks, desktopClientSessions)}
     </>
   );
+  const networkAddress =
+    desktopServerExposureState?.endpointUrl ?? desktopServerExposureState?.advertisedHost;
   const renderNetworkAccessRow = () => (
     <SettingsRow
       title={searchableSetting("network-access").title}
@@ -1155,11 +1205,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             expanded={isAdvertisedEndpointListExpanded}
             onToggleExpanded={() => setIsAdvertisedEndpointListExpanded((expanded) => !expanded)}
             fallback={
-              desktopServerExposureState?.endpointUrl
-                ? gt`Reachable at ${{ url: desktopServerExposureState.endpointUrl }}`
-                : desktopServerExposureState?.advertisedHost
-                  ? gt`Exposed on all interfaces. Pairing links use ${{ host: desktopServerExposureState.advertisedHost }}.`
-                  : gt`Exposed on all interfaces.`
+              networkAddress
+                ? gt`Reachable at ${{ url: networkAddress }}`
+                : gt`Limited to private networks.`
             }
           />
         ) : desktopServerExposureState ? (
@@ -1460,7 +1508,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   {pendingDesktopServerExposureMode === "network-accessible"
-                    ? gt`Enable network access?`
+                    ? editingAddresses
+                      ? gt`Listen addresses`
+                      : gt`Enable network access?`
                     : gt`Disable network access?`}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
@@ -1469,6 +1519,50 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     : gt`Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ${{ brand: BRAND_NAME }} will restart.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
+              {privateHosts && pendingDesktopServerExposureMode === "network-accessible" ? (
+                <fieldset
+                  className="grid max-h-64 gap-2 overflow-y-auto text-sm"
+                  disabled={isUpdatingDesktopServerExposure}
+                >
+                  <legend className="mb-2 font-medium">{gt`Listen addresses`}</legend>
+                  <label className="flex items-center gap-2 text-muted-foreground">
+                    <Checkbox checked disabled />
+                    <code>127.0.0.1</code>
+                    {gt`This machine`}
+                  </label>
+                  {Array.from(new Set([...privateHosts.available, ...privateHosts.selected])).map(
+                    (ip) => {
+                      const available = privateHosts.available.includes(ip);
+                      return (
+                        <label key={ip} className="flex items-center gap-2">
+                          <Checkbox
+                            checked={privateHosts.selected.includes(ip)}
+                            onCheckedChange={(checked) =>
+                              setPrivateHosts({
+                                ...privateHosts,
+                                selected: checked
+                                  ? [...privateHosts.selected, ip]
+                                  : privateHosts.selected.filter((item) => item !== ip),
+                              })
+                            }
+                          />
+                          <code>{ip}</code>
+                          <span className="text-muted-foreground">
+                            {available
+                              ? ip.startsWith("100.")
+                                ? "Tailscale"
+                                : "LAN"
+                              : gt`Unavailable`}
+                          </span>
+                        </label>
+                      );
+                    },
+                  )}
+                  {privateHosts.available.length === 0 ? (
+                    <p className="text-muted-foreground">{gt`No private network addresses available.`}</p>
+                  ) : null}
+                </fieldset>
+              ) : null}
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingDesktopServerExposure}
@@ -1484,6 +1578,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   disabled={
                     !canManageLocalBackend ||
                     pendingDesktopServerExposureMode === null ||
+                    needsAddress ||
                     isUpdatingDesktopServerExposure
                   }
                 >
@@ -1492,7 +1587,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     {isUpdatingDesktopServerExposure
                       ? gt`Restarting…`
                       : pendingDesktopServerExposureMode === "network-accessible"
-                        ? gt`Restart and enable`
+                        ? editingAddresses
+                          ? gt`Save changes`
+                          : gt`Restart and enable`
                         : gt`Restart and disable`}
                   </span>
                 </Button>

@@ -546,6 +546,11 @@ export const DesktopServerExposureModeSchema = Schema.Literals([
   "network-accessible",
 ]);
 
+export interface DesktopPrivateNetworkHosts {
+  available: string[];
+  selected: string[];
+}
+
 export interface DesktopServerExposureState {
   mode: DesktopServerExposureMode;
   endpointUrl: string | null;
@@ -1273,6 +1278,8 @@ export interface DesktopBridge {
   resolveSshHostKeyPrompt: (requestId: string, trust: boolean) => Promise<void>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
+  getPrivateNetworkHosts?: () => Promise<DesktopPrivateNetworkHosts>;
+  setPrivateNetworkHosts?: (hosts: string[]) => Promise<DesktopPrivateNetworkHosts>;
   setTailscaleServeEnabled: (input: {
     readonly enabled: boolean;
     readonly port?: number;

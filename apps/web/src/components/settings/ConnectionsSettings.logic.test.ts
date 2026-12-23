@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  applyDesktopNetworkAccess,
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
   selectQrEndpointOption,
@@ -83,5 +84,47 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("applyDesktopNetworkAccess", () => {
+  function setup() {
+    const calls: string[] = [];
+    const bridge = {
+      async setPrivateNetworkHosts(selected: string[]) {
+        calls.push(...selected);
+        return { available: selected, selected };
+      },
+      async setServerExposureMode(mode: "local-only" | "network-accessible") {
+        calls.push(mode);
+        return {
+          mode,
+          endpointUrl: null,
+          advertisedHost: null,
+          tailscaleServeEnabled: false,
+          tailscaleServePort: 443,
+        };
+      },
+    };
+    return { bridge, calls };
+  }
+
+  it("saves the selected addresses before enabling and only restarts once for edits", async () => {
+    const { bridge, calls } = setup();
+    await applyDesktopNetworkAccess(bridge, true, false, ["10.1.2.3"]);
+    await applyDesktopNetworkAccess(bridge, true, true, ["100.64.2.1"]);
+    await applyDesktopNetworkAccess(bridge, false, true, ["100.64.2.1"]);
+    expect(calls).toEqual(["10.1.2.3", "network-accessible", "100.64.2.1", "local-only"]);
+  });
+
+  it("never enables access if saving addresses fails", async () => {
+    const { bridge, calls } = setup();
+    bridge.setPrivateNetworkHosts = async () => {
+      throw new Error("unavailable");
+    };
+    await expect(applyDesktopNetworkAccess(bridge, true, false, ["10.1.2.3"])).rejects.toThrow(
+      "unavailable",
+    );
+    expect(calls).toEqual([]);
   });
 });

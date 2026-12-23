@@ -157,6 +157,12 @@ fn the_bootstrap_names_the_home_and_token_and_the_env_is_scrubbed() {
     let bootstrap: serde_json::Value =
         serde_json::from_slice(&std::fs::read(harness.stub_dir().join("bootstrap.json")).unwrap())
             .unwrap();
+    assert_eq!(bootstrap["host"], "127.0.0.1");
+    assert_eq!(bootstrap["privateHosts"], serde_json::json!([]));
+    assert!(harness
+        .arguments()
+        .windows(2)
+        .any(|pair| pair == ["--host", "127.0.0.1"]));
     assert_eq!(bootstrap["t3Home"], harness.home().to_str().unwrap());
     let token = bootstrap["desktopBootstrapToken"].as_str().unwrap();
     assert!(token.len() >= 32, "{token}");
@@ -175,9 +181,37 @@ fn the_bootstrap_names_the_home_and_token_and_the_env_is_scrubbed() {
 }
 
 #[test]
+fn additional_listeners_are_bootstrapped_as_ip_strings_without_changing_the_primary_host() {
+    let harness = Harness::new();
+    let supervisor = Supervisor {
+        config: harness.config("exit1"),
+        stop_requests: mpsc::channel().1,
+        on_state: Box::new(|_| {}),
+    };
+    let mut child = supervisor
+        .spawn(
+            supervisor.config.preferred_port,
+            vec![Ipv4Addr::new(192, 168, 1, 20), Ipv4Addr::new(100, 64, 0, 7)],
+            false,
+            &supervisor.config.inherited_env,
+            None,
+        )
+        .unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(1));
+    let bootstrap: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(harness.stub_dir().join("bootstrap.json")).unwrap())
+            .unwrap();
+    assert_eq!(bootstrap["host"], "127.0.0.1");
+    assert_eq!(
+        bootstrap["privateHosts"],
+        serde_json::json!(["192.168.1.20", "100.64.0.7"])
+    );
+}
+
+#[test]
 fn a_taken_port_moves_up_when_not_exposed() {
     let _taken = TcpListener::bind(("127.0.0.1", 3773));
-    let port = port::choose(3773, false).unwrap();
+    let port = port::choose(3773, None).unwrap();
     assert!(port > 3773);
     assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
 }
@@ -186,7 +220,7 @@ fn a_taken_port_moves_up_when_not_exposed() {
 fn a_taken_port_is_a_conflict_when_exposed() {
     let _taken = TcpListener::bind(("127.0.0.1", 3773));
     assert_eq!(
-        port::choose(3773, true),
+        port::choose(3773, Some(&[])),
         Err(FailureReason::PortConflict { port: 3773 })
     );
 }

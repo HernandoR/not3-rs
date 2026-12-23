@@ -87,7 +87,7 @@ pub fn start_sidecar(app: &AppHandle) -> Option<Box<dyn LocalServer>> {
         .ok()?
         .join(crate::brand::HOME_DIR_NAME);
     let mut config = crate::sidecar::SidecarConfig::new(binary, home);
-    app.state::<ServerExposure>().sidecar().apply(&mut config);
+    app.state::<ServerExposure>().configure_sidecar(&mut config);
     let token = config.bootstrap_token.clone();
     let handle = app.clone();
     let sidecar = Sidecar::start(config, move |state| {

@@ -16288,12 +16288,9 @@
   "6a8d63ab52d247dd": "Usa Tailscale Serve para exponer este backend mediante una URL HTTPS de MagicDNS.",
   "98d6a6eacdf5ff2b": "Activar HTTPS de Tailscale",
   "8eb707d9834e4ba3": ["Accesible en ", ["url"]],
-  "ceb45e2895196b36": [
-    "Expuesto en todas las interfaces. Los enlaces de emparejamiento usan ",
-    ["host"],
-    "."
-  ],
-  "366db3049be070cc": "Expuesto en todas las interfaces.",
+  "c95fffac0a300123": "Direcciones de escucha",
+  "89b502d834d0be7a": "No hay direcciones de red privada disponibles.",
+  "3648eba3daa862a0": "Solo se permite el acceso desde redes privadas.",
   "e296d3b314d1ec4c": "Limitado a esta máquina.",
   "792ac45bbfe850bd": "Esta conexión no puede ver ni cambiar la exposición de red.",
   "95fdc73f6ac30759": "El acceso remoto ya está configurado. Cambia la exposición de red donde se inicia el servidor.",

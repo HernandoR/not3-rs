@@ -39,8 +39,17 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   the UI, which renders in it before its own settings load (`apps/web/src/i18n/runtime.ts`).
 - Network access lives in `tauri-desktop-settings.json`: the exposure mode, the port an exposed
   server keeps, and Tailscale Serve with its port (443 by default). A change restarts the local
-  server with `--host 0.0.0.0`, `--tailscale-serve true` and `--tailscale-serve-port`. Ferrum at
-  the current pin records the Serve flags but does not run `tailscale serve`, so the MagicDNS
+  server with `--host 127.0.0.1`. The bootstrap field `privateHosts` is empty in local mode.
+  In network mode it contains only user-selected IPv4 addresses present at startup. The
+  picker offers RFC 1918 addresses and verified Tailscale IPv4 addresses. Port probes use
+  the same scope. Restart the sidecar after changing networks to refresh the list.
+  Without a matching selection the server stays on loopback.
+- Ferrum binds each address separately on the same port. LAN listeners accept RFC 1918
+  peers and Tailscale listeners accept peers in the shared 100.64.0.0/10 range. The check
+  uses the TCP peer before routing HTTP or WebSocket requests. A proxy or source NAT can
+  hide the original peer. Do not publish the port through a public proxy, tunnel or Funnel.
+- Ferrum records `--tailscale-serve` and `--tailscale-serve-port` but does not run
+  `tailscale serve`, so the MagicDNS
   endpoint is listed with status `unknown`, not probed. Turning Serve on without a `tailscale`
   command on `PATH` (or the login shell's `PATH`) changes nothing and returns the state.
 
@@ -350,6 +359,8 @@ methods this shell adds to the contract: the local server state behind the block
 | `onSshHostKeyPromptSettled` | sshEnvironment | Implemented: event the shell emits |
 | `getServerExposureState` | serverExposure | Implemented: Rust command |
 | `setServerExposureMode` | serverExposure | Implemented: Rust command |
+| `getPrivateNetworkHosts` | serverExposure | Implemented: Rust command |
+| `setPrivateNetworkHosts` | serverExposure | Implemented: Rust command |
 | `setTailscaleServeEnabled` | serverExposure | Implemented: Rust command |
 | `getAdvertisedEndpoints` | serverExposure | Implemented: Rust command |
 | `getWslState` | wsl | Implemented: Rust command |

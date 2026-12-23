@@ -160,6 +160,42 @@ describe('createDesktopBridge', () => {
     expect(actions).toEqual(['open-settings'])
   })
 
+  it('reads and saves the selected private network addresses', async () => {
+    const calls: unknown[] = []
+    const available = ['192.168.1.7', '100.64.1.2']
+    const selected = ['100.64.1.2']
+    mockIPC((command, payload) => {
+      calls.push([command, payload])
+      return {
+        available,
+        selected: command === 'get_private_network_hosts' ? [] : selected,
+      }
+    })
+    const { bridge } = makeBridge(makeSnapshot())
+    await expect(bridge.getPrivateNetworkHosts?.()).resolves.toEqual({
+      available,
+      selected: [],
+    })
+    await expect(bridge.setPrivateNetworkHosts?.(selected)).resolves.toEqual({
+      available,
+      selected,
+    })
+    expect(calls).toEqual([
+      ['get_private_network_hosts', {}],
+      ['set_private_network_hosts', { hosts: selected }],
+    ])
+  })
+
+  it('passes through a rejected private network selection', async () => {
+    mockIPC(() => {
+      throw 'Address no longer available.'
+    })
+    const { bridge } = makeBridge(makeSnapshot())
+    await expect(
+      bridge.setPrivateNetworkHosts?.(['192.168.1.7'])
+    ).rejects.toThrow('Address no longer available.')
+  })
+
   it('asks the shell for a pairing token only when the UI asks for one', async () => {
     const calls: unknown[] = []
     mockIPC((command, payload) => {

@@ -15,7 +15,7 @@ use serde::Serialize;
 use specta::Type;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -116,8 +116,9 @@ pub struct SidecarConfig {
     pub binary: PathBuf,
     pub home: PathBuf,
     pub preferred_port: u16,
-    /// Exposed on the network: bound on every interface, and the port never moves.
-    pub exposed: bool,
+    /// Resolve additional listeners on the supervisor thread. Even an empty list pins
+    /// the port when network access is enabled.
+    pub(crate) private_hosts: Option<Box<dyn Fn() -> Vec<Ipv4Addr> + Send>>,
     /// The HTTPS port Tailscale Serve publishes the server on, when Serve is on.
     pub tailscale_serve_port: Option<u16>,
     /// The secret Ferrum accepts in exchange for a bearer session; fixed for this supervisor.
@@ -134,7 +135,7 @@ impl SidecarConfig {
             binary,
             home,
             preferred_port: DEFAULT_PORT,
-            exposed: false,
+            private_hosts: None,
             tailscale_serve_port: None,
             bootstrap_token: bootstrap::new_token(),
             inherited_env: std::env::vars_os().collect(),
@@ -155,10 +156,8 @@ impl SidecarConfig {
                 .into_iter()
                 .map(OsString::from),
         );
-        if self.exposed {
-            arguments.push("--host".into());
-            arguments.push(Ipv4Addr::UNSPECIFIED.to_string().into());
-        }
+        arguments.push("--host".into());
+        arguments.push(Ipv4Addr::LOCALHOST.to_string().into());
         if let Some(port) = self.tailscale_serve_port {
             arguments.push("--tailscale-serve".into());
             arguments.push("true".into());
@@ -292,13 +291,15 @@ impl Supervisor {
                 }
                 outcome => return self.emit(SidecarState::Blocked { outcome }),
             };
-            let port = match port::choose(self.config.preferred_port, self.config.exposed) {
+            let private_hosts = self.config.private_hosts.as_ref().map(|resolve| resolve());
+            let port = match port::choose(self.config.preferred_port, private_hosts.as_deref()) {
                 Ok(port) => port,
                 Err(reason) => return self.emit(SidecarState::Failed { reason }),
             };
             self.emit(SidecarState::Starting { port, backup });
             let child = match self.spawn(
                 port,
+                private_hosts.unwrap_or_default(),
                 shell_environment_prepared,
                 &environment,
                 migration.as_ref(),
@@ -383,17 +384,14 @@ impl Supervisor {
     fn spawn(
         &self,
         port: u16,
+        private_hosts: Vec<Ipv4Addr>,
         shell_environment_prepared: bool,
         environment: &[(OsString, OsString)],
         migration: Option<&Migration>,
     ) -> std::io::Result<Child> {
-        let host = if self.config.exposed {
-            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
-        } else {
-            IpAddr::V4(Ipv4Addr::LOCALHOST)
-        };
         let bootstrap = Bootstrap {
-            host,
+            host: Ipv4Addr::LOCALHOST,
+            private_hosts,
             port,
             t3_home: self.config.home.clone(),
             desktop_bootstrap_token: self.config.bootstrap_token.clone(),

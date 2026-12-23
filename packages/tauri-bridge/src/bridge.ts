@@ -498,6 +498,9 @@ export function createDesktopBridge({
     // serverExposure
     getServerExposureState: () => unwrap(commands.getServerExposureState()),
     setServerExposureMode: mode => unwrap(commands.setServerExposureMode(mode)),
+    getPrivateNetworkHosts: () => unwrap(commands.getPrivateNetworkHosts()),
+    setPrivateNetworkHosts: hosts =>
+      unwrap(commands.setPrivateNetworkHosts(hosts)),
     setTailscaleServeEnabled: ({ enabled, port }) =>
       unwrap(commands.setTailscaleServeEnabled(enabled, port ?? null)),
     getAdvertisedEndpoints: () => unwrap(commands.getAdvertisedEndpoints()),

@@ -53,6 +53,8 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         legacy_local_storage::complete_legacy_import,
         server_exposure::get_server_exposure_state,
         server_exposure::set_server_exposure_mode,
+        server_exposure::get_private_network_hosts,
+        server_exposure::set_private_network_hosts,
         server_exposure::set_tailscale_serve_enabled,
         server_exposure::get_advertised_endpoints,
         ssh_environment::discover_ssh_hosts,

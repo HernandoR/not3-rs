@@ -3,13 +3,14 @@
 
 use serde::Serialize;
 use std::ffi::OsString;
-use std::net::IpAddr;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Bootstrap {
-    pub(super) host: IpAddr,
+    pub(super) host: Ipv4Addr,
+    pub(super) private_hosts: Vec<Ipv4Addr>,
     pub(super) port: u16,
     pub(super) t3_home: PathBuf,
     pub(super) desktop_bootstrap_token: String,

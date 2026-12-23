@@ -272,6 +272,22 @@ async setServerExposureMode(mode: ExposureMode) : Promise<Result<ServerExposureS
     else return { status: "error", error: e  as any };
 }
 },
+async getPrivateNetworkHosts() : Promise<Result<PrivateNetworkHosts, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_private_network_hosts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setPrivateNetworkHosts(hosts: string[]) : Promise<Result<PrivateNetworkHosts, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_private_network_hosts", { hosts }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setTailscaleServeEnabled(enabled: boolean, port: number | null) : Promise<Result<ServerExposureState, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_tailscale_serve_enabled", { enabled, port }) };
@@ -772,6 +788,7 @@ export type PreflightOutcome =
  * `DesktopPreviewRecordingArtifact` in `packages/contracts/src/ipc.ts`.
  */
 export type PreviewRecordingArtifact = { id: string; tabId: string; path: string; mimeType: string; sizeBytes: number; createdAt: string }
+export type PrivateNetworkHosts = { available: string[]; selected: string[] }
 export type ProviderKind = "core" | "private-network"
 export type QuitKey = "press" | "repeat" | "release" | "cancel"
 export type Reachability = "loopback" | "lan" | "private-network"

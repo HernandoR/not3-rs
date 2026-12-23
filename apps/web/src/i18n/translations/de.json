@@ -16343,12 +16343,9 @@
   "6a8d63ab52d247dd": "Tailscale Serve verwenden, um dieses Backend über eine MagicDNS-HTTPS-URL freizugeben.",
   "98d6a6eacdf5ff2b": "Tailscale HTTPS aktivieren",
   "8eb707d9834e4ba3": ["Erreichbar unter ", ["url"]],
-  "ceb45e2895196b36": [
-    "Auf allen Schnittstellen freigegeben. Kopplungslinks verwenden ",
-    ["host"],
-    "."
-  ],
-  "366db3049be070cc": "Auf allen Schnittstellen freigegeben.",
+  "c95fffac0a300123": "Lauschadressen",
+  "89b502d834d0be7a": "Keine privaten Netzwerkadressen verfügbar.",
+  "3648eba3daa862a0": "Auf private Netzwerke beschränkt.",
   "e296d3b314d1ec4c": "Auf diesen Rechner beschränkt.",
   "792ac45bbfe850bd": "Diese Verbindung kann die Netzwerkfreigabe weder anzeigen noch ändern.",
   "95fdc73f6ac30759": "Der Remote-Zugriff ist bereits konfiguriert. Ändere die Netzwerkfreigabe dort, wo der Server gestartet wird.",
