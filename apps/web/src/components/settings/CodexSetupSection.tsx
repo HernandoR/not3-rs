@@ -301,6 +301,15 @@ function ManagedCodexSetup({
     importedAttempt.current = attemptId;
     void transferFinishedProfile(handoffQuery.data.profile);
   }, [handoff, handoffQuery.data]);
+  const remoteProfile = handoff?.input.profile;
+  const remoteFlowId = remoteProfile && "kind" in remoteProfile ? remoteProfile.flowId : null;
+  const [failedRemoteFlow, setFailedRemoteFlow] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the destination CLI after a failed handoff
+  useEffect(() => {
+    if (failedRemoteFlow) {
+      void cancelAuth({ environmentId, input: { instanceId, flowId: failedRemoteFlow } });
+    }
+  }, [failedRemoteFlow, cancelAuth, environmentId, instanceId]);
   if (
     handoff &&
     (handoffQuery.error ||
@@ -312,12 +321,17 @@ function ManagedCodexSetup({
         ? (handoffQuery.data.state.message ?? gt`ChatGPT sign-in could not finish. Try again.`)
         : gt`ChatGPT sign-in on the primary environment was interrupted. Try again.`,
     );
+    setFailedRemoteFlow(remoteFlowId);
     setHandoff(null);
   }
   const cancelSignIn = () => {
     setAwaitingProvider(null);
     if (handoff) {
       setHandoff(null);
+      if (remoteFlowId)
+        return run(() =>
+          cancelAuth({ environmentId, input: { instanceId, flowId: remoteFlowId } }),
+        );
       return Promise.resolve();
     }
     return run(() => cancelAuth({ environmentId, input: { instanceId, flowId: auth!.flowId! } }));
@@ -366,7 +380,10 @@ function ManagedCodexSetup({
       let directSignIn = false;
       await run(
         async () => {
-          const result = await reconnectProfile({ environmentId, input: { instanceId, methodId } });
+          const result = await reconnectProfile({
+            environmentId,
+            input: { instanceId, methodId, codexCallback: true },
+          });
           directSignIn =
             methodId === "chatgpt" &&
             result._tag === "Failure" &&

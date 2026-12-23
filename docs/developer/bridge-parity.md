@@ -145,6 +145,14 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   for whatever page launched the link and sent the OAuth code to the link's return address, so
   any web page could aim a user's code at `app.t3.codes`. Not3 has no hosted web app, so the
   route, its 303 redirect and the UI's "use desktop for automatic return" link were removed.
+- With a connected local primary, the client opts into the Codex CLI callback variant of
+  `provider.chatgpt.reconnect-profile`. The destination starts Codex. The primary runs
+  `provider.chatgpt.handoff.subscribe`, binds the matching loopback port (1455 or 1457),
+  and publishes the browser URL. After the user authorizes, `provider.chatgpt.import-profile`
+  returns the code and state to the originating session on the destination. Only its CLI exchanges
+  the code. Neither side reads the other machine's CLI files. Saved entries are email hints for
+  fresh authorization, scoped to a provider instance and Codex home. Removing a hint leaves the
+  CLI login alone. Both servers must support this extension.
 - When a remote Ferrum server explicitly declines ChatGPT profile export, the default ChatGPT
   sign-in starts on that server through `provider.auth.start`. The Codex setup card shows the
   device code and opens the verification URL without starting a desktop callback listener.
