@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 type Log = Arc<Mutex<Vec<&'static str>>>;
 
 struct FakeUpdate {
+    summary: Option<serde_json::Value>,
     version: String,
     ferrum_migration: Option<u32>,
     ferrum_database_migration: Option<u32>,
@@ -17,6 +18,10 @@ struct FakeUpdate {
 impl PendingUpdate for FakeUpdate {
     fn version(&self) -> &str {
         &self.version
+    }
+
+    fn release_summary(&self) -> Option<&serde_json::Value> {
+        self.summary.as_ref()
     }
 
     fn ferrum_migration(&self) -> Option<u32> {
@@ -44,6 +49,7 @@ impl LocalServer for FakeServer {
 fn update(log: &Log, ferrum_migration: Option<u32>) -> FakeUpdate {
     FakeUpdate {
         version: "0.2.0".to_string(),
+        summary: None,
         ferrum_migration,
         ferrum_database_migration: None,
         log: Arc::clone(log),
@@ -75,7 +81,7 @@ fn install_stops_the_sidecar_before_the_update_installs() {
     let log = Log::default();
     let environment = ready_environment(&log);
     let updates = updates();
-    let checked = updates.finish_check(Ok(Some(update(&log, Some(PINNED_MIGRATION)))), "now");
+    let checked = updates.finish_check(0, Ok(Some(update(&log, Some(PINNED_MIGRATION)))), "now");
     assert_eq!(checked.state.status, UpdateStatus::Available);
     updates.begin_download().expect("an update to download");
     updates.finish_download(Ok(vec![1, 2, 3]));
@@ -96,7 +102,7 @@ fn refuses_an_update_whose_ferrum_migration_is_past_the_pinned_ledger() {
     let updates = updates();
     let newer = PINNED_MIGRATION + 2;
 
-    let checked = updates.finish_check(Ok(Some(update(&log, Some(newer)))), "now");
+    let checked = updates.finish_check(0, Ok(Some(update(&log, Some(newer)))), "now");
 
     assert!(checked.checked);
     assert_eq!(checked.state.status, UpdateStatus::Error);
@@ -114,7 +120,7 @@ fn offers_an_update_that_migrates_this_builds_home_forward() {
     let updates = updates();
 
     let update = migrating_update(&log, PINNED_MIGRATION - 2, PINNED_MIGRATION + 12);
-    let checked = updates.finish_check(Ok(Some(update)), "now");
+    let checked = updates.finish_check(0, Ok(Some(update)), "now");
 
     assert_eq!(checked.state.status, UpdateStatus::Available);
 }
@@ -126,7 +132,7 @@ fn refuses_an_update_that_cannot_open_this_builds_home() {
     let older = PINNED_MIGRATION - 2;
 
     let update = migrating_update(&log, older - 2, older);
-    let checked = updates.finish_check(Ok(Some(update)), "now");
+    let checked = updates.finish_check(0, Ok(Some(update)), "now");
 
     assert_eq!(checked.state.status, UpdateStatus::Error);
     let message = checked.state.message.expect("the refusal is reported");
@@ -225,7 +231,7 @@ fn switching_channel_drops_an_update_found_on_the_old_one() {
     let log = Log::default();
     let updates = updates();
     updates.begin_check().unwrap();
-    updates.finish_check(Ok(Some(versioned(&log, "0.2.0"))), "now");
+    updates.finish_check(0, Ok(Some(versioned(&log, "0.2.0"))), "now");
     assert_eq!(updates.state().status, UpdateStatus::Available);
     let state = updates.set_channel(UpdateChannel::Nightly).unwrap();
     assert_eq!(state.status, UpdateStatus::Idle);
@@ -238,4 +244,75 @@ fn the_release_workflow_publishes_the_beta_feed_the_app_reads() {
     let workflow = include_str!("../../../../.github/workflows/release.yml");
     assert!(workflow.contains(&format!("BETA_FEED_TAG: {BETA_FEED_TAG}\n")));
     assert!(beta_feed_url().starts_with(crate::brand::REPOSITORY_URL));
+}
+
+#[test]
+fn startup_hourly_and_resume_discovery_do_not_repeat_on_normal_ticks() {
+    let start = SystemTime::UNIX_EPOCH;
+    let mut schedule = DiscoverySchedule::new(start);
+    assert!(!schedule.tick(start));
+    let mut now = start + STARTUP_DELAY;
+    assert!(schedule.tick(now));
+    for _ in 1..240 {
+        now += STARTUP_DELAY;
+        assert!(!schedule.tick(now));
+    }
+    now += STARTUP_DELAY;
+    assert!(schedule.tick(now));
+    now += Duration::from_secs(300);
+    assert!(schedule.tick(now));
+    assert!(!schedule.tick(now + STARTUP_DELAY));
+}
+
+#[test]
+fn old_channel_results_are_ignored_even_after_switching_back() {
+    let updates = updates();
+    let (original, _) = updates.begin_check().unwrap();
+    assert!(updates.begin_check().is_none());
+    updates.set_channel(UpdateChannel::Nightly).unwrap();
+    let (beta, _) = updates.begin_check().unwrap();
+    updates.set_channel(UpdateChannel::Latest).unwrap();
+    let (current, _) = updates.begin_check().unwrap();
+    for old in [original, beta] {
+        assert!(!updates.finish_check(old, Err("late".into()), "now").checked);
+        assert_eq!(updates.state().status, UpdateStatus::Checking);
+    }
+    assert!(updates.finish_check(current, Ok(None), "now").checked);
+    assert_eq!(updates.state().status, UpdateStatus::UpToDate);
+}
+
+#[test]
+fn accepts_only_notes_for_the_offered_version_without_requiring_them() {
+    let updates = updates();
+    for (summary, count) in [
+        (
+            Some(
+                serde_json::json!({"version":"0.2.0","items":[" Fix a crash ", ""],"totalItems":22}),
+            ),
+            1,
+        ),
+        (None, 0),
+        (
+            Some(serde_json::json!({"version":"0.2.1","items":["Wrong offer"]})),
+            0,
+        ),
+        (
+            Some(serde_json::json!({"version":"0.2.0","items":false})),
+            0,
+        ),
+    ] {
+        let mut offer = versioned(&Log::default(), "0.2.0");
+        offer.summary = summary;
+        let (generation, _) = updates.begin_check().unwrap();
+        let state = updates
+            .finish_check(generation, Ok(Some(offer)), "now")
+            .state;
+        assert_eq!(state.status, UpdateStatus::Available);
+        assert_eq!(state.release_notes.len(), count);
+        if count != 0 {
+            let note = &state.release_notes[0];
+            assert_eq!(note.items, ["Fix a crash"]);
+            assert_eq!(note.total_items, 22);
+        }
+    }
 }

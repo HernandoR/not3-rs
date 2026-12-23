@@ -224,6 +224,7 @@ mod tests {
         snapshot.apply_local_server(
             SidecarState::Starting {
                 port: 3773,
+                migration_from: None,
                 backup: None,
             },
             "secret",

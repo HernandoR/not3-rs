@@ -1,3 +1,5 @@
+import { SettingsRow } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
 import { SessionPermissions } from "./SessionPermissions";
 import {
   ChevronRightIcon,
@@ -19,6 +21,8 @@ import {
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
+  localEnvironmentMcpUrl,
+  type ConnectionCatalogEntry,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -148,6 +152,24 @@ function useCopyMcpUrl() {
       );
     },
   });
+}
+
+export function LocalEnvironmentMcpUrlRow({ entry }: { readonly entry: ConnectionCatalogEntry }) {
+  const setting = useSearchableSetting();
+  const { copyToClipboard } = useCopyMcpUrl();
+  const url = localEnvironmentMcpUrl({ entry });
+  if (url === null) return null;
+  return (
+    <SettingsRow
+      {...setting("mcp-url")}
+      description={url}
+      control={
+        <Button size="sm" variant="outline" onClick={() => copyToClipboard(url, { url })}>
+          <T>Copy MCP URL</T>
+        </Button>
+      }
+    />
+  );
 }
 
 export function SavedBackendListRow({

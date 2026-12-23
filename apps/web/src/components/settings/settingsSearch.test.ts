@@ -112,6 +112,32 @@ describe("searchSettings", () => {
     ).toEqual(["network-access", "connections-environment"]);
   });
 
+  it("finds the primary MCP URL independently of the Labs gateway and removes Serve setup", () => {
+    const availability = {
+      hasEnvironment: true,
+      hasPrimaryEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasMcpGatewayEnvironment: false,
+    };
+    const items = filterAvailableSettingsSearchItems(availability);
+    expect(searchSettings("mcp url", items)[0]).toMatchObject({
+      id: "mcp-url",
+      to: "/settings/access",
+    });
+    expect(searchSettings("magicdns", items)).toEqual([]);
+    expect(items.some((item) => item.id === "tailscale-https")).toBe(false);
+    for (const change of [{ hasPrimaryEnvironment: false }, { localEnvironmentDisabled: true }]) {
+      expect(
+        filterAvailableSettingsSearchItems({ ...availability, ...change }).some(
+          (item) => item.id === "mcp-url",
+        ),
+      ).toBe(false);
+    }
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasEnvironment: false,
@@ -130,7 +156,7 @@ describe("searchSettings", () => {
       "review-guide-model",
       "review-guide-instructions",
       "source-control-writing-style",
-      "tailscale-https",
+      "mcp-url",
       "wsl-backend",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",

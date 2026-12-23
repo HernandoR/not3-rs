@@ -283,6 +283,17 @@ release; a Rust test checks it.
 
 ## How the app updates
 
+Enabled desktop builds check after 15 seconds, hourly, after a missed timer tick
+such as a system sleep, and when the channel changes. Manual checks share the same
+in-flight guard. Switching channels invalidates previous checks, even after switching back.
+Automatic checks never download or install a build.
+
+Before the stable and beta feeds are published, `scripts/release-summary.ts` reads the
+first-parent history since the previous tag (previous stable tag for a stable build).
+The optional `releaseSummary` carries the offered version, up to 12 change titles and
+the total count. The app ignores mismatched or missing notes. The installation guide
+in the ordinary `notes` field stays separate.
+
 - **Check** (`checkForUpdate`): reads `latest.json`, compares the version, and applies the
   migration rule above.
 - **Download** (`downloadUpdate`): fetches the platform's artifact and verifies its signature;

@@ -28,6 +28,27 @@ const RELEASE_GRACE: Duration = Duration::from_secs(10);
 const ORPHAN_TERMINATE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct MigrationProgress {
+    current: u32,
+    total: u32,
+}
+
+/// Ferrum commits each ledger entry with its migration. Only count committed
+/// steps in the exact prefix accepted by preflight. The current step is one-based.
+pub(crate) fn migration_progress(userdata: &Path, from: u32) -> Option<MigrationProgress> {
+    let recorded = ledger::read(&userdata.join("statev2.sqlite")).ok()?;
+    let head = ledger::migratable_head(&recorded, PINNED_LEDGER, PINNED_MIGRATES_FROM)?;
+    if head < from {
+        return None;
+    }
+    let steps = PINNED_LEDGER.iter().filter(|(id, _)| *id > from);
+    Some(MigrationProgress {
+        current: 1 + steps.clone().take_while(|(id, _)| *id <= head).count() as u32,
+        total: steps.count() as u32,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",

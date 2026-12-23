@@ -8,9 +8,9 @@ import { render, stubGlobal } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
-  connectSshEnvironment: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(
-    async () => AsyncResult.success(undefined),
-  ),
+  connectSshEnvironment: vi.fn<
+    (input: unknown, options: { signal: AbortSignal }) => Promise<AtomCommandResult<void, Error>>
+  >(async () => AsyncResult.success(undefined)),
   connectPairing: vi.fn<(input: unknown) => Promise<AtomCommandResult<void, Error>>>(async () =>
     AsyncResult.success(undefined),
   ),
@@ -123,6 +123,25 @@ describe("AddEnvironmentDialog", () => {
     expect(mocks.connectSshEnvironment.mock.calls[0]![0]).toMatchObject({
       expectedEnvironmentId: vm,
     });
+  });
+
+  it("interrupts pending SSH onboarding on dismissal and allows a fresh attempt", async () => {
+    using _bridge = setup();
+    await using _screen = await render(<Owner />);
+    const pending = Promise.withResolvers<AtomCommandResult<void, Error>>();
+    mocks.connectSshEnvironment.mockReturnValueOnce(pending.promise);
+    await openDialogOnSsh();
+    await userEvent.fill(page.getByPlaceholder("Search hosts or type devbox"), "devbox");
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+    const { signal } = mocks.connectSshEnvironment.mock.calls[0]![1];
+    expect(signal.aborted).toBe(false);
+    await userEvent.keyboard("{Escape}");
+    await expectDefaultModeAfterReopen();
+    expect(signal.aborted).toBe(true);
+    pending.resolve(AsyncResult.success(undefined));
+    await expect.element(remoteCard()).toHaveAttribute("aria-pressed", "true");
   });
 
   it("reopens on Remote link after adding an SSH environment", async () => {

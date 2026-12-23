@@ -87,7 +87,7 @@ pub fn start_sidecar(app: &AppHandle) -> Option<Box<dyn LocalServer>> {
         .ok()?
         .join(crate::brand::HOME_DIR_NAME);
     let mut config = crate::sidecar::SidecarConfig::new(binary, home);
-    app.state::<ServerExposure>().sidecar().apply(&mut config);
+    app.state::<ServerExposure>().configure_sidecar(&mut config);
     let token = config.bootstrap_token.clone();
     let handle = app.clone();
     let sidecar = Sidecar::start(config, move |state| {
@@ -132,6 +132,27 @@ pub async fn get_host_environment_id(
     environment: State<'_, LocalEnvironment>,
 ) -> Result<Option<String>, String> {
     Ok(environment.host_environment_id())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_database_migration_progress(
+    environment: State<'_, LocalEnvironment>,
+    snapshot: State<'_, SnapshotState>,
+) -> Result<Option<crate::home::MigrationProgress>, String> {
+    let pending = || {
+        snapshot.read(|s| match s.local_server {
+            SidecarState::Starting { migration_from, .. } => migration_from,
+            _ => None,
+        })
+    };
+    let Some(from) = pending() else {
+        return Ok(None);
+    };
+    let userdata = environment.userdata.clone();
+    let progress =
+        super::blocking(move || Ok(crate::home::migration_progress(&userdata, from))).await?;
+    Ok(progress.filter(|_| pending() == Some(from)))
 }
 
 impl LocalServer for Sidecar {

@@ -15584,8 +15584,6 @@
   "cd904b1454c70227": "Den här klienten kan ändra vem som får utfärda parkopplingsuppgifter.",
   "83415d81aad5dbb9": "Skapar…",
   "d15bc134303f23f2": "Standard",
-  "814f90c6276141ed": "Konfigurera",
-  "deac3ea8d60804a3": "Inaktivera",
   "568aae4a722512f5": "Beviljade omfång",
   "95e792b0c8b0121a": "Skapa en ny länk att dela från den här klienten.",
   "c70997735272aa6c": "Kopiera token och parkoppla från en annan klient med den här backendens nåbara värd.",
@@ -16137,8 +16135,6 @@
   "23f769dd2971059d": "Försök igen nu",
   "0d67a123a8dd869d": "Kopiera diagnostik",
   "6d8afa770f773281": "Lägg till direkt rutt",
-  "cc02b788b6488cf4": "Aktivera Nätverksåtkomst för att identifiera Tailscale.",
-  "0c2a66276421595f": "Starta Tailscale för att konfigurera HTTPS-åtkomst via MagicDNS.",
   "7435b85fbb6eabfe": ["Laddar ned uppdateringen ", ["version"]],
   "ebe3d7c09c1fc470": ["Uppdateringen ", ["version"], " har laddats ned"],
   "44493efcb69fb407": ["Uppdateringen ", ["version"], " är tillgänglig"],
@@ -16175,10 +16171,6 @@
   "318e47cb88f2b022": "Klienter på den här datorn",
   "b09a0f4fc8e2dfd5": "Det gick inte att uppdatera nätverksexponeringen.",
   "423906ca882e2e7a": "Kunde inte uppdatera nätverksåtkomsten",
-  "b676c03278242d7b": "Det gick inte att konfigurera Tailscale HTTPS.",
-  "4a429c57c9be8024": "Kunde inte konfigurera Tailscale HTTPS",
-  "40c0719e5564bdfa": "Det gick inte att inaktivera Tailscale HTTPS.",
-  "79cca4d998390db3": "Kunde inte inaktivera Tailscale HTTPS",
   "013949ad896e32ac": "Det gick inte att återkalla parkopplingslänken.",
   "dff23614ef9faa84": "Kunde inte återkalla parkopplingslänken",
   "c0141018210d6de2": "Det gick inte att återkalla klientåtkomsten.",
@@ -16221,11 +16213,10 @@
   "d239ed7c6e542da6": "Endast WSL",
   "237ed4d9438837f8": ["Kör bara WSL-backenden. ", ["brand"], " startar om när detta ändras."],
   "ba3bf51fa2a6ae22": "Kör endast WSL",
-  "6a8d63ab52d247dd": "Använd Tailscale Serve för att exponera den här backenden via en HTTPS-URL i MagicDNS.",
-  "98d6a6eacdf5ff2b": "Aktivera Tailscale HTTPS",
   "8eb707d9834e4ba3": ["Nås på ", ["url"]],
-  "ceb45e2895196b36": ["Exponerad på alla gränssnitt. Parkopplingslänkar använder ", ["host"], "."],
-  "366db3049be070cc": "Exponerad på alla gränssnitt.",
+  "c95fffac0a300123": "Lyssningsadresser",
+  "89b502d834d0be7a": "Inga privata nätverksadresser är tillgängliga.",
+  "3648eba3daa862a0": "Endast åtkomst via privata nätverk.",
   "e296d3b314d1ec4c": "Begränsad till den här datorn.",
   "792ac45bbfe850bd": "Den här anslutningen kan inte visa eller ändra nätverksexponeringen.",
   "95fdc73f6ac30759": "Fjärråtkomst är redan konfigurerad. Ändra nätverksexponeringen där servern startas.",
@@ -16251,10 +16242,10 @@
     ["brand"],
     " startas om."
   ],
-  "dbf9ccc4163476a2": [
-    "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ",
+  "afae5b92f415f801": [
+    "Enheter som är anslutna via ditt lokala nätverk kopplas från. ",
     ["brand"],
-    " will restart."
+    " startas om."
   ],
   "cbe80eca0e698d0a": "Starta om och aktivera",
   "2628614d596fcd69": "Starta om och inaktivera",
@@ -16291,8 +16282,6 @@
   "81c78109f4ae0e38": "Byt till Windows",
   "4e69251212dcfc96": "Inaktivera WSL",
   "1669b1e51692bd59": "Byt distribution",
-  "1164eadb66b5d232": "Väntande MagicDNS-slutpunkt",
-  "4a28b56ab348075e": "Aktivera",
   "20c4328b8a2ecc7e": "Ingen miljö vald",
   "732f68fd72e6c3ad": "Anslut en miljö för att visa dess inställningar och åtkomst.",
   "e07af20313f28479": "Den här appen",
@@ -16314,26 +16303,7 @@
   "a7f525695195f5b3": "Byt namn…",
   "5efa21c55ba2ac54": "Den här anslutningen kan skapa åtkomstlänkar men kan inte visa auktoriserade klienter.",
   "40335d08877bc746": "Tillämpar…",
-  "84fc63fcbcce915e": "Inaktivera Tailscale HTTPS?",
-  "10baee2f0ac427e3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " startar om den lokala backenden utan Tailscale Serve."
-  ],
   "336b538d6e55ed78": "Startar om…",
-  "cd7ad8d91a063d09": "Konfigurera Tailscale HTTPS?",
-  "c9292292a93a3f96": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " startar om den lokala backenden med Tailscale Serve aktiverat och ber Tailscale att vidarebefordra HTTPS-trafik till den här backenden."
-  ],
-  "2a0148ea9068a814": "HTTPS-port",
-  "7f4f2ba57d3d1c76": "Ange en port mellan 1 och 65535.",
-  "82af9c66caf2f40c": "HTTPS-slutpunkt",
   "3f48a92617b7e6ce": "Fästa",
   "f505b62311ba6476": "Andra miljöer",
   "7925ae502ce5cf55": "värde",
@@ -21230,7 +21200,8 @@
   "5c848638dd4603b3": "stäng av slå på inaktivera aktivera lokal server agenter bara fjärr starta om",
   "58a065da212cdd50": "Nätverksåtkomst",
   "9664d6196205ab00": "exponera backend fjärr parkoppling lokal dator gränssnitt värd starta om",
-  "e40a92cba662a890": "serve magicdns slutpunkt fjärr säkert nätverk",
+  "cbd886a9eb4918dc": "MCP-URL",
+  "aa9f3186be8b16ef": "lokal agent server adress kopiera",
   "da569a02e37e8e7a": "windows subsystem linux distro andra server projekt stoppa windows backend starta om bara wsl",
   "918229b38ab2c831": "Förhandsgranskningstunnel",
   "f3ad6fb1c4a347e5": "localhost loopback portvidarebefordran öppna på den här enheten webbläsarflikar strömma säkerhet port forwarding",

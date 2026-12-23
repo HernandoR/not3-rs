@@ -531,3 +531,30 @@ fn an_empty_home_is_ready_without_a_backup() {
     );
     assert!(fixture.backups().is_empty());
 }
+
+#[test]
+fn migration_progress_tracks_only_pending_committed_ledger_steps() {
+    let fixture = Fixture::new();
+    let start = PINNED_LEDGER.len() - 2;
+    let from = PINNED_LEDGER[start - 1].0;
+    assert_eq!(migration_progress(&fixture.userdata(), from), None);
+    fixture.write_database(&PINNED_LEDGER[..start]);
+    let mut conn = Connection::open(fixture.database()).unwrap();
+    for (index, (id, name)) in PINNED_LEDGER[start..].iter().enumerate() {
+        let tx = conn.transaction().unwrap();
+        tx.execute(
+            "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (?1, ?2)",
+            rusqlite::params![id, name],
+        )
+        .unwrap();
+        assert_eq!(
+            migration_progress(&fixture.userdata(), from),
+            Some(MigrationProgress {
+                current: index as u32 + 1,
+                total: 2
+            })
+        );
+        tx.commit().unwrap();
+    }
+    assert_eq!(migration_progress(&fixture.userdata(), from), None);
+}

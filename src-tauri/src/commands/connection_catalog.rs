@@ -295,9 +295,17 @@ pub async fn set_connection_catalog(
     app: AppHandle,
     store: State<'_, Arc<ConnectionCatalog>>,
     catalog: String,
+    ssh_tunnel_claim: Option<String>,
 ) -> Result<bool, String> {
-    with_catalog(app, Arc::clone(&store), move |store| {
-        store.set(&catalog).map(|()| true)
+    with_catalog(app.clone(), Arc::clone(&store), move |store| {
+        let save = || store.set(&catalog);
+        match ssh_tunnel_claim {
+            Some(claim) => app
+                .state::<crate::remote::SshEnvironments>()
+                .retain_claim(&claim, save)?,
+            None => save()?,
+        }
+        Ok(true)
     })
     .await
 }

@@ -404,8 +404,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
 
-      - name: Record the Ferrum migration in latest.json
+      - name: Record the Ferrum migration and release summary in latest.json
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -425,6 +430,9 @@ jobs:
           jq --argjson oldest "$oldest" --argjson migration "$migration" \
             '.ferrumMigration = $oldest | .ferrumDatabaseMigration = $migration' latest.json > latest.json.new
           mv latest.json.new latest.json
+          if ! node scripts/release-summary.ts; then
+            echo "::warning::No change summary available. Publishing the signed update without notes."
+          fi
           gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
 
       # The Beta channel reads latest.json from one fixed release, since releases/latest skips

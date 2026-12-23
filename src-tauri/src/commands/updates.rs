@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -176,6 +177,7 @@ pub struct UpdateActionResult {
 /// An update the feed offered: the updater plugin's, or a fake in tests.
 pub trait PendingUpdate: Send + Sync + 'static {
     fn version(&self) -> &str;
+    fn release_summary(&self) -> Option<&serde_json::Value>;
     /// The oldest database migration the update's Ferrum opens a home at, as the feed states it.
     fn ferrum_migration(&self) -> Option<u32>;
     /// The database migration of the update's Ferrum, the newest it opens, when the feed states it.
@@ -192,7 +194,42 @@ fn runtime_arch() -> RuntimeArch {
     }
 }
 
+/// The feed contains a summary for this release only. Older feeds used
+/// `notes` for installation instructions, which do not belong in this list.
+fn release_note(update: &impl PendingUpdate) -> Option<UpdateReleaseNote> {
+    let summary = update.release_summary()?;
+    let version = summary.get("version")?.as_str()?;
+    if version != update.version() {
+        return None;
+    }
+    let items: Vec<_> = summary
+        .get("items")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take(12)
+        .map(|s| s.chars().take(240).collect::<String>())
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let total_items = summary
+        .get("totalItems")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or_default()
+        .max(items.len() as u32);
+    Some(UpdateReleaseNote {
+        version: version.to_owned(),
+        items,
+        total_items,
+    })
+}
+
 struct Inner<U> {
+    generation: u64,
     state: UpdateState,
     offer: Option<Arc<U>>,
     downloaded: Option<Arc<Vec<u8>>>,
@@ -232,6 +269,7 @@ impl<U: PendingUpdate> Updates<U> {
         };
         Self {
             inner: Mutex::new(Inner {
+                generation: 0,
                 state,
                 offer: None,
                 downloaded: None,
@@ -269,12 +307,19 @@ impl<U: PendingUpdate> Updates<U> {
         if let Some(path) = &self.channel_file {
             channel.save(path)?;
         }
+        inner.generation += 1;
         inner.state.channel = channel;
-        if matches!(
-            inner.state.status,
-            UpdateStatus::Available | UpdateStatus::UpToDate | UpdateStatus::Error
-        ) {
+        if inner.downloaded.is_none()
+            && matches!(
+                inner.state.status,
+                UpdateStatus::Available
+                    | UpdateStatus::UpToDate
+                    | UpdateStatus::Error
+                    | UpdateStatus::Checking
+            )
+        {
             inner.offer = None;
+            inner.state.release_notes.clear();
             inner.state.available_version = None;
             inner.state.status = UpdateStatus::Idle;
             inner.state.message = None;
@@ -284,7 +329,7 @@ impl<U: PendingUpdate> Updates<U> {
     }
 
     /// Marks a check as started; `None` when the updater is off, busy, or holds a download.
-    pub fn begin_check(&self) -> Option<UpdateState> {
+    pub fn begin_check(&self) -> Option<(u64, UpdateState)> {
         let mut inner = self.lock();
         let busy = matches!(
             inner.state.status,
@@ -293,18 +338,30 @@ impl<U: PendingUpdate> Updates<U> {
                 | UpdateStatus::Downloading
                 | UpdateStatus::Downloaded
         );
-        if busy {
+        if busy || inner.downloaded.is_some() {
             return None;
         }
         inner.state.status = UpdateStatus::Checking;
         inner.state.message = None;
         inner.state.error_context = None;
-        Some(inner.state.clone())
+        Some((inner.generation, inner.state.clone()))
     }
 
-    pub fn finish_check(&self, result: Result<Option<U>, String>, now: &str) -> UpdateCheckResult {
+    pub fn finish_check(
+        &self,
+        generation: u64,
+        result: Result<Option<U>, String>,
+        now: &str,
+    ) -> UpdateCheckResult {
         let mut inner = self.lock();
+        if generation != inner.generation {
+            return UpdateCheckResult {
+                checked: false,
+                state: inner.state.clone(),
+            };
+        }
         inner.offer = None;
+        inner.state.release_notes.clear();
         inner.state.checked_at = Some(now.to_string());
         inner.state.available_version = None;
         match result {
@@ -315,6 +372,7 @@ impl<U: PendingUpdate> Updates<U> {
                 None => {
                     inner.state.status = UpdateStatus::Available;
                     inner.state.available_version = Some(update.version().to_string());
+                    inner.state.release_notes.extend(release_note(&update));
                     inner.offer = Some(Arc::new(update));
                 }
             },
@@ -460,6 +518,10 @@ impl PendingUpdate for tauri_plugin_updater::Update {
         &self.version
     }
 
+    fn release_summary(&self) -> Option<&serde_json::Value> {
+        self.raw_json.get("releaseSummary")
+    }
+
     fn ferrum_migration(&self) -> Option<u32> {
         migration_field(self, FERRUM_MIGRATION_FIELD)
     }
@@ -525,9 +587,61 @@ pub async fn set_update_channel(
     minimum_version: Option<String>,
 ) -> Result<UpdateState, String> {
     let _ = minimum_version;
+    let changed = updates.channel() != channel;
     let state = updates.set_channel(channel)?;
     publish(&app, &state);
+    if changed && state.enabled {
+        return check_for_update(app).await.map(|result| result.state);
+    }
     Ok(state)
+}
+
+const STARTUP_DELAY: Duration = Duration::from_secs(15);
+const POLL_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
+/// Some desktop platforms never emit a resume event. A missed timer tick
+/// detects suspend there as well, even when the monotonic clock was paused.
+struct DiscoverySchedule {
+    last_tick: SystemTime,
+    next_check: SystemTime,
+}
+
+impl DiscoverySchedule {
+    fn new(now: SystemTime) -> Self {
+        Self {
+            last_tick: now,
+            next_check: now + STARTUP_DELAY,
+        }
+    }
+
+    fn tick(&mut self, now: SystemTime) -> bool {
+        let gap = now.duration_since(self.last_tick);
+        self.last_tick = now;
+        if now < self.next_check && gap.is_ok_and(|elapsed| elapsed < STARTUP_DELAY * 2) {
+            return false;
+        }
+        self.next_check = now + POLL_INTERVAL;
+        true
+    }
+}
+
+pub(crate) fn start_discovery(app: &AppHandle) {
+    if !app.state::<AppUpdates>().state().enabled {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut schedule = DiscoverySchedule::new(SystemTime::now());
+        loop {
+            tokio::time::sleep(STARTUP_DELAY).await;
+            if schedule.tick(SystemTime::now()) {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = check_for_update(app).await;
+                });
+            }
+        }
+    });
 }
 
 /// Checks one feed: `tauri.conf.json`'s stable endpoint, or `endpoint`.
@@ -552,7 +666,7 @@ async fn check_feed(
 #[specta::specta]
 pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let updates = app.state::<AppUpdates>();
-    let Some(checking) = updates.begin_check() else {
+    let Some((generation, checking)) = updates.begin_check() else {
         return Ok(UpdateCheckResult {
             checked: false,
             state: updates.state(),
@@ -560,14 +674,16 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
     };
     publish(&app, &checking);
     let stable = check_feed(&app, None).await;
-    let found = match updates.channel() {
+    let found = match checking.channel {
         UpdateChannel::Latest => stable,
         UpdateChannel::Nightly => {
             newer_update(stable, check_feed(&app, Some(beta_feed_url())).await)
         }
     };
-    let checked = updates.finish_check(found, &now());
-    publish(&app, &checked.state);
+    let checked = updates.finish_check(generation, found, &now());
+    if checked.checked {
+        publish(&app, &checked.state);
+    }
     Ok(checked)
 }
 

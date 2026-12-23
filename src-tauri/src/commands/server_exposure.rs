@@ -1,5 +1,5 @@
-//! The server exposure group: the local Ferrum can be reached from the network (bound on every
-//! interface, on a fixed port) and through Tailscale Serve. A change is saved in the shell's
+//! The server exposure group: the local Ferrum can be reached from the network (bound to private
+//! IPv4 addresses on a fixed port). A change is saved in the shell's
 //! `tauri-desktop-settings.json` and takes effect when the sidecar restarts with the matching
 //! flags. Pairing another device needs nothing here: the UI asks Ferrum for a pairing token over
 //! its owner bearer session.
@@ -18,12 +18,11 @@ use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 pub const DESKTOP_SETTINGS_FILE: &str = "tauri-desktop-settings.json";
-const DEFAULT_TAILSCALE_SERVE_PORT: u16 = 443;
 /// `tailscale status` has been measured at up to 2.6 s on Windows.
 const TAILSCALE_STATUS_TIMEOUT: Duration = Duration::from_millis(3500);
 /// Bridges and VM adapters only reach this machine; a LAN address on another interface wins.
@@ -58,10 +57,10 @@ pub enum ExposureMode {
 #[serde(rename_all = "camelCase", default)]
 struct ExposureSettings {
     server_exposure_mode: ExposureMode,
+    /// Older settings grant no listeners until the user chooses addresses.
+    selected_private_hosts: Vec<Ipv4Addr>,
     /// The port an exposed server keeps, so the address other devices saved stays valid.
     port: Option<u16>,
-    tailscale_serve_enabled: bool,
-    tailscale_serve_port: u16,
     /// Whether the shell runs its own server; off stays off across launches.
     local_environment_enabled: bool,
 }
@@ -70,20 +69,19 @@ impl Default for ExposureSettings {
     fn default() -> Self {
         Self {
             server_exposure_mode: ExposureMode::LocalOnly,
+            selected_private_hosts: Vec::new(),
             port: None,
-            tailscale_serve_enabled: false,
-            tailscale_serve_port: DEFAULT_TAILSCALE_SERVE_PORT,
             local_environment_enabled: true,
         }
     }
 }
 
 /// How the next sidecar runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SidecarExposure {
+    selected_private_hosts: Vec<Ipv4Addr>,
     pub exposed: bool,
     pub port: Option<u16>,
-    pub tailscale_serve_port: Option<u16>,
 }
 
 impl SidecarExposure {
@@ -91,19 +89,9 @@ impl SidecarExposure {
         let exposed = settings.server_exposure_mode == ExposureMode::NetworkAccessible;
         Self {
             exposed,
+            selected_private_hosts: settings.selected_private_hosts.clone(),
             port: settings.port.filter(|_| exposed),
-            tailscale_serve_port: settings
-                .tailscale_serve_enabled
-                .then_some(settings.tailscale_serve_port),
         }
-    }
-
-    pub fn apply(self, config: &mut SidecarConfig) {
-        config.exposed = self.exposed;
-        if let Some(port) = self.port {
-            config.preferred_port = port;
-        }
-        config.tailscale_serve_port = self.tailscale_serve_port;
     }
 }
 
@@ -113,8 +101,12 @@ pub struct ServerExposureState {
     pub mode: ExposureMode,
     pub endpoint_url: Option<String>,
     pub advertised_host: Option<String>,
-    pub tailscale_serve_enabled: bool,
-    pub tailscale_serve_port: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
+pub struct PrivateNetworkHosts {
+    pub available: Vec<String>,
+    pub selected: Vec<String>,
 }
 
 /// One address of one network interface.
@@ -151,14 +143,7 @@ fn is_tailscale_ipv4(address: Ipv4Addr) -> bool {
 
 fn lan_ipv4(interface: &NetworkInterface) -> Option<Ipv4Addr> {
     match interface.address {
-        IpAddr::V4(address)
-            if !interface.loopback
-                && !address.is_loopback()
-                && !address.is_link_local()
-                && !is_tailscale_ipv4(address) =>
-        {
-            Some(address)
-        }
+        IpAddr::V4(address) if !interface.loopback && address.is_private() => Some(address),
         _ => None,
     }
 }
@@ -183,6 +168,40 @@ fn lan_addresses(interfaces: &[NetworkInterface]) -> Vec<Ipv4Addr> {
         }
     }
     unique
+}
+
+fn available_private_hosts() -> Vec<Ipv4Addr> {
+    private_hosts(&network_interfaces(), || {
+        Tailscale::locate(search_path())?.status()
+    })
+}
+
+/// A shared CGNAT address alone does not establish that the interface belongs to Tailscale.
+fn private_hosts(
+    interfaces: &[NetworkInterface],
+    status: impl FnOnce() -> Option<TailscaleStatus>,
+) -> Vec<Ipv4Addr> {
+    let mut hosts = lan_addresses(interfaces);
+    let has_shared_address = interfaces.iter().any(
+        |interface| matches!(interface.address, IpAddr::V4(address) if is_tailscale_ipv4(address)),
+    );
+    let tailscale = has_shared_address.then(status).flatten();
+    for interface in interfaces {
+        let IpAddr::V4(address) = interface.address else {
+            continue;
+        };
+        if !interface.loopback
+            && is_tailscale_ipv4(address)
+            && (interface.name.to_ascii_lowercase().starts_with("tailscale")
+                || tailscale
+                    .as_ref()
+                    .is_some_and(|status| status.ipv4.contains(&address)))
+            && !hosts.contains(&address)
+        {
+            hosts.push(address);
+        }
+    }
+    hosts
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -213,8 +232,6 @@ pub enum Reachability {
 #[serde(rename_all = "kebab-case")]
 pub enum HostedHttpsCompatibility {
     MixedContentBlocked,
-    RequiresConfiguration,
-    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -241,8 +258,6 @@ pub enum EndpointSource {
 #[serde(rename_all = "kebab-case")]
 pub enum EndpointStatus {
     Available,
-    Unavailable,
-    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -331,51 +346,11 @@ impl EndpointBuilder {
             description: description.to_string(),
         }
     }
-
-    /// The MagicDNS name over HTTPS. Whether Serve answers on it is not probed.
-    fn magic_dns(dns_name: &str, serve_port: u16, serve_enabled: bool) -> AdvertisedEndpoint {
-        let authority = if serve_port == DEFAULT_TAILSCALE_SERVE_PORT {
-            dns_name.to_string()
-        } else {
-            format!("{dns_name}:{serve_port}")
-        };
-        let http_base_url = format!("https://{authority}/");
-        let (status, hosted_https_app, description) = if serve_enabled {
-            (
-                EndpointStatus::Unknown,
-                HostedHttpsCompatibility::Unknown,
-                "HTTPS endpoint served by Tailscale Serve.",
-            )
-        } else {
-            (
-                EndpointStatus::Unavailable,
-                HostedHttpsCompatibility::RequiresConfiguration,
-                "MagicDNS hostname. Configure Tailscale Serve for HTTPS access.",
-            )
-        };
-        AdvertisedEndpoint {
-            id: format!("tailscale-magicdns:{http_base_url}"),
-            label: "Tailscale HTTPS".to_string(),
-            provider: Self::tailscale(),
-            ws_base_url: format!("wss://{authority}/"),
-            http_base_url,
-            reachability: Reachability::PrivateNetwork,
-            compatibility: EndpointCompatibility {
-                hosted_https_app,
-                desktop_app: DesktopCompatibility::Compatible,
-            },
-            source: EndpointSource::DesktopAddon,
-            status,
-            is_default: false,
-            description: description.to_string(),
-        }
-    }
 }
 
 /// What `tailscale status --json` says about this machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TailscaleStatus {
-    pub dns_name: Option<String>,
     pub ipv4: Vec<Ipv4Addr>,
 }
 
@@ -437,11 +412,6 @@ impl Tailscale {
 fn parse_tailscale_status(output: &[u8]) -> Option<TailscaleStatus> {
     let status: serde_json::Value = serde_json::from_slice(output).ok()?;
     let own = status.get("Self")?;
-    let dns_name = own
-        .get("DNSName")
-        .and_then(serde_json::Value::as_str)
-        .map(|name| name.trim_end_matches('.').to_string())
-        .filter(|name| !name.is_empty());
     let ipv4 = own
         .get("TailscaleIPs")
         .and_then(serde_json::Value::as_array)
@@ -450,7 +420,7 @@ fn parse_tailscale_status(output: &[u8]) -> Option<TailscaleStatus> {
         .filter_map(|address| address.as_str()?.parse::<Ipv4Addr>().ok())
         .filter(|address| is_tailscale_ipv4(*address))
         .collect();
-    Some(TailscaleStatus { dns_name, ipv4 })
+    Some(TailscaleStatus { ipv4 })
 }
 
 /// The `PATH` a terminal sees, where `tailscale` is usually installed; a GUI launch on macOS
@@ -471,18 +441,30 @@ fn search_path() -> Option<OsString> {
 pub struct ServerExposure {
     path: PathBuf,
     settings: Mutex<ExposureSettings>,
+    /// Snapshot sent to Ferrum. New interfaces are not listeners until the next start.
+    hosts: Arc<Mutex<Vec<Ipv4Addr>>>,
 }
 
 impl ServerExposure {
     pub fn open(userdata: &Path) -> Self {
         let path = userdata.join(DESKTOP_SETTINGS_FILE);
-        let settings = std::fs::read_to_string(&path)
+        let mut settings: ExposureSettings = std::fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        settings
+            .selected_private_hosts
+            .retain(|address| address.is_private() || is_tailscale_ipv4(*address));
+        settings.selected_private_hosts.sort_unstable();
+        settings.selected_private_hosts.dedup();
+        if settings.selected_private_hosts.is_empty() {
+            settings.server_exposure_mode = ExposureMode::LocalOnly;
+            settings.port = None;
+        }
         Self {
             path,
             settings: Mutex::new(settings),
+            hosts: Arc::default(),
         }
     }
 
@@ -497,7 +479,10 @@ impl ServerExposure {
     /// Saves whether the shell runs its own server.
     pub fn set_local_environment_enabled(&self, enabled: bool) -> Result<(), String> {
         self.change(
-            |settings| settings.local_environment_enabled = enabled,
+            |settings| {
+                settings.local_environment_enabled = enabled;
+                Ok(())
+            },
             |_| {},
         )
     }
@@ -506,13 +491,110 @@ impl ServerExposure {
         SidecarExposure::of(&self.lock())
     }
 
+    fn network_hosts(&self, available: &[Ipv4Addr]) -> PrivateNetworkHosts {
+        PrivateNetworkHosts {
+            available: available.iter().map(Ipv4Addr::to_string).collect(),
+            selected: self
+                .lock()
+                .selected_private_hosts
+                .iter()
+                .map(Ipv4Addr::to_string)
+                .collect(),
+        }
+    }
+
+    fn set_network_hosts(
+        &self,
+        hosts: Vec<String>,
+        available: &[Ipv4Addr],
+        restart: impl FnOnce(),
+    ) -> Result<PrivateNetworkHosts, String> {
+        let mut selected = hosts
+            .into_iter()
+            .map(|host| {
+                host.parse::<Ipv4Addr>()
+                    .map_err(|_| "Expected an IPv4 address".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        selected.sort_unstable();
+        selected.dedup();
+        self.change(
+            |settings| {
+                // Keep a saved address while offline, but never add one we cannot verify.
+                for address in &selected {
+                    if !available.contains(address)
+                        && !settings.selected_private_hosts.contains(address)
+                    {
+                        return Err(format!("Private address is not available: {address}"));
+                    }
+                }
+                settings.selected_private_hosts = selected;
+                Ok(())
+            },
+            |exposure| {
+                if exposure.exposed {
+                    restart();
+                }
+            },
+        )?;
+        Ok(self.network_hosts(available))
+    }
+
+    pub fn configure_sidecar(&self, config: &mut SidecarConfig) {
+        self.configure_sidecar_with(config, network_interfaces, || {
+            Tailscale::locate(search_path())?.status()
+        });
+    }
+
+    fn configure_sidecar_with(
+        &self,
+        config: &mut SidecarConfig,
+        interfaces: impl Fn() -> Vec<NetworkInterface> + Send + 'static,
+        status: impl Fn() -> Option<TailscaleStatus> + Send + 'static,
+    ) {
+        let exposure = self.sidecar();
+        if let Some(port) = exposure.port {
+            config.preferred_port = port;
+        }
+        let hosts = self.hosts.clone();
+        if !exposure.exposed {
+            hosts.lock().expect("private hosts lock").clear();
+            config.private_hosts = None;
+            return;
+        }
+        let selected = exposure.selected_private_hosts;
+        // The settings screen can show the selected LAN address immediately after enabling access.
+        let mut lan = lan_addresses(&interfaces());
+        lan.retain(|address| selected.contains(address));
+        *hosts.lock().expect("private hosts lock") = lan;
+        // Recheck current interfaces on every start. Resolving Tailscale can take several
+        // seconds, so do it on the supervisor thread only if a tailnet address was selected.
+        config.private_hosts = Some(Box::new(move || {
+            let interfaces = interfaces();
+            let mut addresses = if selected.iter().copied().any(is_tailscale_ipv4) {
+                private_hosts(&interfaces, &status)
+            } else {
+                lan_addresses(&interfaces)
+            };
+            addresses.retain(|address| selected.contains(address));
+            hosts
+                .lock()
+                .expect("private hosts lock")
+                .clone_from(&addresses);
+            addresses
+        }));
+    }
+
     /// `port` is the port the server listens on now, if it runs.
-    pub fn state(&self, port: Option<u16>, interfaces: &[NetworkInterface]) -> ServerExposureState {
+    pub fn state(&self, port: Option<u16>) -> ServerExposureState {
         let settings = self.lock().clone();
         let exposed = settings.server_exposure_mode == ExposureMode::NetworkAccessible;
-        let advertised_host = lan_addresses(interfaces)
+        let advertised_host = self
+            .hosts
+            .lock()
+            .expect("private hosts lock")
             .first()
-            .filter(|_| exposed)
+            .filter(|address| exposed && address.is_private())
             .map(Ipv4Addr::to_string);
         let endpoint_url = advertised_host
             .as_ref()
@@ -522,20 +604,25 @@ impl ServerExposure {
             mode: settings.server_exposure_mode,
             endpoint_url,
             advertised_host,
-            tailscale_serve_enabled: settings.tailscale_serve_enabled,
-            tailscale_serve_port: settings.tailscale_serve_port,
         }
     }
 
     /// Saves `change` and, when it changed anything, restarts the sidecar with the new exposure.
     fn change(
         &self,
-        change: impl FnOnce(&mut ExposureSettings),
+        change: impl FnOnce(&mut ExposureSettings) -> Result<(), String>,
         restart: impl FnOnce(SidecarExposure),
     ) -> Result<(), String> {
         let mut settings = self.lock();
         let mut next = settings.clone();
-        change(&mut next);
+        change(&mut next)?;
+        if next.server_exposure_mode == ExposureMode::NetworkAccessible
+            && next.selected_private_hosts.is_empty()
+        {
+            return Err(
+                "Select at least one private IP address or turn off network access.".into(),
+            );
+        }
         if next == *settings {
             return Ok(());
         }
@@ -557,7 +644,6 @@ impl ServerExposure {
         &self,
         mode: ExposureMode,
         port: Option<u16>,
-        interfaces: &[NetworkInterface],
         restart: impl FnOnce(SidecarExposure),
     ) -> Result<ServerExposureState, String> {
         self.change(
@@ -567,42 +653,14 @@ impl ServerExposure {
                     ExposureMode::NetworkAccessible => port.or(settings.port),
                     ExposureMode::LocalOnly => None,
                 };
+                Ok(())
             },
             restart,
         )?;
-        Ok(self.state(port, interfaces))
+        Ok(self.state(port))
     }
 
-    /// Turning Serve on without the `tailscale` command changes nothing.
-    pub fn set_tailscale_serve(
-        &self,
-        enabled: bool,
-        port: Option<u16>,
-        tailscale_installed: bool,
-        restart: impl FnOnce(SidecarExposure),
-    ) -> Result<(), String> {
-        if enabled && !tailscale_installed {
-            return Ok(());
-        }
-        self.change(
-            |settings| {
-                settings.tailscale_serve_enabled = enabled;
-                if let Some(port) = port {
-                    settings.tailscale_serve_port = port;
-                }
-            },
-            restart,
-        )
-    }
-
-    /// Loopback always; each LAN address and the Tailscale addresses while exposed; the
-    /// MagicDNS name while exposed or served.
-    pub fn advertised_endpoints(
-        &self,
-        port: u16,
-        interfaces: &[NetworkInterface],
-        tailscale: Option<&TailscaleStatus>,
-    ) -> Vec<AdvertisedEndpoint> {
+    pub fn advertised_endpoints(&self, port: u16) -> Vec<AdvertisedEndpoint> {
         let settings = self.lock().clone();
         let exposed = settings.server_exposure_mode == ExposureMode::NetworkAccessible;
         let builder = EndpointBuilder { port };
@@ -613,50 +671,28 @@ impl ServerExposure {
             Reachability::Loopback,
         )];
         if exposed {
-            for (index, address) in lan_addresses(interfaces).into_iter().enumerate() {
-                let mut endpoint = builder.http(
-                    "desktop-lan",
-                    "Local network",
-                    IpAddr::V4(address),
-                    Reachability::Lan,
-                );
-                endpoint.is_default = index == 0;
-                endpoints.push(endpoint);
-            }
-            let mut tailnet: Vec<Ipv4Addr> = Vec::new();
-            for interface in interfaces {
-                let IpAddr::V4(address) = interface.address else {
-                    continue;
-                };
-                let on_tailscale = interface.name.to_ascii_lowercase().starts_with("tailscale")
-                    || tailscale.is_some_and(|status| status.ipv4.contains(&address));
-                if is_tailscale_ipv4(address) && on_tailscale && !tailnet.contains(&address) {
-                    tailnet.push(address);
-                    endpoints.push(builder.http(
+            let hosts = self.hosts.lock().expect("private hosts lock");
+            for (index, &address) in hosts.iter().enumerate() {
+                let mut endpoint = if address.is_private() {
+                    builder.http(
+                        "desktop-lan",
+                        "Local network",
+                        IpAddr::V4(address),
+                        Reachability::Lan,
+                    )
+                } else {
+                    builder.http(
                         "tailscale-ip",
                         "Tailscale IP",
                         IpAddr::V4(address),
                         Reachability::PrivateNetwork,
-                    ));
-                }
+                    )
+                };
+                endpoint.is_default = index == 0 && address.is_private();
+                endpoints.push(endpoint);
             }
         }
-        let dns_name = tailscale.and_then(|status| status.dns_name.as_deref());
-        if let Some(dns_name) = dns_name.filter(|_| exposed || settings.tailscale_serve_enabled) {
-            endpoints.push(EndpointBuilder::magic_dns(
-                dns_name,
-                settings.tailscale_serve_port,
-                settings.tailscale_serve_enabled,
-            ));
-        }
         endpoints
-    }
-
-    /// Whether the endpoints need `tailscale status`, which can prompt for access on macOS.
-    fn needs_tailscale(&self) -> bool {
-        let settings = self.lock();
-        settings.server_exposure_mode == ExposureMode::NetworkAccessible
-            || settings.tailscale_serve_enabled
     }
 }
 
@@ -689,9 +725,7 @@ fn restart_local_server(app: &AppHandle) {
 pub async fn get_server_exposure_state(app: AppHandle) -> Result<ServerExposureState, String> {
     blocking(move || {
         let app = &app;
-        Ok(app
-            .state::<ServerExposure>()
-            .state(local_port(app), &network_interfaces()))
+        Ok(app.state::<ServerExposure>().state(local_port(app)))
     })
     .await
 }
@@ -705,26 +739,33 @@ pub async fn set_server_exposure_mode(
     blocking(move || {
         let app = &app;
         app.state::<ServerExposure>()
-            .set_mode(mode, local_port(app), &network_interfaces(), |_| {
-                restart_local_server(app)
-            })
+            .set_mode(mode, local_port(app), |_| restart_local_server(app))
     })
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn set_tailscale_serve_enabled(
-    app: AppHandle,
-    enabled: bool,
-    port: Option<u16>,
-) -> Result<ServerExposureState, String> {
+pub async fn get_private_network_hosts(app: AppHandle) -> Result<PrivateNetworkHosts, String> {
     blocking(move || {
-        let app = &app;
-        let installed = Tailscale::locate(search_path()).is_some();
-        let exposure = app.state::<ServerExposure>();
-        exposure.set_tailscale_serve(enabled, port, installed, |_| restart_local_server(app))?;
-        Ok(exposure.state(local_port(app), &network_interfaces()))
+        Ok(app
+            .state::<ServerExposure>()
+            .network_hosts(&available_private_hosts()))
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_private_network_hosts(
+    app: AppHandle,
+    hosts: Vec<String>,
+) -> Result<PrivateNetworkHosts, String> {
+    blocking(move || {
+        app.state::<ServerExposure>()
+            .set_network_hosts(hosts, &available_private_hosts(), || {
+                restart_local_server(&app)
+            })
     })
     .await
 }
@@ -738,11 +779,7 @@ pub async fn get_advertised_endpoints(app: AppHandle) -> Result<Vec<AdvertisedEn
         let Some(port) = local_port(app) else {
             return Ok(Vec::new());
         };
-        let tailscale = exposure
-            .needs_tailscale()
-            .then(|| Tailscale::locate(search_path())?.status())
-            .flatten();
-        Ok(exposure.advertised_endpoints(port, &network_interfaces(), tailscale.as_ref()))
+        Ok(exposure.advertised_endpoints(port))
     })
     .await
 }

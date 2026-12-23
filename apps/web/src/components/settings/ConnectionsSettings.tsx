@@ -17,6 +17,7 @@ import {
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
+  type DesktopPrivateNetworkHosts,
   type DesktopServerExposureState,
   type DesktopWslState,
   EnvironmentId,
@@ -35,9 +36,7 @@ import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
   isWslSettingsRowVisible,
-  missingTailscaleEndpointDescription,
   resolveLocalVersionStatusLabel,
-  resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
@@ -56,17 +55,6 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { usePeerLinkHosts } from "~/state/peerLinks";
 import { LoadBalancingSettings } from "./LoadBalancingSettings";
 import { PullRequestRoutingSettings } from "./PullRequestRoutingSettings";
-import { Input } from "../ui/input";
-import {
-  Dialog,
-  DialogClose,
-  DialogFooter,
-  DialogDescription,
-  DialogHeader,
-  DialogPanel,
-  DialogPopup,
-  DialogTitle,
-} from "../ui/dialog";
 import { ScrollArea } from "../ui/scroll-area";
 import {
   AlertDialog,
@@ -80,9 +68,9 @@ import {
 import { Spinner } from "../ui/spinner";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Checkbox } from "../ui/checkbox";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -133,8 +121,8 @@ import {
   toDesktopPairingLinkRecord,
   toDesktopClientSessionRecord,
   selectPairingEndpoint,
+  applyDesktopNetworkAccess,
   isServerNetworkAccessible,
-  isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
 } from "./ConnectionsSettings.logic";
 import {
@@ -144,12 +132,15 @@ import {
   PairingClientsList,
 } from "./AuthorizedClientsSettings";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
-import { EmptyRemoteEnvironments, SavedBackendListRow } from "./SavedEnvironmentRows";
+import {
+  EmptyRemoteEnvironments,
+  LocalEnvironmentMcpUrlRow,
+  SavedBackendListRow,
+} from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
 // Sessions T3 Connect minted for a device signed in to the linked account.
-const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
 
 // Colons are invalid in distro names, keeping picker sentinels collision-free.
@@ -276,7 +267,7 @@ function ConnectionsSettingsContent({
   // Pinned when the dialog opens, so a change of selection never renames another server.
   const [renameEnvironmentId, setRenameEnvironmentId] = useState<EnvironmentId | null>(null);
   const renameEnvironment = useEnvironment(renameEnvironmentId);
-  // Desktop network, Tailscale, and WSL controls change the backend this app spawned.
+  // Desktop network and WSL controls change the backend this app spawned.
   const isPrimaryAccess =
     accessEnvironmentId !== null && accessEnvironmentId === primaryEnvironmentId;
   const accessSessionState = useEnvironmentSessionState(accessEnvironmentId);
@@ -388,7 +379,6 @@ function ConnectionsSettingsContent({
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
-  const [isUpdatingTailscaleServe, setIsUpdatingTailscaleServe] = useState(false);
   const [isUpdatingWslBackend, setIsUpdatingWslBackend] = useState(false);
   const [desktopWslMutationError, setDesktopWslMutationError] = useState<string | null>(null);
   type PendingWslChange =
@@ -398,12 +388,6 @@ function ConnectionsSettingsContent({
     | { readonly kind: "wsl-only"; readonly nextValue: boolean };
   const [pendingWslChange, setPendingWslChange] = useState<PendingWslChange | null>(null);
   const isWslConfirmDialogOpen = pendingWslChange !== null;
-  const [pendingTailscaleServeEndpoint, setPendingTailscaleServeEndpoint] =
-    useState<AdvertisedEndpoint | null>(null);
-  const [disableTailscaleServeDialogOpen, setDisableTailscaleServeDialogOpen] = useState(false);
-  const [tailscaleServePortInput, setTailscaleServePortInput] = useState(
-    String(DEFAULT_TAILSCALE_SERVE_PORT),
-  );
   const [pendingDesktopServerExposureMode, setPendingDesktopServerExposureMode] = useState<
     DesktopServerExposureState["mode"] | null
   >(null);
@@ -490,19 +474,33 @@ function ConnectionsSettingsContent({
         authPolicy: currentAuthPolicy,
         directEndpoints: accessEnvironment?.serverConfig?.directEndpoints,
       });
-  const trimmedTailscaleServePortInput = tailscaleServePortInput.trim();
-  const parsedTailscaleServePort = Number(trimmedTailscaleServePortInput);
-  const isTailscaleServePortValid =
-    /^\d+$/u.test(trimmedTailscaleServePortInput) &&
-    Number.isInteger(parsedTailscaleServePort) &&
-    parsedTailscaleServePort >= 1 &&
-    parsedTailscaleServePort <= 65_535;
-
-  const pendingTailscaleServeBaseUrl = resolveTailscaleServeBaseUrl(
-    pendingTailscaleServeEndpoint,
-    parsedTailscaleServePort,
-    isTailscaleServePortValid,
-  );
+  const [privateHosts, setPrivateHosts] = useState<DesktopPrivateNetworkHosts | null>(null);
+  const canChooseHosts =
+    !!desktopBridge?.getPrivateNetworkHosts && !!desktopBridge.setPrivateNetworkHosts;
+  const openNetworkAccess = async (enable: boolean) => {
+    if (enable && canChooseHosts && desktopBridge.getPrivateNetworkHosts) {
+      setIsUpdatingDesktopServerExposure(true);
+      setDesktopServerExposureMutationError(null);
+      try {
+        setPrivateHosts(await desktopBridge.getPrivateNetworkHosts());
+      } catch (error) {
+        setDesktopServerExposureMutationError(
+          error instanceof Error ? error.message : gt`Network exposure information is unavailable.`,
+        );
+        setIsUpdatingDesktopServerExposure(false);
+        return;
+      }
+      setIsUpdatingDesktopServerExposure(false);
+    } else {
+      setPrivateHosts(null);
+    }
+    setPendingDesktopServerExposureMode(enable ? "network-accessible" : "local-only");
+  };
+  const editingAddresses =
+    pendingDesktopServerExposureMode === "network-accessible" && isLocalBackendNetworkAccessible;
+  const needsAddress =
+    privateHosts !== null &&
+    !privateHosts.selected.some((ip) => privateHosts.available.includes(ip));
 
   const handleDesktopServerExposureChange = async (checked: boolean) => {
     if (
@@ -514,7 +512,12 @@ function ConnectionsSettingsContent({
     setIsUpdatingDesktopServerExposure(true);
     setDesktopServerExposureMutationError(null);
     try {
-      await desktopBridge.setServerExposureMode(checked ? "network-accessible" : "local-only");
+      await applyDesktopNetworkAccess(
+        desktopBridge,
+        checked,
+        isLocalBackendNetworkAccessible,
+        privateHosts?.selected,
+      );
       refreshDesktopNetworkAccessState();
       setPendingDesktopServerExposureMode(null);
       setIsUpdatingDesktopServerExposure(false);
@@ -540,88 +543,6 @@ function ConnectionsSettingsContent({
     if (pendingDesktopServerExposureMode === null) return;
     const checked = pendingDesktopServerExposureMode === "network-accessible";
     void handleDesktopServerExposureChange(checked);
-  };
-
-  const handleConfirmTailscaleServeSetup = async () => {
-    if (
-      !desktopBridge ||
-      primaryEnvironmentId === null ||
-      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
-    )
-      return;
-    if (!isTailscaleServePortValid) return;
-    setIsUpdatingTailscaleServe(true);
-    setDesktopServerExposureMutationError(null);
-    const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
-        enabled: true,
-        port: parsedTailscaleServePort,
-      });
-      refreshDesktopNetworkAccessState();
-      setPendingTailscaleServeEndpoint(null);
-    });
-    if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-          : gt`Failed to configure Tailscale HTTPS.`;
-      setDesktopServerExposureMutationError(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not set up Tailscale HTTPS`,
-          description: message,
-        }),
-      );
-    }
-    setIsUpdatingTailscaleServe(false);
-  };
-
-  const handleStartTailscaleServeSetup = (endpoint: AdvertisedEndpoint) => {
-    setTailscaleServePortInput(
-      String(desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT),
-    );
-    setPendingTailscaleServeEndpoint(endpoint);
-  };
-
-  const handleConfirmTailscaleServeDisable = async () => {
-    if (
-      !desktopBridge ||
-      primaryEnvironmentId === null ||
-      !readEnvironmentScope(primaryEnvironmentId, AuthEnvironmentMaintainScope)
-    )
-      return;
-    setIsUpdatingTailscaleServe(true);
-    setDesktopServerExposureMutationError(null);
-    const settled = await settlePromise(async () => {
-      await desktopBridge.setTailscaleServeEnabled({
-        enabled: false,
-        port: desktopServerExposureState?.tailscaleServePort ?? DEFAULT_TAILSCALE_SERVE_PORT,
-      });
-      refreshDesktopNetworkAccessState();
-      setDisableTailscaleServeDialogOpen(false);
-    });
-    if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
-      const message =
-        error instanceof Error
-          ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-          : gt`Failed to disable Tailscale HTTPS.`;
-      setDesktopServerExposureMutationError(message);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Could not disable Tailscale HTTPS`,
-          description: message,
-        }),
-      );
-    }
-    setIsUpdatingTailscaleServe(false);
-  };
-
-  const handleStartTailscaleServeDisable = (_endpoint: AdvertisedEndpoint) => {
-    setDisableTailscaleServeDialogOpen(true);
   };
 
   const handleRevokeDesktopPairingLink = async (id: string) => {
@@ -783,23 +704,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const requestRevokeClientSession = (sessionId: ServerClientSessionRecord["sessionId"]) =>
     void handleRevokeDesktopClientSession(sessionId);
   const requestRevokeOtherClients = () => void handleRevokeOtherDesktopClients();
-  const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
-  const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
-    ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
+  const visibleDesktopAdvertisedEndpoints = isLocalBackendNetworkAccessible
+    ? desktopAdvertisedEndpoints
     : [];
-  const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
-    ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
-    : visibleDesktopNetworkAdvertisedEndpoints;
-  const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
-    visibleDesktopNetworkAdvertisedEndpoints,
+  const defaultDesktopAdvertisedEndpoint = selectPairingEndpoint(
+    visibleDesktopAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
-  const defaultDesktopAdvertisedEndpoint =
-    defaultDesktopNetworkAdvertisedEndpoint ??
-    selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
-      defaultAdvertisedEndpointKey,
-    );
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
@@ -808,18 +719,30 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   };
 
   const renderNetworkAccessToggle = () => (
-    <Switch
-      checked={desktopServerExposureState?.mode === "network-accessible"}
-      disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
-      onCheckedChange={(checked) => {
-        setPendingDesktopServerExposureMode(checked ? "network-accessible" : "local-only");
-      }}
-      aria-label={gt`Enable network access`}
-    />
+    <div className="flex items-center gap-3">
+      {isLocalBackendNetworkAccessible && canChooseHosts ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={isUpdatingDesktopServerExposure || !!remoteClientsDenial}
+          onClick={() => void openNetworkAccess(true)}
+        >
+          {gt`Listen addresses`}
+        </Button>
+      ) : null}
+      <Switch
+        checked={desktopServerExposureState?.mode === "network-accessible"}
+        disabled={!desktopServerExposureState || isUpdatingDesktopServerExposure}
+        onCheckedChange={(checked) => {
+          void openNetworkAccess(checked);
+        }}
+        aria-label={gt`Enable network access`}
+      />
+    </div>
   );
   const renderEndpointRows = () =>
     isAdvertisedEndpointListExpanded
-      ? visibleDesktopNetworkAdvertisedEndpoints.map((endpoint) => {
+      ? visibleDesktopAdvertisedEndpoints.map((endpoint) => {
           const endpointKey = endpointDefaultPreferenceKey(endpoint);
           return (
             <AdvertisedEndpointListRow
@@ -827,9 +750,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               endpoint={endpoint}
               isDefault={endpointKey === defaultDesktopAdvertisedEndpointKey}
               onSetDefault={handleSetDefaultAdvertisedEndpoint}
-              onSetupTailscaleServe={handleStartTailscaleServeSetup}
-              onDisableTailscaleServe={handleStartTailscaleServeDisable}
-              isUpdatingTailscaleServe={isUpdatingTailscaleServe}
             />
           );
         })
@@ -1081,35 +1001,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
   };
 
-  const renderTailscaleRow = () => (
-    <SettingsRow
-      title={searchableSetting("tailscale-https").title}
-      description={
-        tailscaleHttpsEndpoint
-          ? tailscaleHttpsEndpoint.status === "available"
-            ? tailscaleHttpsEndpoint.httpBaseUrl
-            : gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
-          : missingTailscaleEndpointDescription(desktopServerExposureState, m)
-      }
-      control={
-        tailscaleHttpsEndpoint ? (
-          <Switch
-            checked={tailscaleHttpsEndpoint.status === "available"}
-            disabled={isUpdatingTailscaleServe}
-            onCheckedChange={(checked) => {
-              if (checked) {
-                handleStartTailscaleServeSetup(tailscaleHttpsEndpoint);
-                return;
-              }
-              handleStartTailscaleServeDisable(tailscaleHttpsEndpoint);
-            }}
-            aria-label={gt`Enable Tailscale HTTPS`}
-          />
-        ) : null
-      }
-      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
-    />
-  );
   const newestPairingLink = visibleDesktopPairingLinks.find(
     (pairingLink) => pairingLink.id === newestPairingLinkId,
   );
@@ -1144,22 +1035,22 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       {renderPairingClientsList(visibleDesktopPairingLinks, desktopClientSessions)}
     </>
   );
+  const networkAddress =
+    desktopServerExposureState?.endpointUrl ?? desktopServerExposureState?.advertisedHost;
   const renderNetworkAccessRow = () => (
     <SettingsRow
       title={searchableSetting("network-access").title}
       description={
         isLocalBackendNetworkAccessible ? (
           <NetworkAccessDescription
-            endpoint={defaultDesktopNetworkAdvertisedEndpoint}
-            hiddenEndpointCount={Math.max(visibleDesktopNetworkAdvertisedEndpoints.length - 1, 0)}
+            endpoint={defaultDesktopAdvertisedEndpoint}
+            hiddenEndpointCount={Math.max(visibleDesktopAdvertisedEndpoints.length - 1, 0)}
             expanded={isAdvertisedEndpointListExpanded}
             onToggleExpanded={() => setIsAdvertisedEndpointListExpanded((expanded) => !expanded)}
             fallback={
-              desktopServerExposureState?.endpointUrl
-                ? gt`Reachable at ${{ url: desktopServerExposureState.endpointUrl }}`
-                : desktopServerExposureState?.advertisedHost
-                  ? gt`Exposed on all interfaces. Pairing links use ${{ host: desktopServerExposureState.advertisedHost }}.`
-                  : gt`Exposed on all interfaces.`
+              networkAddress
+                ? gt`Reachable at ${{ url: networkAddress }}`
+                : gt`Limited to private networks.`
             }
           />
         ) : desktopServerExposureState ? (
@@ -1358,11 +1249,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <>
                 {renderNetworkAccessRow()}
                 {renderEndpointRows()}
-                {renderTailscaleRow()}
                 {renderWslRow()}
               </>
             ) : canManageLocalBackend ? (
               renderDisabledNetworkAccessRow()
+            ) : null}
+            {isPrimaryAccess && accessEnvironment ? (
+              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
             ) : null}
             {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
               <SettingsRow
@@ -1460,15 +1353,61 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   {pendingDesktopServerExposureMode === "network-accessible"
-                    ? gt`Enable network access?`
+                    ? editingAddresses
+                      ? gt`Listen addresses`
+                      : gt`Enable network access?`
                     : gt`Disable network access?`}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? gt`Let your other devices connect to ${{ brand: BRAND_NAME }} over the network. Pair devices to give them access. ${{ brand: BRAND_NAME }} will restart.`
-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ${{ brand: BRAND_NAME }} will restart.`}
+                    : gt`Devices connected over your local network will disconnect. ${{ brand: BRAND_NAME }} will restart.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
+              {privateHosts && pendingDesktopServerExposureMode === "network-accessible" ? (
+                <fieldset
+                  className="grid max-h-64 gap-2 overflow-y-auto text-sm"
+                  disabled={isUpdatingDesktopServerExposure}
+                >
+                  <legend className="mb-2 font-medium">{gt`Listen addresses`}</legend>
+                  <label className="flex items-center gap-2 text-muted-foreground">
+                    <Checkbox checked disabled />
+                    <code>127.0.0.1</code>
+                    {gt`This machine`}
+                  </label>
+                  {Array.from(new Set([...privateHosts.available, ...privateHosts.selected])).map(
+                    (ip) => {
+                      const available = privateHosts.available.includes(ip);
+                      return (
+                        <label key={ip} className="flex items-center gap-2">
+                          <Checkbox
+                            checked={privateHosts.selected.includes(ip)}
+                            onCheckedChange={(checked) =>
+                              setPrivateHosts({
+                                ...privateHosts,
+                                selected: checked
+                                  ? [...privateHosts.selected, ip]
+                                  : privateHosts.selected.filter((item) => item !== ip),
+                              })
+                            }
+                          />
+                          <code>{ip}</code>
+                          <span className="text-muted-foreground">
+                            {available
+                              ? ip.startsWith("100.")
+                                ? "Tailscale"
+                                : "LAN"
+                              : gt`Unavailable`}
+                          </span>
+                        </label>
+                      );
+                    },
+                  )}
+                  {privateHosts.available.length === 0 ? (
+                    <p className="text-muted-foreground">{gt`No private network addresses available.`}</p>
+                  ) : null}
+                </fieldset>
+              ) : null}
               <AlertDialogFooter>
                 <AlertDialogClose
                   disabled={isUpdatingDesktopServerExposure}
@@ -1484,6 +1423,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                   disabled={
                     !canManageLocalBackend ||
                     pendingDesktopServerExposureMode === null ||
+                    needsAddress ||
                     isUpdatingDesktopServerExposure
                   }
                 >
@@ -1492,7 +1432,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     {isUpdatingDesktopServerExposure
                       ? gt`Restarting…`
                       : pendingDesktopServerExposureMode === "network-accessible"
-                        ? gt`Restart and enable`
+                        ? editingAddresses
+                          ? gt`Save changes`
+                          : gt`Restart and enable`
                         : gt`Restart and disable`}
                   </span>
                 </Button>
@@ -1607,130 +1549,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               </AlertDialogFooter>
             </AlertDialogPopup>
           </AlertDialog>
-          <AlertDialog
-            open={disableTailscaleServeDialogOpen && canManageLocalBackend}
-            onOpenChange={(open) => {
-              if (isUpdatingTailscaleServe) return;
-              setDisableTailscaleServeDialogOpen(open);
-            }}
-          >
-            <AlertDialogPopup>
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  <T>Disable Tailscale HTTPS?</T>
-                </AlertDialogTitle>
-                <AlertDialogDescription>
-                  <T>
-                    <Var>{BRAND_NAME}</Var> will restart the local backend without Tailscale Serve.
-                  </T>
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogClose
-                  disabled={isUpdatingTailscaleServe}
-                  render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
-                >
-                  <T>Cancel</T>
-                </AlertDialogClose>
-                <Button
-                  variant="destructive"
-                  onClick={() => void handleConfirmTailscaleServeDisable()}
-                  disabled={isUpdatingTailscaleServe || !canManageLocalBackend}
-                >
-                  {isUpdatingTailscaleServe ? (
-                    <>
-                      <Spinner size="sm" />
-                      <T>Restarting…</T>
-                    </>
-                  ) : (
-                    gt`Restart and disable`
-                  )}
-                </Button>
-              </AlertDialogFooter>
-            </AlertDialogPopup>
-          </AlertDialog>
-          <Dialog
-            open={pendingTailscaleServeEndpoint !== null}
-            onOpenChange={(open) => {
-              if (isUpdatingTailscaleServe) return;
-              if (!open) setPendingTailscaleServeEndpoint(null);
-            }}
-          >
-            <DialogPopup className="max-w-md">
-              <DialogHeader>
-                <DialogTitle>
-                  <T>Set up Tailscale HTTPS?</T>
-                </DialogTitle>
-                <DialogDescription>
-                  <T>
-                    <Var>{BRAND_NAME}</Var> will restart the local backend with Tailscale Serve
-                    enabled and ask Tailscale to proxy HTTPS traffic to this backend.
-                  </T>
-                </DialogDescription>
-              </DialogHeader>
-              <DialogPanel>
-                <label className="block">
-                  <span className="text-sm font-medium text-foreground">
-                    <T>HTTPS port</T>
-                  </span>
-                  <Input
-                    className="mt-2"
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    max={65_535}
-                    step={1}
-                    value={tailscaleServePortInput}
-                    onChange={(event) => setTailscaleServePortInput(event.target.value)}
-                    disabled={isUpdatingTailscaleServe}
-                  />
-                </label>
-                {!isTailscaleServePortValid ? (
-                  <p className="mt-2 text-xs text-destructive">
-                    <T>Enter a port from 1 to 65535.</T>
-                  </p>
-                ) : null}
-                <div className="rounded-md border border-border/70 bg-muted/20 px-3 py-2">
-                  <p className="text-xs font-medium text-muted-foreground">
-                    <T>HTTPS endpoint</T>
-                  </p>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <p className="mt-1 truncate text-sm text-foreground">
-                          {pendingTailscaleServeBaseUrl ?? gt`Pending MagicDNS endpoint`}
-                        </p>
-                      }
-                    />
-                    {pendingTailscaleServeBaseUrl ? (
-                      <TooltipPopup side="top">{pendingTailscaleServeBaseUrl}</TooltipPopup>
-                    ) : null}
-                  </Tooltip>
-                </div>
-              </DialogPanel>
-              <DialogFooter>
-                <DialogClose
-                  disabled={isUpdatingTailscaleServe}
-                  render={<Button variant="outline" disabled={isUpdatingTailscaleServe} />}
-                >
-                  <T>Cancel</T>
-                </DialogClose>
-                <Button
-                  onClick={() => void handleConfirmTailscaleServeSetup()}
-                  disabled={isUpdatingTailscaleServe || !isTailscaleServePortValid}
-                >
-                  {isUpdatingTailscaleServe ? (
-                    <>
-                      <Spinner size="sm" />
-                      <T>Restarting…</T>
-                    </>
-                  ) : (
-                    gt`Enable`
-                  )}
-                </Button>
-              </DialogFooter>
-            </DialogPopup>
-          </Dialog>
         </>
       ) : (
         <SettingsSection {...searchableSetting("connections-environment")}>

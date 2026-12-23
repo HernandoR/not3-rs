@@ -161,6 +161,14 @@ async getHostEnvironmentId() : Promise<Result<string | null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async getDatabaseMigrationProgress() : Promise<Result<MigrationProgress | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_database_migration_progress") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async setNotificationBadge(count: number, image: string | null) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_notification_badge", { count, image }) };
@@ -231,9 +239,9 @@ async getConnectionCatalog() : Promise<Result<string | null, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async setConnectionCatalog(catalog: string) : Promise<Result<boolean, string>> {
+async setConnectionCatalog(catalog: string, sshTunnelClaim: string | null) : Promise<Result<boolean, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_connection_catalog", { catalog }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_connection_catalog", { catalog, sshTunnelClaim }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -272,9 +280,17 @@ async setServerExposureMode(mode: ExposureMode) : Promise<Result<ServerExposureS
     else return { status: "error", error: e  as any };
 }
 },
-async setTailscaleServeEnabled(enabled: boolean, port: number | null) : Promise<Result<ServerExposureState, string>> {
+async getPrivateNetworkHosts() : Promise<Result<PrivateNetworkHosts, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_tailscale_serve_enabled", { enabled, port }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_private_network_hosts") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async setPrivateNetworkHosts(hosts: string[]) : Promise<Result<PrivateNetworkHosts, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_private_network_hosts", { hosts }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -304,9 +320,17 @@ async resolveSshHost(alias: string) : Promise<Result<SshTarget, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async ensureSshEnvironment(target: SshTarget, issuePairingToken: boolean) : Promise<Result<SshBootstrap, string>> {
+async ensureSshEnvironment(target: SshTarget, issuePairingToken: boolean, claimTunnel: boolean) : Promise<Result<SshBootstrap, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("ensure_ssh_environment", { target, issuePairingToken }) };
+    return { status: "ok", data: await TAURI_INVOKE("ensure_ssh_environment", { target, issuePairingToken, claimTunnel }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async releaseSshTunnelClaim(claim: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("release_ssh_tunnel_claim", { claim }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -712,7 +736,7 @@ export type Distro = { name: string; isDefault: boolean; version: number }
 export type EndpointCompatibility = { hostedHttpsApp: HostedHttpsCompatibility; desktopApp: DesktopCompatibility }
 export type EndpointProvider = { id: string; label: string; kind: ProviderKind; isAddon: boolean }
 export type EndpointSource = "desktop-core" | "desktop-addon"
-export type EndpointStatus = "available" | "unavailable" | "unknown"
+export type EndpointStatus = "available"
 export type ExposureMode = "local-only" | "network-accessible"
 export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | { kind: "restartsExhausted"; exitCode: number | null } | { kind: "portConflict"; port: number } | { kind: "spawnFailed"; error: string } | 
 /**
@@ -733,7 +757,7 @@ export type HostKeyPolicy =
  * Show the new key and, when the user trusts it, replace the old one and sign in again.
  */
 "ask"
-export type HostedHttpsCompatibility = "mixed-content-blocked" | "requires-configuration" | "unknown"
+export type HostedHttpsCompatibility = "mixed-content-blocked"
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 export type LocalEnvironmentBootstrap = { id: string; label: string; runningDistro: string | null; httpBaseUrl: string | null; wsBaseUrl: string | null; bootstrapToken?: string | null }
 export type MediaRead = { status: number; mimeType: string; 
@@ -742,6 +766,7 @@ export type MediaRead = { status: number; mimeType: string;
  */
 dataBase64: string }
 export type MenuPosition = { x: number; y: number }
+export type MigrationProgress = { current: number; total: number }
 export type PathSetupState = { file: string; added: boolean }
 export type PickFolderOptions = { initialPath?: string | null; targetEnvironmentId?: string | null }
 export type PickedThemeFile = { name: string; size: number; text: string }
@@ -772,11 +797,12 @@ export type PreflightOutcome =
  * `DesktopPreviewRecordingArtifact` in `packages/contracts/src/ipc.ts`.
  */
 export type PreviewRecordingArtifact = { id: string; tabId: string; path: string; mimeType: string; sizeBytes: number; createdAt: string }
+export type PrivateNetworkHosts = { available: string[]; selected: string[] }
 export type ProviderKind = "core" | "private-network"
 export type QuitKey = "press" | "repeat" | "release" | "cancel"
 export type Reachability = "loopback" | "lan" | "private-network"
 export type RuntimeArch = "arm64" | "x64" | "other"
-export type ServerExposureState = { mode: ExposureMode; endpointUrl: string | null; advertisedHost: string | null; tailscaleServeEnabled: boolean; tailscaleServePort: number }
+export type ServerExposureState = { mode: ExposureMode; endpointUrl: string | null; advertisedHost: string | null }
 export type SidecarState = { state: "preflight" } | 
 /**
  * The pre-flight refused the home; nothing was started.
@@ -789,7 +815,7 @@ export type SidecarState = { state: "preflight" } |
 /**
  * What `ensureSshEnvironment` returns (`DesktopSshEnvironmentBootstrap`).
  */
-export type SshBootstrap = { target: SshTarget; httpBaseUrl: string; wsBaseUrl: string; pairingToken: string | null; remotePort: number; remoteServerKind: string }
+export type SshBootstrap = { target: SshTarget; httpBaseUrl: string; wsBaseUrl: string; pairingToken: string | null; tunnelClaim?: string | null; remotePort: number; remoteServerKind: string }
 /**
  * An SSH host as the UI saves it (`DesktopSshEnvironmentTarget`).
  */

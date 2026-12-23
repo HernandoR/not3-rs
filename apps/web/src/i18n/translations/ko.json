@@ -14745,8 +14745,6 @@
   "cd904b1454c70227": "이 클라이언트는 페어링 자격 증명을 발급할 수 있는 주체를 변경할 수 있습니다.",
   "83415d81aad5dbb9": "만드는 중…",
   "d15bc134303f23f2": "기본값",
-  "814f90c6276141ed": "설정",
-  "deac3ea8d60804a3": "사용 안 함",
   "568aae4a722512f5": "부여된 범위",
   "95e792b0c8b0121a": "이 클라이언트에서 공유할 새 링크를 만드세요.",
   "c70997735272aa6c": "토큰을 복사한 후 이 백엔드에 접근 가능한 호스트를 사용해 다른 클라이언트에서 페어링하세요.",
@@ -15273,8 +15271,6 @@
   "23f769dd2971059d": "지금 다시 시도",
   "0d67a123a8dd869d": "진단 정보 복사",
   "6d8afa770f773281": "직접 경로 추가",
-  "cc02b788b6488cf4": "Tailscale을 감지하려면 네트워크 액세스를 켜세요.",
-  "0c2a66276421595f": "MagicDNS를 통한 HTTPS 액세스를 설정하려면 Tailscale을 시작하세요.",
   "7435b85fbb6eabfe": ["업데이트 ", ["version"], " 다운로드 중"],
   "ebe3d7c09c1fc470": ["업데이트 ", ["version"], " 다운로드됨"],
   "44493efcb69fb407": ["업데이트 ", ["version"], " 사용 가능"],
@@ -15309,10 +15305,6 @@
   "318e47cb88f2b022": "이 머신의 클라이언트",
   "b09a0f4fc8e2dfd5": "네트워크 노출을 업데이트하지 못했습니다.",
   "423906ca882e2e7a": "네트워크 액세스를 업데이트할 수 없습니다",
-  "b676c03278242d7b": "Tailscale HTTPS를 구성하지 못했습니다.",
-  "4a429c57c9be8024": "Tailscale HTTPS를 설정할 수 없습니다",
-  "40c0719e5564bdfa": "Tailscale HTTPS를 끄지 못했습니다.",
-  "79cca4d998390db3": "Tailscale HTTPS를 끌 수 없습니다",
   "013949ad896e32ac": "페어링 링크를 취소하지 못했습니다.",
   "dff23614ef9faa84": "페어링 링크를 취소할 수 없습니다",
   "c0141018210d6de2": "클라이언트 액세스를 취소하지 못했습니다.",
@@ -15354,15 +15346,10 @@
   "d239ed7c6e542da6": "WSL만",
   "237ed4d9438837f8": ["Run only the WSL backend. ", ["brand"], " restarts when this changes."],
   "ba3bf51fa2a6ae22": "WSL만 실행",
-  "6a8d63ab52d247dd": "Tailscale Serve를 사용해 MagicDNS HTTPS URL로 이 백엔드를 노출합니다.",
-  "98d6a6eacdf5ff2b": "Tailscale HTTPS 켜기",
   "8eb707d9834e4ba3": [["url"], "에서 접근 가능"],
-  "ceb45e2895196b36": [
-    "모든 인터페이스에 노출됩니다. 페어링 링크는 ",
-    ["host"],
-    "을(를) 사용합니다."
-  ],
-  "366db3049be070cc": "모든 인터페이스에 노출됩니다.",
+  "c95fffac0a300123": "수신 대기 주소",
+  "89b502d834d0be7a": "사용 가능한 사설 네트워크 주소가 없습니다.",
+  "3648eba3daa862a0": "사설 네트워크에서만 접속할 수 있습니다.",
   "e296d3b314d1ec4c": "이 머신으로 제한됩니다.",
   "792ac45bbfe850bd": "이 연결로는 네트워크 노출을 보거나 변경할 수 없습니다.",
   "95fdc73f6ac30759": "원격 액세스가 이미 구성되어 있습니다. 서버를 시작하는 곳에서 네트워크 노출을 변경하세요.",
@@ -15388,10 +15375,10 @@
     ["brand"],
     " will restart."
   ],
-  "dbf9ccc4163476a2": [
-    "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ",
+  "afae5b92f415f801": [
+    "로컬 네트워크로 연결된 기기의 연결이 끊어집니다. ",
     ["brand"],
-    " will restart."
+    " 앱이 다시 시작됩니다."
   ],
   "cbe80eca0e698d0a": "다시 시작하고 켜기",
   "2628614d596fcd69": "다시 시작하고 끄기",
@@ -15428,8 +15415,6 @@
   "81c78109f4ae0e38": "Windows로 전환",
   "4e69251212dcfc96": "WSL 끄기",
   "1669b1e51692bd59": "배포판 전환",
-  "1164eadb66b5d232": "MagicDNS 엔드포인트 대기 중",
-  "4a28b56ab348075e": "켜기",
   "20c4328b8a2ecc7e": "선택된 환경 없음",
   "732f68fd72e6c3ad": "설정과 액세스를 보려면 환경을 연결하세요.",
   "e07af20313f28479": "이 앱",
@@ -15451,26 +15436,7 @@
   "a7f525695195f5b3": "이름 변경…",
   "5efa21c55ba2ac54": "이 연결로는 액세스 링크를 만들 수 있지만 승인된 클라이언트는 볼 수 없습니다.",
   "40335d08877bc746": "적용하는 중…",
-  "84fc63fcbcce915e": "Tailscale HTTPS를 끌까요?",
-  "10baee2f0ac427e3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " will restart the local backend without Tailscale Serve."
-  ],
   "336b538d6e55ed78": "다시 시작하는 중…",
-  "cd7ad8d91a063d09": "Tailscale HTTPS를 설정할까요?",
-  "c9292292a93a3f96": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend."
-  ],
-  "2a0148ea9068a814": "HTTPS 포트",
-  "7f4f2ba57d3d1c76": "1에서 65535 사이의 포트를 입력하세요.",
-  "82af9c66caf2f40c": "HTTPS 엔드포인트",
   "3f48a92617b7e6ce": "고정됨",
   "f505b62311ba6476": "기타 환경",
   "7925ae502ce5cf55": "값",
@@ -20254,7 +20220,8 @@
   "5c848638dd4603b3": "끄기 켜기 사용 안 함 사용 로컬 서버 에이전트 원격 전용 다시 시작",
   "58a065da212cdd50": "네트워크 액세스",
   "9664d6196205ab00": "노출 백엔드 원격 페어링 로컬 머신 인터페이스 호스트 다시 시작",
-  "e40a92cba662a890": "serve magicdns 엔드포인트 원격 보안 네트워크",
+  "cbd886a9eb4918dc": "MCP URL",
+  "aa9f3186be8b16ef": "로컬 에이전트 서버 주소 복사",
   "da569a02e37e8e7a": "windows subsystem linux 배포판 두 번째 서버 프로젝트 중지 windows 백엔드 다시 시작 wsl 전용",
   "918229b38ab2c831": "미리보기 터널",
   "f3ad6fb1c4a347e5": "localhost 루프백 포트 포워딩 이 기기에서 열기 브라우저 탭 스트리밍 보안 port forwarding",

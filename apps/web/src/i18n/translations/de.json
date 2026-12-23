@@ -15681,8 +15681,6 @@
   "cd904b1454c70227": "Dieser Client kann ändern, wer Kopplungsdaten ausstellen darf.",
   "83415d81aad5dbb9": "Wird erstellt…",
   "d15bc134303f23f2": "Standard",
-  "814f90c6276141ed": "Einrichten",
-  "deac3ea8d60804a3": "Deaktivieren",
   "568aae4a722512f5": "Erteilte Berechtigungen",
   "95e792b0c8b0121a": "Erstelle einen neuen Link, den du von diesem Client aus teilen kannst.",
   "c70997735272aa6c": "Kopiere das Token und kopple von einem anderen Client über den erreichbaren Host dieses Backends.",
@@ -16253,8 +16251,6 @@
   "23f769dd2971059d": "Jetzt erneut versuchen",
   "0d67a123a8dd869d": "Diagnosedaten kopieren",
   "6d8afa770f773281": "Direkte Route hinzufügen",
-  "cc02b788b6488cf4": "Aktiviere den Netzwerkzugriff, um Tailscale zu erkennen.",
-  "0c2a66276421595f": "Starte Tailscale, um HTTPS-Zugriff über MagicDNS einzurichten.",
   "7435b85fbb6eabfe": ["Update ", ["version"], " wird heruntergeladen"],
   "ebe3d7c09c1fc470": ["Update ", ["version"], " heruntergeladen"],
   "44493efcb69fb407": ["Update ", ["version"], " verfügbar"],
@@ -16291,10 +16287,6 @@
   "318e47cb88f2b022": "Clients auf diesem Rechner",
   "b09a0f4fc8e2dfd5": "Die Netzwerkfreigabe konnte nicht aktualisiert werden.",
   "423906ca882e2e7a": "Netzwerkzugriff konnte nicht aktualisiert werden",
-  "b676c03278242d7b": "Tailscale HTTPS konnte nicht konfiguriert werden.",
-  "4a429c57c9be8024": "Tailscale HTTPS konnte nicht eingerichtet werden",
-  "40c0719e5564bdfa": "Tailscale HTTPS konnte nicht deaktiviert werden.",
-  "79cca4d998390db3": "Tailscale HTTPS konnte nicht deaktiviert werden",
   "013949ad896e32ac": "Der Kopplungslink konnte nicht widerrufen werden.",
   "dff23614ef9faa84": "Kopplungslink konnte nicht widerrufen werden",
   "c0141018210d6de2": "Der Client-Zugriff konnte nicht widerrufen werden.",
@@ -16340,15 +16332,10 @@
     " startet neu, wenn sich dies ändert."
   ],
   "ba3bf51fa2a6ae22": "Nur WSL ausführen",
-  "6a8d63ab52d247dd": "Tailscale Serve verwenden, um dieses Backend über eine MagicDNS-HTTPS-URL freizugeben.",
-  "98d6a6eacdf5ff2b": "Tailscale HTTPS aktivieren",
   "8eb707d9834e4ba3": ["Erreichbar unter ", ["url"]],
-  "ceb45e2895196b36": [
-    "Auf allen Schnittstellen freigegeben. Kopplungslinks verwenden ",
-    ["host"],
-    "."
-  ],
-  "366db3049be070cc": "Auf allen Schnittstellen freigegeben.",
+  "c95fffac0a300123": "Lauschadressen",
+  "89b502d834d0be7a": "Keine privaten Netzwerkadressen verfügbar.",
+  "3648eba3daa862a0": "Auf private Netzwerke beschränkt.",
   "e296d3b314d1ec4c": "Auf diesen Rechner beschränkt.",
   "792ac45bbfe850bd": "Diese Verbindung kann die Netzwerkfreigabe weder anzeigen noch ändern.",
   "95fdc73f6ac30759": "Der Remote-Zugriff ist bereits konfiguriert. Ändere die Netzwerkfreigabe dort, wo der Server gestartet wird.",
@@ -16374,10 +16361,10 @@
     ["brand"],
     " wird neu gestartet."
   ],
-  "dbf9ccc4163476a2": [
-    "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ",
+  "afae5b92f415f801": [
+    "Geräte im lokalen Netzwerk werden getrennt. ",
     ["brand"],
-    " will restart."
+    " wird neu gestartet."
   ],
   "cbe80eca0e698d0a": "Neu starten und aktivieren",
   "2628614d596fcd69": "Neu starten und deaktivieren",
@@ -16414,8 +16401,6 @@
   "81c78109f4ae0e38": "Zu Windows wechseln",
   "4e69251212dcfc96": "WSL deaktivieren",
   "1669b1e51692bd59": "Distribution wechseln",
-  "1164eadb66b5d232": "MagicDNS-Endpunkt ausstehend",
-  "4a28b56ab348075e": "Aktivieren",
   "20c4328b8a2ecc7e": "Keine Umgebung ausgewählt",
   "732f68fd72e6c3ad": "Verbinde eine Umgebung, um ihre Einstellungen und Zugriffe zu sehen.",
   "e07af20313f28479": "Diese App",
@@ -16437,26 +16422,7 @@
   "a7f525695195f5b3": "Umbenennen…",
   "5efa21c55ba2ac54": "Diese Verbindung kann Zugriffslinks erstellen, aber keine autorisierten Clients anzeigen.",
   "40335d08877bc746": "Wird angewendet…",
-  "84fc63fcbcce915e": "Tailscale HTTPS deaktivieren?",
-  "10baee2f0ac427e3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " startet das lokale Backend ohne Tailscale Serve neu."
-  ],
   "336b538d6e55ed78": "Wird neu gestartet…",
-  "cd7ad8d91a063d09": "Tailscale HTTPS einrichten?",
-  "c9292292a93a3f96": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " startet das lokale Backend mit aktiviertem Tailscale Serve neu und bittet Tailscale, HTTPS-Verkehr an dieses Backend weiterzuleiten."
-  ],
-  "2a0148ea9068a814": "HTTPS-Port",
-  "7f4f2ba57d3d1c76": "Gib einen Port von 1 bis 65535 ein.",
-  "82af9c66caf2f40c": "HTTPS-Endpunkt",
   "3f48a92617b7e6ce": "Angeheftet",
   "f505b62311ba6476": "Andere Umgebungen",
   "7925ae502ce5cf55": "Wert",
@@ -21393,7 +21359,8 @@
   "5c848638dd4603b3": "ausschalten einschalten deaktivieren aktivieren lokaler server agenten nur remote neustart",
   "58a065da212cdd50": "Netzwerkzugriff",
   "9664d6196205ab00": "backend freigeben remote kopplung lokaler rechner schnittstellen host neustart",
-  "e40a92cba662a890": "serve magicdns endpunkt remote sicher netzwerk",
+  "cbd886a9eb4918dc": "MCP-URL",
+  "aa9f3186be8b16ef": "lokaler Agent Server Adresse kopieren",
   "da569a02e37e8e7a": "windows subsystem linux distro zweiter server projekte stoppen windows backend neustart nur wsl",
   "918229b38ab2c831": "Vorschau-Tunnel",
   "f3ad6fb1c4a347e5": "localhost loopback portweiterleitung auf diesem gerät öffnen browser tabs streamen sicherheit port forwarding",

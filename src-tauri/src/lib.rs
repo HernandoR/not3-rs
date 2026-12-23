@@ -293,6 +293,7 @@ pub fn run() {
             app.on_menu_event(menu::handle_menu_event);
             create_main_window(app, legacy_local_storage.as_ref())?;
             detect_primary_paste(app);
+            commands::updates::start_discovery(app.handle());
             if app
                 .state::<SnapshotState>()
                 .read(|snapshot| snapshot.local_environment_enabled)
@@ -322,6 +323,7 @@ pub fn run() {
             // A reloaded page listens again only once it says so.
             if webview.label() == MAIN_WEBVIEW && payload.event() == PageLoadEvent::Started {
                 let app = webview.app_handle();
+                commands::ssh_environment::on_reload(app);
                 app.state::<WebLinks>().set_ready(app, false);
                 app.state::<AppActivation>().set_ready(app, false);
             }

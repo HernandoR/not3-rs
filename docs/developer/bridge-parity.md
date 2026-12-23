@@ -38,11 +38,22 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
 - `setClientSettings` puts the saved `language` in the snapshot. `getSavedLanguage` hands it to
   the UI, which renders in it before its own settings load (`apps/web/src/i18n/runtime.ts`).
 - Network access lives in `tauri-desktop-settings.json`: the exposure mode, the port an exposed
-  server keeps, and Tailscale Serve with its port (443 by default). A change restarts the local
-  server with `--host 0.0.0.0`, `--tailscale-serve true` and `--tailscale-serve-port`. Ferrum at
-  the current pin records the Serve flags but does not run `tailscale serve`, so the MagicDNS
-  endpoint is listed with status `unknown`, not probed. Turning Serve on without a `tailscale`
-  command on `PATH` (or the login shell's `PATH`) changes nothing and returns the state.
+  server keeps, and selected private addresses. A change restarts the local
+  server with `--host 127.0.0.1`. The bootstrap field `privateHosts` is empty in local mode.
+  In network mode it contains only user-selected IPv4 addresses present at startup. The
+  picker offers RFC 1918 addresses and verified Tailscale IPv4 addresses. Port probes use
+  the same scope. Restart the sidecar after changing networks to refresh the list.
+  Without a matching selection the server stays on loopback.
+- Ferrum binds each address separately on the same port. LAN listeners accept RFC 1918
+  peers and Tailscale listeners accept peers in the shared 100.64.0.0/10 range. The check
+  uses the TCP peer before routing HTTP or WebSocket requests. A proxy or source NAT can
+  hide the original peer. Do not publish the port through a public proxy, tunnel or Funnel.
+- Users manage private HTTPS proxies themselves. Old Serve preferences are ignored.
+  Direct tailnet IP selection still uses interface names and local Tailscale status.
+
+The boot screen reads migration progress only while the supervisor is starting a
+migration. The shell reads the committed ledger prefix in read-only mode and reports
+the next pending step. The display clears when the ledger is current or startup ends.
 
 ## Electron import on the first launch
 
@@ -95,10 +106,13 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
 - The binary comes from the app cache, filled from the release asset `ferrum-<target>` whose
   sha256 `ferrum.pin.toml` records. A development build uses `src-tauri/binaries/` instead.
 - An already running server is reused when this app started it, and restarted with a new token
-  when the UI needs a pairing credential. A server Electron Not3 started is stopped only after
+  when the UI needs a pairing credential and cannot reuse a recent one. A server Electron Not3 started is stopped only after
   the user agrees in a dialog. A server another computer started cannot issue a pairing token:
   the connection fails with a message that says so. Any other running server is adopted without
   a token; the UI then checks its version.
+- Onboarding requests a provisional tunnel claim. The catalog write retains the session
+  only on success. Cancellation, failed authentication and reloading the main page release
+  provisional claims. The last release closes only a session that nobody retained.
 - `disconnect_ssh_environment` closes the session and the port forward. The server keeps
   running on the host.
 
@@ -273,11 +287,34 @@ state saved before it is kept.
 - **partial parity** after a status: the method works, short of what Electron did. The
   [Preview browser](#preview-browser) gaps say how.
 
+## Desktop capability audit against T3 Code v0.1.15
+
+- `getPathForFile` has a concrete ambiguity. Electron uses
+  [the file object](https://github.com/pingdotgg/t3code/blob/d6af543d8fe027daae8034d1edc6daa10ba3768b/apps/desktop/src/preload.ts#L123).
+  In `packages/tauri-bridge/src/bridge.ts`, `DroppedPaths.pathFor` looks up the first
+  matching basename from the last native drag event. With `/one/project` and
+  `/two/project`, two files named `project` both resolve to `/one/project` in a helper
+  test. `SidebarFolderDrop` and `ChatComposer` use these paths. Delivery of such a
+  multi-folder drop through a native webview still needs platform verification.
+- `restartAudioService` returns false. The Linux recovery branch in
+  `apps/web/src/speech/requestMicrophone.ts` retries after a successful restart of
+  [Electron's Chromium audio utility](https://github.com/pingdotgg/t3code/blob/d6af543d8fe027daae8034d1edc6daa10ba3768b/apps/desktop/src/electron/ElectronAudio.ts#L16-L29).
+  That process is absent under WebKitGTK. No equivalent failure has been reproduced.
+- `startFileDrag` checks for a local file on Windows or macOS in both
+  [Electron](https://github.com/pingdotgg/t3code/blob/d6af543d8fe027daae8034d1edc6daa10ba3768b/apps/desktop/src/ipc/methods/fileDrag.ts#L13-L31)
+  and `src-tauri/src/commands/file_drag.rs`. The UI applies the same platform gate
+  in `apps/web/src/useNativeFileDrag.ts`.
+- `getRelayTelemetryEnabled` stays false with hosted relay support excluded.
+  `getUpdateState` reports the app architecture as the host architecture and
+  `runningUnderArm64Translation` as false. No current Not3 UI reads that flag.
+  WSL-only mode remains deferred. Preview, SnapShot and Apple Speech limitations
+  are recorded separately and excluded from this audit's feature count.
+
 ## Summary
 
 - Implemented: synchronous, from the bridge snapshot: 16
-- Implemented in the webview, no command: 14
-- Implemented: Rust command: 86
+- Implemented in the webview, no command: 12
+- Implemented: Rust command: 89
 - Implemented: event the shell emits: 17
 - Subscribes; the shell does not emit this event yet: 3
 - Reports unavailable (not in v1): 19
@@ -298,7 +335,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `getPrimaryPasteEnabled` | window | Implemented: synchronous, from the bridge snapshot |
 | `getWindowFullscreenState` | window | Implemented: synchronous, from the bridge snapshot |
 | `getLocalEnvironmentBootstraps` | window | Implemented: synchronous, from the bridge snapshot |
-| `getDatabaseMigrationProgress` | window | Implemented in the webview, no command |
+| `getDatabaseMigrationProgress` | window | Implemented: Rust command |
 | `getLocalEnvironmentBearerToken` | window | Implemented: Rust command |
 | `restartAudioService` | window | Implemented in the webview, no command |
 | `revealWindow` | window | Implemented: Rust command |
@@ -337,7 +374,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `discoverSshHosts` | sshEnvironment | Implemented: Rust command |
 | `resolveSshHost` | sshEnvironment | Implemented: Rust command |
 | `ensureSshEnvironment` | sshEnvironment | Implemented: Rust command |
-| `releaseSshTunnelClaim` | sshEnvironment | Implemented in the webview, no command: the shell returns no tunnel claim, so there is none to release |
+| `releaseSshTunnelClaim` | sshEnvironment | Implemented: Rust command |
 | `disconnectSshEnvironment` | sshEnvironment | Implemented: Rust command |
 | `fetchSshEnvironmentDescriptor` | sshEnvironment | Implemented: Rust command |
 | `bootstrapSshBearerSession` | sshEnvironment | Implemented: Rust command |
@@ -350,7 +387,8 @@ methods this shell adds to the contract: the local server state behind the block
 | `onSshHostKeyPromptSettled` | sshEnvironment | Implemented: event the shell emits |
 | `getServerExposureState` | serverExposure | Implemented: Rust command |
 | `setServerExposureMode` | serverExposure | Implemented: Rust command |
-| `setTailscaleServeEnabled` | serverExposure | Implemented: Rust command |
+| `getPrivateNetworkHosts` | serverExposure | Implemented: Rust command |
+| `setPrivateNetworkHosts` | serverExposure | Implemented: Rust command |
 | `getAdvertisedEndpoints` | serverExposure | Implemented: Rust command |
 | `getWslState` | wsl | Implemented: Rust command |
 | `setWslBackendEnabled` | wsl | Implemented: Rust command |

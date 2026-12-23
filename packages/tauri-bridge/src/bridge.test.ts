@@ -160,6 +160,42 @@ describe('createDesktopBridge', () => {
     expect(actions).toEqual(['open-settings'])
   })
 
+  it('reads and saves the selected private network addresses', async () => {
+    const calls: unknown[] = []
+    const available = ['192.168.1.7', '100.64.1.2']
+    const selected = ['100.64.1.2']
+    mockIPC((command, payload) => {
+      calls.push([command, payload])
+      return {
+        available,
+        selected: command === 'get_private_network_hosts' ? [] : selected,
+      }
+    })
+    const { bridge } = makeBridge(makeSnapshot())
+    await expect(bridge.getPrivateNetworkHosts?.()).resolves.toEqual({
+      available,
+      selected: [],
+    })
+    await expect(bridge.setPrivateNetworkHosts?.(selected)).resolves.toEqual({
+      available,
+      selected,
+    })
+    expect(calls).toEqual([
+      ['get_private_network_hosts', {}],
+      ['set_private_network_hosts', { hosts: selected }],
+    ])
+  })
+
+  it('passes through a rejected private network selection', async () => {
+    mockIPC(() => {
+      throw 'Address no longer available.'
+    })
+    const { bridge } = makeBridge(makeSnapshot())
+    await expect(
+      bridge.setPrivateNetworkHosts?.(['192.168.1.7'])
+    ).rejects.toThrow('Address no longer available.')
+  })
+
   it('asks the shell for a pairing token only when the UI asks for one', async () => {
     const calls: unknown[] = []
     mockIPC((command, payload) => {
@@ -187,13 +223,26 @@ describe('createDesktopBridge', () => {
     }
 
     await bridge.ensureSshEnvironment(target)
-    await bridge.ensureSshEnvironment(target, { issuePairingToken: true })
+    await bridge.ensureSshEnvironment(target, {
+      issuePairingToken: true,
+      claimTunnel: true,
+    })
+    await bridge.releaseSshTunnelClaim('cancelled')
+    await bridge.setConnectionCatalog('{}', 'saved')
 
     // A target saved without a host-key policy goes to the shell as `strict`.
     const sent = { ...target, hostKeyPolicy: 'strict' }
     expect(calls).toEqual([
-      ['ensure_ssh_environment', { target: sent, issuePairingToken: false }],
-      ['ensure_ssh_environment', { target: sent, issuePairingToken: true }],
+      [
+        'ensure_ssh_environment',
+        { target: sent, issuePairingToken: false, claimTunnel: false },
+      ],
+      [
+        'ensure_ssh_environment',
+        { target: sent, issuePairingToken: true, claimTunnel: true },
+      ],
+      ['release_ssh_tunnel_claim', { claim: 'cancelled' }],
+      ['set_connection_catalog', { catalog: '{}', sshTunnelClaim: 'saved' }],
     ])
   })
 
