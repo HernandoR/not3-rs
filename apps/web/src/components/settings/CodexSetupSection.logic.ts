@@ -4,6 +4,34 @@ import type {
   ProviderInstallState,
 } from "@t3tools/contracts";
 
+/**
+ * The destination owns a running CLI as soon as reconnect succeeds. Its
+ * reply can arrive after the card has already closed. Explicit Cancel
+ * claims cleanup before aborting so the UI can report a failed request.
+ */
+export function trackRemoteSignIn(
+  signal: AbortSignal,
+  flowId: string,
+  cancelFlow: (flowId: string) => void,
+) {
+  let active = true;
+  const disarm = () => {
+    if (!active) return false;
+    active = false;
+    signal.removeEventListener("abort", cancel);
+    return true;
+  };
+  const cancel = () => {
+    if (disarm()) cancelFlow(flowId);
+  };
+  if (signal.aborted) {
+    cancel();
+    return null;
+  }
+  signal.addEventListener("abort", cancel, { once: true });
+  return { flowId, disarm, cancel };
+}
+
 // Older Ferrum servers support device authorization but cannot transfer a profile.
 export function profileTransferUnavailable(error: unknown): boolean {
   return (

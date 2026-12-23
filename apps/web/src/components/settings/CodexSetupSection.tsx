@@ -44,6 +44,7 @@ import {
   settleAuthorizationPage,
   settleHandoffAuthorizationPage,
   settleProviderInstall,
+  trackRemoteSignIn,
 } from "./CodexSetupSection.logic";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
@@ -139,11 +140,11 @@ function ManagedCodexSetup({
     useMessages(),
   );
   const [handoff, setHandoff] = useState<{
-    environmentId: EnvironmentId;
-    input: ChatGptHandoffInput;
+    target: { environmentId: EnvironmentId; input: ChatGptHandoffInput };
+    remote: ReturnType<typeof trackRemoteSignIn>;
   } | null>(null);
   const handoffQuery = useEnvironmentQuery(
-    handoff ? serverEnvironment.chatGptHandoffState(handoff) : null,
+    handoff ? serverEnvironment.chatGptHandoffState(handoff.target) : null,
     useMessages(),
   );
   const auth = handoffQuery.data?.phase === "auth" ? handoffQuery.data.state : authQuery.data;
@@ -280,13 +281,13 @@ function ManagedCodexSetup({
   const handoffSequence = useRef(0);
   const importedAttempt = useRef<string | null>(null);
   const [transferFailed, setTransferFailed] = useState(false);
-  const remoteProfile = handoff?.input.profile;
-  const remoteFlowId = remoteProfile && "kind" in remoteProfile ? remoteProfile.flowId : null;
-  const [failedRemoteFlow, setFailedRemoteFlow] = useState<string | null>(null);
+  const remote = handoff?.remote ?? null;
+  const [failedRemoteFlow, setFailedRemoteFlow] =
+    useState<ReturnType<typeof trackRemoteSignIn>>(null);
   const transferProfile = async (profile: ChatGptTransferredProfile) => {
-    if (("kind" in profile ? profile.flowId : null) !== remoteFlowId) {
+    if (("kind" in profile ? profile.flowId : null) !== (remote?.flowId ?? null)) {
       setError(gt`ChatGPT sign-in could not finish. Try again.`);
-      setFailedRemoteFlow(remoteFlowId);
+      remote?.cancel();
       setHandoff(null);
       return;
     }
@@ -294,14 +295,15 @@ function ManagedCodexSetup({
       importProfile({ environmentId, input: { instanceId, profile } }),
     );
     if (succeeded) {
+      remote?.disarm();
       setAwaitingProvider("handoff");
       setHandoff(null);
-    } else if (remoteFlowId) {
+    } else if (remote) {
       // A callback code can only be redeemed once. Start a new flow on retry.
-      setFailedRemoteFlow(remoteFlowId);
+      remote.cancel();
       setHandoff(null);
     }
-    setTransferFailed(!succeeded && !remoteFlowId);
+    setTransferFailed(!succeeded && !remote);
   };
   const transferFinishedProfile = useEffectEvent((profile: ChatGptTransferredProfile) =>
     transferProfile(profile),
@@ -309,17 +311,15 @@ function ManagedCodexSetup({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- imports the finished handoff profile to the server once per attempt when the handoff query completes
   useEffect(() => {
     if (!handoff || handoffQuery.data?.phase !== "finished") return;
-    const attemptId = handoff.input.attemptId;
+    const attemptId = handoff.target.input.attemptId;
     if (importedAttempt.current === attemptId) return;
     importedAttempt.current = attemptId;
     void transferFinishedProfile(handoffQuery.data.profile);
   }, [handoff, handoffQuery.data]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the destination CLI after a failed handoff
   useEffect(() => {
-    if (failedRemoteFlow) {
-      void cancelAuth({ environmentId, input: { instanceId, flowId: failedRemoteFlow } });
-    }
-  }, [failedRemoteFlow, cancelAuth, environmentId, instanceId]);
+    failedRemoteFlow?.cancel();
+  }, [failedRemoteFlow]);
   if (
     handoff &&
     (handoffQuery.error ||
@@ -331,17 +331,18 @@ function ManagedCodexSetup({
         ? (handoffQuery.data.state.message ?? gt`ChatGPT sign-in could not finish. Try again.`)
         : gt`ChatGPT sign-in on the primary environment was interrupted. Try again.`,
     );
-    setFailedRemoteFlow(remoteFlowId);
+    setFailedRemoteFlow(remote);
     setHandoff(null);
   }
   const cancelSignIn = () => {
     setAwaitingProvider(null);
     if (handoff) {
       setHandoff(null);
-      if (remoteFlowId)
+      if (remote?.disarm()) {
         return run(() =>
-          cancelAuth({ environmentId, input: { instanceId, flowId: remoteFlowId } }),
+          cancelAuth({ environmentId, input: { instanceId, flowId: remote.flowId } }),
         );
+      }
       return Promise.resolve();
     }
     return run(() => cancelAuth({ environmentId, input: { instanceId, flowId: auth!.flowId! } }));
@@ -402,6 +403,13 @@ function ManagedCodexSetup({
           return result;
         },
         (profile) => {
+          const remote =
+            profile && "kind" in profile
+              ? trackRemoteSignIn(signal, profile.flowId, (flowId) => {
+                  void cancelAuth({ environmentId, input: { instanceId, flowId } });
+                })
+              : null;
+          if (signal.aborted) return;
           const nextHandoff = {
             environmentId: primaryAuthEnvironmentId,
             input: {
@@ -412,7 +420,7 @@ function ManagedCodexSetup({
               profile,
             },
           };
-          setHandoff(nextHandoff);
+          setHandoff({ target: nextHandoff, remote });
           void waitForQuerySettled({
             registry: appAtomRegistry,
             atom: serverEnvironment.chatGptHandoffState(nextHandoff),
@@ -720,8 +728,8 @@ function ManagedCodexSetup({
                     disabled={pending || readOnly}
                     onClick={() => {
                       if (!handoff && !auth?.flowId) return;
-                      abortOperation();
                       void cancelSignIn();
+                      abortOperation();
                       onSignInCancelled?.();
                     }}
                   >

@@ -1,10 +1,11 @@
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   profileTransferUnavailable,
   settleAuthorizationPage,
   settleProviderInstall,
+  trackRemoteSignIn,
 } from "./CodexSetupSection.logic";
 
 const install = (overrides: Partial<ProviderInstallState>) =>
@@ -111,5 +112,53 @@ describe("Codex device authorization", () => {
     expect(profileTransferUnavailable(failure)).toBe(true);
     expect(profileTransferUnavailable({ ...failure, operation: "import" })).toBe(false);
     expect(profileTransferUnavailable({ ...failure, detail: "Permission denied" })).toBe(false);
+  });
+});
+
+describe("remote Codex sign-in lifetime", () => {
+  it("cancels a reconnect reply received after unmount before starting handoff", () => {
+    const operation = new AbortController();
+    const cancel = vi.fn();
+    operation.abort();
+    expect(trackRemoteSignIn(operation.signal, "late", cancel)).toBeNull();
+    expect(cancel.mock.calls).toEqual([["late"]]);
+  });
+
+  it("cancels only once if the card closes while waiting and the handoff also fails", () => {
+    const operation = new AbortController();
+    const cancel = vi.fn();
+    const remote = trackRemoteSignIn(operation.signal, "waiting", cancel);
+    operation.abort();
+    remote?.cancel();
+    expect(cancel.mock.calls).toEqual([["waiting"]]);
+  });
+
+  it("disarms cancellation when import fails and the flow is explicitly cancelled", () => {
+    const operation = new AbortController();
+    const cancel = vi.fn();
+    const remote = trackRemoteSignIn(operation.signal, "failed", cancel);
+    remote?.cancel();
+    operation.abort();
+    expect(cancel.mock.calls).toEqual([["failed"]]);
+  });
+
+  it("lets the explicit Cancel button take over cleanup only once", () => {
+    const operation = new AbortController();
+    const cancel = vi.fn();
+    const remote = trackRemoteSignIn(operation.signal, "explicit", cancel);
+    if (remote?.disarm()) cancel(remote.flowId);
+    operation.abort();
+    expect(remote?.disarm()).toBe(false);
+    expect(cancel.mock.calls).toEqual([["explicit"]]);
+  });
+
+  it("leaves a successfully imported account alone on unmount or a new attempt", () => {
+    const operation = new AbortController();
+    const cancel = vi.fn();
+    const remote = trackRemoteSignIn(operation.signal, "done", cancel);
+    remote?.disarm();
+    operation.abort();
+    remote?.cancel();
+    expect(cancel).not.toHaveBeenCalled();
   });
 });
