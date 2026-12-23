@@ -4,6 +4,20 @@ import type {
   ProviderInstallState,
 } from "@t3tools/contracts";
 
+// Older Ferrum servers support device authorization but cannot transfer a profile.
+export function profileTransferUnavailable(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "ProviderSetupError" &&
+    "operation" in error &&
+    error.operation === "export" &&
+    "detail" in error &&
+    error.detail === "This provider does not support ChatGPT profile transfer."
+  );
+}
+
 export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return config !== null &&
     typeof config === "object" &&
@@ -48,6 +62,8 @@ export function settleAuthorizationPage(
   if (state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled")
     return null;
   if (state.phase !== "waiting") return undefined;
+  // The user needs the displayed code before visiting a device verification page.
+  if (state.interaction?.type === "deviceCode") return null;
   const url =
     state.interaction?.type === "browser" ? state.interaction.url : state.authorizationUrl;
   return url ?? undefined;

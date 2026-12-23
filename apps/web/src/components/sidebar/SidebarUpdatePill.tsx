@@ -22,6 +22,7 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateSummary,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
@@ -329,7 +330,7 @@ function SidebarUpdateControl() {
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(state),
+          getDesktopUpdateInstallConfirmationMessage(state, messages),
           { initialFocus: "confirm" },
         );
       } catch (error) {
@@ -347,7 +348,9 @@ function SidebarUpdateControl() {
         setIsActionPending(false);
         return;
       }
-      void installLocalUpdate(bridge).finally(() => setIsActionPending(false));
+      void installLocalUpdate(bridge, undefined, state.downloadedVersion ?? undefined).finally(() =>
+        setIsActionPending(false),
+      );
       return;
     }
 
@@ -429,6 +432,7 @@ function SidebarUpdateControl() {
       open={isConfirmingEverything}
       onOpenChange={setIsConfirmingEverything}
       version={everything.version}
+      localSummary={state && localUpdateVersion ? getDesktopUpdateSummary(state, messages) : null}
       serversOnly={localUpdateVersion === null}
       providerCount={everything.providerCount}
       rows={everything.rows}

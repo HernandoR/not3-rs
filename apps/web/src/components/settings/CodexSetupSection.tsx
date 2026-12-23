@@ -40,6 +40,7 @@ import {
   readChatGptSignInRouting,
 } from "./providerSignInRouting";
 import {
+  profileTransferUnavailable,
   settleAuthorizationPage,
   settleHandoffAuthorizationPage,
   settleProviderInstall,
@@ -153,7 +154,10 @@ function ManagedCodexSetup({
     (method) => method.id === requestedMethodId,
   )?.accountEmail;
   const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
-  const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
+  const device = auth?.interaction?.type === "deviceCode" ? auth.interaction : null;
+  const url =
+    device?.url ??
+    (auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl);
   const installation = installQuery.data;
   const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)));
   const options = { reportFailure: false, reportDefect: false };
@@ -170,7 +174,7 @@ function ManagedCodexSetup({
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const reconnectProfile = useAtomCommand(serverEnvironment.chatGptReconnectProfile, options);
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
-  const clientCallback = !handoff && prefersClientCallback(local);
+  const clientCallback = !device && !handoff && prefersClientCallback(local);
   const remoteWeb = clientCallback && !window.desktopBridge;
   const needsManualCallback = remoteWeb;
   const callbackHelpId = useId();
@@ -359,8 +363,17 @@ function ManagedCodexSetup({
       readChatGptSignInRouting(environmentId);
     if (primaryAuthEnvironmentId) {
       const attemptId = `${handoffId}:${++handoffSequence.current}`;
+      let directSignIn = false;
       await run(
-        () => reconnectProfile({ environmentId, input: { instanceId, methodId } }),
+        async () => {
+          const result = await reconnectProfile({ environmentId, input: { instanceId, methodId } });
+          directSignIn =
+            methodId === "chatgpt" &&
+            result._tag === "Failure" &&
+            !isAtomCommandInterrupted(result) &&
+            profileTransferUnavailable(squashAtomCommandFailure(result));
+          return result;
+        },
         (profile) => {
           const nextHandoff = {
             environmentId: primaryAuthEnvironmentId,
@@ -383,7 +396,7 @@ function ManagedCodexSetup({
           });
         },
       );
-      return;
+      if (!directSignIn || signal.aborted) return;
     }
     await run(
       () =>
@@ -493,7 +506,15 @@ function ManagedCodexSetup({
   ) : installActive ? (
     runtimeDescription
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
-    auth?.phase === "waiting" && requestedAccountEmail ? (
+    auth?.phase === "waiting" && device ? (
+      <T>
+        Enter code{" "}
+        <code className="select-all font-mono text-foreground">
+          <Var>{device.userCode}</Var>
+        </code>{" "}
+        in your browser.
+      </T>
+    ) : auth?.phase === "waiting" && requestedAccountEmail ? (
       gt`Continue as ${{ email: requestedAccountEmail }} on OpenAI.`
     ) : (
       (auth?.message ?? gt`Finish signing in in your browser.`)
@@ -548,7 +569,7 @@ function ManagedCodexSetup({
     </Button>
   );
   const callbackCompletion =
-    !handoff && auth?.phase === "waiting" && url ? (
+    !handoff && !device && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
           <T>

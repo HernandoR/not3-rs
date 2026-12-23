@@ -1,7 +1,11 @@
 import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { settleAuthorizationPage, settleProviderInstall } from "./CodexSetupSection.logic";
+import {
+  profileTransferUnavailable,
+  settleAuthorizationPage,
+  settleProviderInstall,
+} from "./CodexSetupSection.logic";
 
 const install = (overrides: Partial<ProviderInstallState>) =>
   ({
@@ -80,5 +84,32 @@ describe("settleAuthorizationPage", () => {
         "flow-1",
       ),
     ).toBe("https://b");
+  });
+});
+
+describe("Codex device authorization", () => {
+  it("keeps device verification out of the desktop callback listener", () => {
+    const url = "https://auth.openai.com/codex/device";
+    const state = auth({
+      phase: "waiting",
+      authorizationUrl: url,
+      interaction: {
+        type: "deviceCode",
+        id: "deviceCode",
+        url,
+        userCode: "1234-ABCD",
+      },
+    });
+    expect(settleAuthorizationPage(state, "flow-1")).toBeNull();
+  });
+  it("only falls back on an explicit unsupported export", () => {
+    const failure = {
+      _tag: "ProviderSetupError",
+      operation: "export",
+      detail: "This provider does not support ChatGPT profile transfer.",
+    };
+    expect(profileTransferUnavailable(failure)).toBe(true);
+    expect(profileTransferUnavailable({ ...failure, operation: "import" })).toBe(false);
+    expect(profileTransferUnavailable({ ...failure, detail: "Permission denied" })).toBe(false);
   });
 });

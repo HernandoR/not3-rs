@@ -3,6 +3,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
   getDesktopUpdateButtonTooltip,
+  getDesktopUpdateSummary,
+  getDesktopUpdateInstallConfirmationMessage,
   getDesktopUpdateActionError,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
@@ -88,5 +90,25 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+});
+
+describe("desktop update version disclosure", () => {
+  it("uses updater metadata even when the selected channel differs", () => {
+    expect(getDesktopUpdateSummary({ ...baseState, availableVersion: "v1.2.0-beta.3" })).toBe(
+      "Update from v1.0.0 to v1.2.0-beta.3 (prerelease)",
+    );
+    expect(getDesktopUpdateSummary(baseState)).toBeNull();
+  });
+
+  it("confirms the downloaded build and ignores hyphens in build metadata", () => {
+    const message = getDesktopUpdateInstallConfirmationMessage({
+      ...baseState,
+      downloadedVersion: "1.1.0+build-1",
+      availableVersion: "1.2.0-beta.1",
+    });
+    expect(message).toContain("Update from v1.0.0 to v1.1.0+build-1 (stable)");
+    expect(message).not.toContain("beta");
+    expect(message).toContain("interrupted");
   });
 });

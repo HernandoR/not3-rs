@@ -23,6 +23,7 @@ Technical documentation for building and extending this app. These docs describe
 | [Tauri Commands](./tauri-commands.md)         | Type-safe Rust-TypeScript bridge (tauri-specta)     |
 | [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                      |
 | [Bridge Parity](./bridge-parity.md)           | `DesktopBridge` method status against Electron Not3 |
+| [Ferrum Parity](./ferrum-parity.md) | Native settings checks and provider limitations |
 
 ## UI & UX
 

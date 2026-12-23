@@ -45,6 +45,7 @@ interface UpdateEverythingDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly version: string | null;
+  readonly localSummary?: string | null;
   /** `version` is where servers move to; this app has no update in this run. */
   readonly serversOnly?: boolean;
   readonly providerCount: number;
@@ -98,6 +99,7 @@ const APP_LABELS = {
 
 function UpdateEverythingDialogContent({
   version,
+  localSummary,
   serversOnly = false,
   providerCount,
   rows,
@@ -157,19 +159,20 @@ function UpdateEverythingDialogContent({
         </AlertDialogTitle>
         {!hasNothingToUpdate ? (
           <AlertDialogDescription>
-            {version === null ? null : serversOnly ? (
-              // Servers move to this app's version, which is not always the newest release.
-              <T>
-                Servers to{" "}
-                <span className="font-mono text-xs">
-                  <Var>{version}</Var>
-                </span>
-              </T>
-            ) : (
-              <>
-                {BRAND_NAME} <span className="font-mono text-xs">{version}</span>
-              </>
-            )}
+            {localSummary ??
+              (version === null ? null : serversOnly ? (
+                // Servers move to this app's version, which is not always the newest release.
+                <T>
+                  Servers to{" "}
+                  <span className="font-mono text-xs">
+                    <Var>{version}</Var>
+                  </span>
+                </T>
+              ) : (
+                <>
+                  {BRAND_NAME} <span className="font-mono text-xs">{version}</span>
+                </>
+              ))}
             {version !== null && providerCount > 0 ? " · " : null}
             {providerCount > 0
               ? gt`${plural(
