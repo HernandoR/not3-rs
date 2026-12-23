@@ -2678,7 +2678,7 @@ dependencies = [
 
 [[package]]
 name = "not3code"
-version = "0.2.3-beta.4"
+version = "0.2.3-beta.5"
 dependencies = [
  "base64 0.22.1",
  "block2",
