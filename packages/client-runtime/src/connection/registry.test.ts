@@ -931,6 +931,45 @@ describe("EnvironmentRegistry", () => {
       }),
   );
 
+  it.effect("keeps the managed SSH route while paused and clears the rejection on reconnect", () =>
+    Effect.gen(function* () {
+      const { environmentId, connectionId } = SSH_CONNECTION;
+      const rejection = yield* Ref.make<ConnectionBlockedError | undefined>(
+        new ConnectionBlockedError({
+          reason: "unsupported",
+          detail: "Upgrade the server.",
+          serverNeedsUpgrade: true,
+          managedSshConnectionId: connectionId,
+        }),
+      );
+      const harness = yield* makeHarness([SSH_CONNECTION], [SSH_PROFILE], [], {
+        beforePrepareRoute: () => Ref.get(rejection),
+      });
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => !state.desired && state.phase === "available",
+        );
+        expect(
+          (yield* SubscriptionRef.get(registry.entries)).get(environmentId)?.serverUpgrade,
+        ).toEqual({ managedSshConnectionId: connectionId });
+        yield* Ref.set(rejection, undefined);
+        yield* registry.setEnabled(environmentId, true);
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+        const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+        expect(entry?.serverUpgrade).toBeUndefined();
+        expect(entry?.unsupportedReason).toBeUndefined();
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("protocol rejection preserves enablement through recovery and relaunch", () =>
     Effect.gen(function* () {
       const error = new ConnectionBlockedError({

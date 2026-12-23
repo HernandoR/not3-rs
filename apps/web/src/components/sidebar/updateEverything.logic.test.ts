@@ -104,6 +104,9 @@ describe("collectServerUpdateTargets", () => {
       ["service", "0.0.50"],
       ["other-desktop", "0.0.50"],
     ]);
+    expect(skipped.filter((entry) => entry.manualUpdate).map((entry) => entry.label)).toEqual([
+      "manual",
+    ]);
     expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
       ["nightly-service", "on the nightly channel"],
       ["offline", "not connected"],

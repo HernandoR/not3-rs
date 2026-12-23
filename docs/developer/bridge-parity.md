@@ -113,6 +113,11 @@ the next pending step. The display clears when the ledger is current or startup 
 - Onboarding requests a provisional tunnel claim. The catalog write retains the session
   only on success. Cancellation, failed authentication and reloading the main page release
   provisional claims. The last release closes only a session that nobody retained.
+- **Reconnect and update** is available only when the launcher identified the active SSH route as
+  `managed`. The client keeps that route ID on the prepared connection or compatibility failure.
+  It closes the cached forward and runs the launcher again without requesting a pairing token.
+  External servers and unconfirmed owners get manual instructions for the hosting app or the
+  [standalone server](npm-release.md).
 - `disconnect_ssh_environment` closes the session and the port forward. The server keeps
   running on the host.
 

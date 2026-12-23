@@ -1,4 +1,4 @@
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { useGT, useMessages, plural, part } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { useState } from "react";
@@ -16,11 +16,8 @@ import {
   resolveServerSelfUpdateCapability,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
-import {
-  ServerUpdateAction,
-  ServerUpdateProgress,
-  ServerUpdatesAction,
-} from "../ServerUpdateAction";
+import { ServerUpdateProgress, ServerUpdatesAction } from "../ServerUpdateAction";
+import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -128,12 +125,7 @@ export function useAutoBalanceUpdateBanner(
                 {machine.state.status !== "idle" ? (
                   <ServerUpdateProgress state={machine.state} />
                 ) : !machine.remoteUpdate ? (
-                  <>
-                    <div className="text-muted-foreground">
-                      <T>Manual update required</T>
-                    </div>
-                    <ServerUpdateAction {...machine} />
-                  </>
+                  <RemoteServerUpdate environmentId={machine.environmentId} />
                 ) : (
                   <div className="text-muted-foreground">
                     {machine.connected

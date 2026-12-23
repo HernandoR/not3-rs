@@ -294,6 +294,38 @@ describe("ConnectionResolver", () => {
     }),
   );
 
+  it.effect.each(["managed", "external"] as const)(
+    "retains %s SSH ownership across compatibility checks",
+    (remoteServerKind) =>
+      Effect.gen(function* () {
+        const identity = { environmentId: ENVIRONMENT_ID, label: "SSH", connectionId: "ssh-1" };
+        const entry = catalogEntry(
+          new SshConnectionTarget(identity),
+          Option.some(new SshConnectionProfile({ ...identity, target: SSH_TARGET })),
+        );
+        let version = "0.1.15";
+        const dependencies = yield* makeDependencies({
+          descriptorServerVersion: () => version,
+          prepareSsh: () =>
+            Effect.succeed({
+              bootstrap: { target: SSH_TARGET, ...ENDPOINT, pairingToken: null, remoteServerKind },
+              bearerToken: "saved",
+            }),
+        });
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(dependencies),
+        );
+        const expected = remoteServerKind === "managed" ? identity.connectionId : undefined;
+        expect((yield* broker.prepare(entry)).managedSshConnectionId).toBe(expected);
+        version = "0.1.14";
+        const error = yield* Effect.flip(broker.prepare(entry));
+        expect(error).toMatchObject({ reason: "unsupported", serverNeedsUpgrade: true });
+        expect(error._tag === "ConnectionBlockedError" && error.managedSshConnectionId).toBe(
+          expected,
+        );
+      }),
+  );
+
   it.effect("offers the saved SSH token on each connect and saves the one it gets back", () =>
     Effect.gen(function* () {
       const offeredTokens = yield* Ref.make<ReadonlyArray<string | undefined>>([]);

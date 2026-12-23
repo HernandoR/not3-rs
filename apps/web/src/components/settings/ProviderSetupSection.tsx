@@ -21,6 +21,7 @@ import { ensureLocalApi } from "../../localApi";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { Button } from "../ui/button";
 import { SettingsRow } from "./settingsLayout";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -84,6 +85,7 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
         <SettingsRow
           title={gt`Update required`}
           description={gt`Update this environment to manage ${{ name }}.`}
+          status={<RemoteServerUpdate environmentId={props.environmentId} />}
         />
       ) : (
         <ProviderSetupActions

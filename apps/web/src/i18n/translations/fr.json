@@ -23041,5 +23041,12 @@
   "d8f200608c6c0290": "Laissez vide pour conserver les bases de données dans le dossier de données du serveur. Indiquez un dossier sur disque local lorsque ce dossier se trouve sur un système de fichiers réseau.",
   "9abfa5ce9a5b2ab7": "Dossier des bases de données",
   "7469c0a6c52dd1c4": "Dossier des bases de données…",
-  "4ecc4b1f996e9bcc": "Le serveur redémarre avec le nouveau dossier à la prochaine connexion."
+  "4ecc4b1f996e9bcc": "Le serveur redémarre avec le nouveau dossier à la prochaine connexion.",
+  "25a91499aeaeb546": "Reconnecter et mettre à jour",
+  "f2d34c7c501c7d2d": "La reconnexion installe la version du serveur fournie avec cette application. Le redémarrage peut interrompre les tâches en cours.",
+  "e96b4617d2b82900": [
+    "Mettez à jour l’application ",
+    ["brand"],
+    " qui a lancé le serveur, redémarrez-le et reconnectez-vous. Pour un serveur autonome, arrêtez-le, exécutez cette commande sur l’hôte avec les options initiales, puis reconnectez-vous."
+  ]
 }

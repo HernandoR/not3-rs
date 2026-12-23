@@ -22974,5 +22974,12 @@
   "d8f200608c6c0290": "Deixe vazio para manter os bancos de dados na pasta de dados do servidor. Defina uma pasta em disco local quando essa pasta estiver em um sistema de arquivos de rede.",
   "9abfa5ce9a5b2ab7": "Pasta dos bancos de dados",
   "7469c0a6c52dd1c4": "Pasta dos bancos de dados…",
-  "4ecc4b1f996e9bcc": "O servidor reinicia com a nova pasta na próxima vez que se conectar."
+  "4ecc4b1f996e9bcc": "O servidor reinicia com a nova pasta na próxima vez que se conectar.",
+  "25a91499aeaeb546": "Reconectar e atualizar",
+  "f2d34c7c501c7d2d": "Ao reconectar, a versão do servidor incluída no aplicativo será instalada. A reinicialização pode interromper tarefas em andamento.",
+  "e96b4617d2b82900": [
+    "Atualize o aplicativo ",
+    ["brand"],
+    " que iniciou o servidor, reinicie o servidor e reconecte. Se o servidor for independente, pare-o e execute este comando no host com as opções originais. Depois reconecte."
+  ]
 }

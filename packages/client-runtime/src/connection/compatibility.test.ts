@@ -46,6 +46,7 @@ describe("orchestration protocol compatibility", () => {
     expect(error).toMatchObject({ reason: "unsupported" });
     expect(error?.message).toContain("This client is not supported");
     expect(error).not.toHaveProperty("serverUpdateRequired");
+    expect(error).not.toHaveProperty("serverNeedsUpgrade");
   });
 
   it("blocks a server version outside the table and names both versions", () => {

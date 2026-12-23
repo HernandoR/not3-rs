@@ -53,7 +53,7 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
-  hasSavedBearerRoute,
+  canRetryUnsupportedConnection,
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesWithLabel,
@@ -65,13 +65,24 @@ const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
 function unsupportedState(
   entry: ConnectionCatalogEntry,
-): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired"> {
+): Pick<ConnectionCatalogEntry, "unsupportedReason" | "serverUpdateRequired" | "serverUpgrade"> {
   return {
     ...(entry.unsupportedReason === undefined
       ? {}
       : { unsupportedReason: entry.unsupportedReason }),
+    ...(entry.serverUpgrade === undefined ? {} : { serverUpgrade: entry.serverUpgrade }),
     ...(entry.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
   };
+}
+
+function clearCompatibility(entry: ConnectionCatalogEntry): ConnectionCatalogEntry {
+  const {
+    unsupportedReason: _reason,
+    serverUpdateRequired: _update,
+    serverUpgrade: _upgrade,
+    ...rest
+  } = entry;
+  return rest;
 }
 
 export class EnvironmentNotRegisteredError extends Schema.TaggedError<EnvironmentNotRegisteredError>()(
@@ -567,8 +578,7 @@ export const make = Effect.gen(function* () {
     if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
-    const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = next;
-    return { entry: rest, addressesChanged: true };
+    return { entry: clearCompatibility(next), addressesChanged: true };
   };
 
   const assertKnownAddress = Effect.fn("EnvironmentRegistry.assertKnownAddress")(function* (
@@ -1175,7 +1185,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
         const retryUnsupported = enabled && entry.unsupportedReason !== undefined;
-        if (retryUnsupported && !hasSavedBearerRoute(entry)) {
+        if (retryUnsupported && !canRetryUnsupportedConnection(entry)) {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: entry.unsupportedReason,
@@ -1188,8 +1198,10 @@ export const make = Effect.gen(function* () {
           yield* registrations.setEnabled(environmentId, enabled);
         }
         // A cached rejection can outlive a server update.
-        const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = entry;
-        const next: ConnectionCatalogEntry = { ...(retryUnsupported ? rest : entry), enabled };
+        const next: ConnectionCatalogEntry = {
+          ...(retryUnsupported ? clearCompatibility(entry) : entry),
+          enabled,
+        };
         // Update the lease in place so the supervisor keeps its generation and
         // durable streams; `installEntryLocked` would tear it down instead.
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
@@ -1306,14 +1318,12 @@ export const make = Effect.gen(function* () {
         if (
           entry === undefined ||
           (entry.unsupportedReason === (error?.message ?? undefined) &&
+            (entry.serverUpgrade !== undefined) === (error?.serverNeedsUpgrade === true) &&
+            entry.serverUpgrade?.managedSshConnectionId === error?.managedSshConnectionId &&
             entry.serverUpdateRequired === (error?.serverUpdateRequired ?? undefined))
         )
           return;
-        const {
-          unsupportedReason: _previousReason,
-          serverUpdateRequired: _previousUpdateRequired,
-          ...rest
-        } = entry;
+        const rest = clearCompatibility(entry);
         // Compatibility pauses connections without changing the user's saved on/off choice.
         const next: ConnectionCatalogEntry =
           error === null
@@ -1321,6 +1331,14 @@ export const make = Effect.gen(function* () {
             : {
                 ...rest,
                 unsupportedReason: error.message,
+                ...(error.serverNeedsUpgrade
+                  ? {
+                      serverUpgrade:
+                        error.managedSshConnectionId === undefined
+                          ? {}
+                          : { managedSshConnectionId: error.managedSshConnectionId },
+                    }
+                  : {}),
                 ...(error.serverUpdateRequired === true ? { serverUpdateRequired: true } : {}),
               };
         const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);

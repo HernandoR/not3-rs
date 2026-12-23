@@ -266,6 +266,12 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
 export const hasSavedBearerRoute = (entry: ConnectionCatalogEntry) =>
   connectionRoutes(entry).some((r) => !isLearned(r) && r.target._tag === "BearerConnectionTarget");
 
+/** Retrying a paused SSH route reruns the launcher after a server upgrade. */
+export const canRetryUnsupportedConnection = (entry: ConnectionCatalogEntry) =>
+  hasSavedBearerRoute(entry) ||
+  (entry.serverUpgrade !== undefined &&
+    connectionRoutes(entry).some((route) => route.target._tag === "SshConnectionTarget"));
+
 export function hasRelayRoute(
   entry: Pick<ConnectionCatalogEntry, "target" | "alternateRoutes">,
 ): boolean {

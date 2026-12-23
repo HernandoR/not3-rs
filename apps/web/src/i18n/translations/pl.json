@@ -24576,5 +24576,12 @@
   "d8f200608c6c0290": "Zostaw puste, aby bazy danych pozostały w folderze danych serwera. Podaj folder na dysku lokalnym, gdy ten folder znajduje się w sieciowym systemie plików.",
   "9abfa5ce9a5b2ab7": "Folder baz danych",
   "7469c0a6c52dd1c4": "Folder baz danych…",
-  "4ecc4b1f996e9bcc": "Serwer uruchomi się ponownie z nowym folderem przy następnym połączeniu."
+  "4ecc4b1f996e9bcc": "Serwer uruchomi się ponownie z nowym folderem przy następnym połączeniu.",
+  "25a91499aeaeb546": "Połącz ponownie i zaktualizuj",
+  "f2d34c7c501c7d2d": "Ponowne połączenie zainstaluje wersję serwera dołączoną do aplikacji. Restart może przerwać trwające zadania.",
+  "e96b4617d2b82900": [
+    "Zaktualizuj aplikację ",
+    ["brand"],
+    ", która uruchomiła serwer, uruchom go ponownie i połącz się ponownie. Jeśli serwer działa samodzielnie, zatrzymaj go, wykonaj na hoście poniższe polecenie z dotychczasowymi opcjami i połącz się ponownie."
+  ]
 }

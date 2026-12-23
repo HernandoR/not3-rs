@@ -133,6 +133,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    serverNeedsUpgrade: Schema.optionalKey(Schema.Boolean),
+    managedSshConnectionId: Schema.optionalKey(Schema.String),
     serverVersion: Schema.optionalKey(Schema.String),
     supportedServerVersion: Schema.optionalKey(Schema.String),
   },
@@ -173,6 +175,8 @@ export interface PreparedConnection {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
+  /** Only the SSH launcher can attest that this installation owns the server. */
+  readonly managedSshConnectionId?: string;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }

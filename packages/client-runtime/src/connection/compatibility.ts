@@ -45,6 +45,7 @@ export function orchestrationProtocolCompatibilityError(
         msg`Another ${{ brand: BRAND_NAME }} install probably started it. Update that install, or stop its server on ${{ host: descriptor.label }}, then connect again.`,
       ),
       ...versionFields,
+      serverNeedsUpgrade: true,
     });
   }
   return serverProtocolVersion > ORCHESTRATION_PROTOCOL_VERSION
@@ -63,6 +64,7 @@ export function orchestrationProtocolCompatibilityError(
           versions,
         ),
         ...versionFields,
+        serverNeedsUpgrade: true,
         ...(canSelfUpdate(descriptor) ? { serverUpdateRequired: true } : {}),
       });
 }

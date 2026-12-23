@@ -22941,5 +22941,12 @@
   "d8f200608c6c0290": "Déjalo vacío para mantener las bases de datos en la carpeta de datos del servidor. Indica una carpeta de un disco local cuando esa carpeta esté en un sistema de archivos de red.",
   "9abfa5ce9a5b2ab7": "Carpeta de bases de datos",
   "7469c0a6c52dd1c4": "Carpeta de bases de datos…",
-  "4ecc4b1f996e9bcc": "El servidor se reinicia con la nueva carpeta la próxima vez que se conecte."
+  "4ecc4b1f996e9bcc": "El servidor se reinicia con la nueva carpeta la próxima vez que se conecte.",
+  "25a91499aeaeb546": "Reconectar y actualizar",
+  "f2d34c7c501c7d2d": "Al reconectar se instala la versión del servidor incluida con la aplicación. El reinicio puede interrumpir tareas en curso.",
+  "e96b4617d2b82900": [
+    "Actualiza la aplicación ",
+    ["brand"],
+    " que inició el servidor, reinícialo y vuelve a conectarte. Si es independiente, detén el servidor y ejecuta este comando en el equipo remoto con las opciones originales. Luego vuelve a conectarte."
+  ]
 }
