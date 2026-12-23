@@ -44,6 +44,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateSummary,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
@@ -231,15 +232,13 @@ function AboutVersionSection() {
       return;
     }
 
-    if (action === "install") {
+    if (action === "install" && updateState) {
       if (isUpdateActionPending) return;
       setIsUpdateActionPending(true);
       let confirmed = false;
       try {
         confirmed = await ensureLocalApi().dialogs.confirm(
-          getDesktopUpdateInstallConfirmationMessage(
-            updateState ?? { availableVersion: null, downloadedVersion: null },
-          ),
+          getDesktopUpdateInstallConfirmationMessage(updateState, messages),
           { initialFocus: "confirm" },
         );
       } catch (error) {
@@ -260,7 +259,7 @@ function AboutVersionSection() {
         setIsUpdateActionPending(false);
         return;
       }
-      void installDesktopUpdate(bridge)
+      void installDesktopUpdate(bridge, updateState.downloadedVersion ?? undefined)
         .then((result) => {
           const actionError = getDesktopUpdateActionError(result);
           if (!actionError) return;
@@ -336,8 +335,8 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   const description =
-    action === "download" || action === "install"
-      ? gt`Update available.`
+    updateState && (action === "download" || action === "install")
+      ? (getDesktopUpdateSummary(updateState, messages) ?? gt`Update available.`)
       : (getDesktopUpdateDisabledReason(updateState, updatesDenial, messages) ??
         gt`Current version of the application.`);
 

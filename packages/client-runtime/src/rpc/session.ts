@@ -342,6 +342,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   const withWireSubscriptionDefaults = (input: ServerConfigSubscriptionInput) => ({
     ...input,
     workspaceSnapshotsOnDemand: true,
+    isolatedCodexHomes: true,
     ...(input.omitKeybindings !== true &&
     input.keybindingsOverridesOnly === true &&
     input.keybindingsDefaultsDigest === undefined

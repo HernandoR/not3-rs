@@ -8,6 +8,7 @@ const actions = vi.hoisted(() => ({
   toast: vi.fn(),
   onOpenChange: vi.fn(),
   canManageProviders: true,
+  isolatedCodexHomes: false,
 }));
 const settingsHooks = vi.hoisted(() => ({
   read: vi.fn(() => ({ providerInstances: {} })),
@@ -37,6 +38,24 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
   useEnvironmentSettings: settingsHooks.read as never,
   usePersistEnvironmentProviderInstanceMutation: settingsHooks.useMutation as never,
 }));
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const legacy = {
+    driver: "codex",
+    instanceId: "codex",
+    auth: { status: "authenticated", type: "chatgpt" },
+  };
+  const shared = Atom.make([legacy]);
+  const isolated = Atom.make([{ ...legacy, setup: { isolatedCodexHomes: true } }]);
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      providersValueAtom: (() => (actions.isolatedCodexHomes ? isolated : shared)) as never,
+    } as never,
+  };
+});
 vi.mock(import("../../state/session"), async (original) => {
   const hasScope = (environmentId: EnvironmentId, scope: string) =>
     environmentId === "remote-device" && scope === "providers:manage" && actions.canManageProviders;
@@ -127,6 +146,7 @@ const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 
 function setup() {
   actions.canManageProviders = true;
+  actions.isolatedCodexHomes = false;
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
@@ -135,6 +155,38 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("requires isolated Codex homes before creating an additional ChatGPT account", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Connect a ChatGPT account instead");
+    expect(document.body.textContent).toContain("Upgrade Ferrum on this environment");
+    expect(document.querySelector("#add-codex-account")).toBeNull();
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
+
+  it("creates one managed instance on duplicate submission and waits for its own provider", async () => {
+    setup();
+    actions.isolatedCodexHomes = true;
+    await using _screen = await render(dialog());
+    await click("Connect a ChatGPT account instead");
+    const form = document.querySelector<HTMLFormElement>("#add-codex-account")!;
+    await act(async () => {
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: expect.stringMatching(/^codex_/),
+      instance: expect.objectContaining({
+        driver: "codex",
+        config: { enabled: true, setupMode: "managed" },
+      }),
+    });
+    expect(document.body.textContent).toContain("Preparing managed setup.");
+    expect(actions.onOpenChange).not.toHaveBeenCalled();
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

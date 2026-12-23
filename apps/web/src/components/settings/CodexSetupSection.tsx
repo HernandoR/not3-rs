@@ -40,9 +40,12 @@ import {
   readChatGptSignInRouting,
 } from "./providerSignInRouting";
 import {
+  newCodexAccountConnected,
+  profileTransferUnavailable,
   settleAuthorizationPage,
   settleHandoffAuthorizationPage,
   settleProviderInstall,
+  trackRemoteSignIn,
 } from "./CodexSetupSection.logic";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
@@ -94,7 +97,7 @@ export function AddManagedCodexAccountDialog({
       environmentId={environmentId}
       onClose={onClose}
       onAccountCreated={onAccountCreated}
-      renderSetup={(instanceId, provider) => (
+      renderSetup={(instanceId, provider, onConnected) => (
         <ManagedCodexSetup
           key={instanceId}
           environmentId={environmentId}
@@ -108,6 +111,7 @@ export function AddManagedCodexAccountDialog({
           onModeChange={noop}
           onSignInCancelled={onClose}
           allowExistingCli={false}
+          onConnected={onConnected}
         />
       )}
     />
@@ -125,10 +129,12 @@ function ManagedCodexSetup({
   onAutoStartConsumed,
   allowExistingCli = true,
   onSignInCancelled,
+  onConnected,
 }: CodexSetupSectionProps & {
   readonly autoStart: boolean;
   readonly onAutoStartConsumed: () => void;
   readonly allowExistingCli?: boolean;
+  readonly onConnected?: () => void;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -138,11 +144,11 @@ function ManagedCodexSetup({
     useMessages(),
   );
   const [handoff, setHandoff] = useState<{
-    environmentId: EnvironmentId;
-    input: ChatGptHandoffInput;
+    target: { environmentId: EnvironmentId; input: ChatGptHandoffInput };
+    remote: ReturnType<typeof trackRemoteSignIn>;
   } | null>(null);
   const handoffQuery = useEnvironmentQuery(
-    handoff ? serverEnvironment.chatGptHandoffState(handoff) : null,
+    handoff ? serverEnvironment.chatGptHandoffState(handoff.target) : null,
     useMessages(),
   );
   const auth = handoffQuery.data?.phase === "auth" ? handoffQuery.data.state : authQuery.data;
@@ -153,7 +159,10 @@ function ManagedCodexSetup({
     (method) => method.id === requestedMethodId,
   )?.accountEmail;
   const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
-  const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
+  const device = auth?.interaction?.type === "deviceCode" ? auth.interaction : null;
+  const url =
+    device?.url ??
+    (auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl);
   const installation = installQuery.data;
   const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)));
   const options = { reportFailure: false, reportDefect: false };
@@ -170,7 +179,7 @@ function ManagedCodexSetup({
   const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
   const reconnectProfile = useAtomCommand(serverEnvironment.chatGptReconnectProfile, options);
   const importProfile = useAtomCommand(serverEnvironment.chatGptImportProfile, options);
-  const clientCallback = !handoff && prefersClientCallback(local);
+  const clientCallback = !device && !handoff && prefersClientCallback(local);
   const remoteWeb = clientCallback && !window.desktopBridge;
   const needsManualCallback = remoteWeb;
   const callbackHelpId = useId();
@@ -197,7 +206,15 @@ function ManagedCodexSetup({
   useEffect(() => () => operation.current?.abort(), []);
   const [autoStartHandled, setAutoStartHandled] = useState(false);
   const installed = installation?.installedVersion != null;
-  const authenticated = provider?.auth.status === "authenticated";
+  const [startedFlowId, setStartedFlowId] = useState<string | null>(null);
+  const authenticated = onConnected
+    ? !pending && !handoff && newCodexAccountConnected(provider, authQuery.data, startedFlowId)
+    : provider?.auth.status === "authenticated";
+  const notifyConnected = useEffectEvent(() => onConnected?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the account wizard only after its own login and status probe have completed
+  useEffect(() => {
+    if (authenticated) notifyConnected();
+  }, [authenticated]);
   const updateAvailable =
     installed &&
     installation?.source !== "local" &&
@@ -276,15 +293,29 @@ function ManagedCodexSetup({
   const handoffSequence = useRef(0);
   const importedAttempt = useRef<string | null>(null);
   const [transferFailed, setTransferFailed] = useState(false);
+  const remote = handoff?.remote ?? null;
+  const [failedRemoteFlow, setFailedRemoteFlow] =
+    useState<ReturnType<typeof trackRemoteSignIn>>(null);
   const transferProfile = async (profile: ChatGptTransferredProfile) => {
+    if (("kind" in profile ? profile.flowId : null) !== (remote?.flowId ?? null)) {
+      setError(gt`ChatGPT sign-in could not finish. Try again.`);
+      remote?.cancel();
+      setHandoff(null);
+      return;
+    }
     const succeeded = await run(() =>
       importProfile({ environmentId, input: { instanceId, profile } }),
     );
     if (succeeded) {
+      remote?.disarm();
       setAwaitingProvider("handoff");
       setHandoff(null);
+    } else if (remote) {
+      // A callback code can only be redeemed once. Start a new flow on retry.
+      remote.cancel();
+      setHandoff(null);
     }
-    setTransferFailed(!succeeded);
+    setTransferFailed(!succeeded && !remote);
   };
   const transferFinishedProfile = useEffectEvent((profile: ChatGptTransferredProfile) =>
     transferProfile(profile),
@@ -292,11 +323,15 @@ function ManagedCodexSetup({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- imports the finished handoff profile to the server once per attempt when the handoff query completes
   useEffect(() => {
     if (!handoff || handoffQuery.data?.phase !== "finished") return;
-    const attemptId = handoff.input.attemptId;
+    const attemptId = handoff.target.input.attemptId;
     if (importedAttempt.current === attemptId) return;
     importedAttempt.current = attemptId;
     void transferFinishedProfile(handoffQuery.data.profile);
   }, [handoff, handoffQuery.data]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release the destination CLI after a failed handoff
+  useEffect(() => {
+    failedRemoteFlow?.cancel();
+  }, [failedRemoteFlow]);
   if (
     handoff &&
     (handoffQuery.error ||
@@ -308,12 +343,18 @@ function ManagedCodexSetup({
         ? (handoffQuery.data.state.message ?? gt`ChatGPT sign-in could not finish. Try again.`)
         : gt`ChatGPT sign-in on the primary environment was interrupted. Try again.`,
     );
+    setFailedRemoteFlow(remote);
     setHandoff(null);
   }
   const cancelSignIn = () => {
     setAwaitingProvider(null);
     if (handoff) {
       setHandoff(null);
+      if (remote?.disarm()) {
+        return run(() =>
+          cancelAuth({ environmentId, input: { instanceId, flowId: remote.flowId } }),
+        );
+      }
       return Promise.resolve();
     }
     return run(() => cancelAuth({ environmentId, input: { instanceId, flowId: auth!.flowId! } }));
@@ -351,6 +392,7 @@ function ManagedCodexSetup({
     if (pendingRef.current) return;
     setTransferFailed(false);
     setRequestedMethodId(methodId);
+    setStartedFlowId(null);
     const returnUrl = new URL(window.location.href);
     if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
     if (returnUrl.pathname === "/settings/providers")
@@ -359,9 +401,29 @@ function ManagedCodexSetup({
       readChatGptSignInRouting(environmentId);
     if (primaryAuthEnvironmentId) {
       const attemptId = `${handoffId}:${++handoffSequence.current}`;
+      let directSignIn = false;
       await run(
-        () => reconnectProfile({ environmentId, input: { instanceId, methodId } }),
+        async () => {
+          const result = await reconnectProfile({
+            environmentId,
+            input: { instanceId, methodId, codexCallback: true },
+          });
+          directSignIn =
+            methodId === "chatgpt" &&
+            result._tag === "Failure" &&
+            !isAtomCommandInterrupted(result) &&
+            profileTransferUnavailable(squashAtomCommandFailure(result));
+          return result;
+        },
         (profile) => {
+          const remote =
+            profile && "kind" in profile
+              ? trackRemoteSignIn(signal, profile.flowId, (flowId) => {
+                  void cancelAuth({ environmentId, input: { instanceId, flowId } });
+                })
+              : null;
+          if (signal.aborted) return;
+          setStartedFlowId(remote?.flowId ?? null);
           const nextHandoff = {
             environmentId: primaryAuthEnvironmentId,
             input: {
@@ -372,7 +434,7 @@ function ManagedCodexSetup({
               profile,
             },
           };
-          setHandoff(nextHandoff);
+          setHandoff({ target: nextHandoff, remote });
           void waitForQuerySettled({
             registry: appAtomRegistry,
             atom: serverEnvironment.chatGptHandoffState(nextHandoff),
@@ -383,7 +445,7 @@ function ManagedCodexSetup({
           });
         },
       );
-      return;
+      if (!directSignIn || signal.aborted) return;
     }
     await run(
       () =>
@@ -399,6 +461,7 @@ function ManagedCodexSetup({
       (started) => {
         setAwaitingProvider("sign-in");
         const startedFlowId = started.flowId;
+        setStartedFlowId(startedFlowId);
         // A remote browser cannot receive the callback, so the user opens the page from the card.
         if (remoteWeb || startedFlowId === null) return;
         const startedPage = settleAuthorizationPage(started, startedFlowId);
@@ -493,7 +556,15 @@ function ManagedCodexSetup({
   ) : installActive ? (
     runtimeDescription
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
-    auth?.phase === "waiting" && requestedAccountEmail ? (
+    auth?.phase === "waiting" && device ? (
+      <T>
+        Enter code{" "}
+        <code className="select-all font-mono text-foreground">
+          <Var>{device.userCode}</Var>
+        </code>{" "}
+        in your browser.
+      </T>
+    ) : auth?.phase === "waiting" && requestedAccountEmail ? (
       gt`Continue as ${{ email: requestedAccountEmail }} on OpenAI.`
     ) : (
       (auth?.message ?? gt`Finish signing in in your browser.`)
@@ -548,7 +619,7 @@ function ManagedCodexSetup({
     </Button>
   );
   const callbackCompletion =
-    !handoff && auth?.phase === "waiting" && url ? (
+    !handoff && !device && auth?.phase === "waiting" && url ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
           <T>
@@ -672,8 +743,8 @@ function ManagedCodexSetup({
                     disabled={pending || readOnly}
                     onClick={() => {
                       if (!handoff && !auth?.flowId) return;
-                      abortOperation();
                       void cancelSignIn();
+                      abortOperation();
                       onSignInCancelled?.();
                     }}
                   >

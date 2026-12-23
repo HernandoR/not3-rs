@@ -195,7 +195,7 @@ export class ProviderSetupError extends Schema.TaggedError<ProviderSetupError>()
   }
 }
 
-export const ChatGptReconnectProfile = Schema.Struct({
+const ChatGptRegistration = Schema.Struct({
   clientId: Schema.String.check(Schema.isPattern(/^oaiapp_[\w-]+$/u)),
   subject: Schema.optionalKey(Schema.String),
   email: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -208,9 +208,19 @@ export const ChatGptReconnectProfile = Schema.Struct({
   sharingEnabled: Schema.optionalKey(Schema.Boolean),
   idTokenHint: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(16_384))),
 });
+// CLI-owned accounts keep the verifier and tokens on the destination.
+// Only opt-in clients can receive this handoff variant.
+export const ChatGptReconnectProfile = Schema.Union([
+  ChatGptRegistration,
+  Schema.Struct({
+    kind: Schema.Literal("codexCallback"),
+    flowId: SetupOperationId,
+    authorizationUrl: SignInUrl,
+  }),
+]);
 export type ChatGptReconnectProfile = typeof ChatGptReconnectProfile.Type;
-export const ChatGptTransferredProfile = Schema.Struct({
-  registration: ChatGptReconnectProfile,
+const ChatGptCredentialsProfile = Schema.Struct({
+  registration: ChatGptRegistration,
   credentials: Schema.Struct({
     clientId: Schema.String,
     accessToken: Schema.NonEmptyString.check(Schema.isMaxLength(16_384)),
@@ -224,8 +234,17 @@ export const ChatGptTransferredProfile = Schema.Struct({
     email: Schema.NullOr(Schema.String),
   }),
 });
+export const ChatGptTransferredProfile = Schema.Union([
+  ChatGptCredentialsProfile,
+  Schema.Struct({
+    kind: Schema.Literal("codexCallback"),
+    flowId: SetupOperationId,
+    query: Schema.NonEmptyString.check(Schema.isMaxLength(16_384)),
+  }),
+]);
 export type ChatGptTransferredProfile = typeof ChatGptTransferredProfile.Type;
 export const ChatGptReconnectProfileInput = Schema.Struct({
+  codexCallback: Schema.optionalKey(Schema.Boolean),
   instanceId: ProviderInstanceId,
   methodId: Schema.String,
 });

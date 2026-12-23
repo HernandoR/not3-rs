@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ProviderAuthState } from "./providerSetup.ts";
+import {
+  ProviderAuthState,
+  ChatGptReconnectProfile,
+  ChatGptHandoffState,
+} from "./providerSetup.ts";
 
 const decodeState = Schema.decodeUnknownSync(ProviderAuthState);
 
@@ -57,5 +61,28 @@ describe("provider auth state", () => {
     expect(
       decodeState({ ...state, authorizationUrl: "https://cursor.com/login" }).authorizationUrl,
     ).toBe("https://cursor.com/login");
+  });
+});
+
+describe("Codex callback handoff", () => {
+  it("accepts CLI authorization alongside registered clients", () => {
+    const decode = Schema.decodeUnknownSync(ChatGptReconnectProfile);
+    const cli = {
+      kind: "codexCallback",
+      flowId: "flow",
+      authorizationUrl: "https://auth.openai.com/oauth/authorize",
+    };
+    expect(decode(cli)).toEqual(cli);
+    expect(decode({ clientId: "oaiapp_test" })).toEqual({ clientId: "oaiapp_test" });
+    expect(() => decode({ ...cli, authorizationUrl: "javascript:void(0)" })).toThrow();
+  });
+
+  it("requires a bounded callback bound to a flow", () => {
+    const decode = Schema.decodeUnknownSync(ChatGptHandoffState);
+    const profile = { kind: "codexCallback", flowId: "flow", query: "state=s&code=c" };
+    const state = { phase: "finished", profile };
+    expect(decode(state)).toEqual(state);
+    expect(() => decode({ ...state, profile: { ...profile, flowId: "" } })).toThrow();
+    expect(() => decode({ ...state, profile: { ...profile, query: "x".repeat(16385) } })).toThrow();
   });
 });

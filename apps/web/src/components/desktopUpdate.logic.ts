@@ -5,6 +5,7 @@ import type {
   DesktopUpdateState,
 } from "@t3tools/contracts";
 import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
+import { parseSemver } from "@t3tools/shared/semver";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -188,22 +189,31 @@ export function getDesktopUpdateCardTitle(
   return getDesktopUpdateButtonTooltip(state, resolve);
 }
 
+export function getDesktopUpdateSummary(
+  state: Pick<DesktopUpdateState, "currentVersion" | "availableVersion" | "downloadedVersion">,
+  resolve: MessageResolver = m,
+): string | null {
+  const target = (state.downloadedVersion ?? state.availableVersion)?.trim().replace(/^v/u, "");
+  if (!target) return null;
+  const current = state.currentVersion.trim().replace(/^v/u, "");
+  const version = parseSemver(target);
+  if (!version) return resolve(msg`Update from v${{ current }} to v${{ target }}`);
+  return version.prerelease.length > 0
+    ? resolve(msg`Update from v${{ current }} to v${{ target }} (prerelease)`)
+    : resolve(msg`Update from v${{ current }} to v${{ target }} (stable)`);
+}
+
 export function getDesktopUpdateInstallConfirmationMessage(
-  state: Pick<DesktopUpdateState, "availableVersion" | "downloadedVersion">,
+  state: Pick<DesktopUpdateState, "currentVersion" | "availableVersion" | "downloadedVersion">,
   resolve: MessageResolver = m,
 ): string {
-  const version = state.downloadedVersion ?? state.availableVersion;
-  return version
-    ? resolve(
-        msg`Install update ${{ version }} and restart ${{ brand: BRAND_NAME }}?
-
-        Any running tasks will be interrupted. Make sure you're ready before continuing.`,
-      )
-    : resolve(
-        msg`Install update and restart ${{ brand: BRAND_NAME }}?
+  const summary = getDesktopUpdateSummary(state, resolve);
+  const warning = resolve(
+    msg`Install update and restart ${{ brand: BRAND_NAME }}?
 
 Any running tasks will be interrupted. Make sure you're ready before continuing.`,
-      );
+  );
+  return summary ? `${summary}\n\n${warning}` : warning;
 }
 
 export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {

@@ -285,6 +285,7 @@ const completeInitialConfig = Effect.fn("TestRpcSessionFactory.completeInitialCo
   payload: unknown = {},
 ) {
   const request = yield* awaitRequest(socket);
+  expect(request.payload).toMatchObject({ isolatedCodexHomes: true });
   expect(request).toMatchObject({
     _tag: "Request",
     tag: WS_METHODS.subscribeServerConfig,

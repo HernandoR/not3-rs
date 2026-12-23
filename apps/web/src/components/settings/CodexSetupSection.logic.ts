@@ -2,7 +2,72 @@ import type {
   ChatGptHandoffState,
   ProviderAuthState,
   ProviderInstallState,
+  ServerProvider,
 } from "@t3tools/contracts";
+
+/**
+ * The destination owns a running CLI as soon as reconnect succeeds. Its
+ * reply can arrive after the card has already closed. Explicit Cancel
+ * claims cleanup before aborting so the UI can report a failed request.
+ */
+export function trackRemoteSignIn(
+  signal: AbortSignal,
+  flowId: string,
+  cancelFlow: (flowId: string) => void,
+) {
+  let active = true;
+  const disarm = () => {
+    if (!active) return false;
+    active = false;
+    signal.removeEventListener("abort", cancel);
+    return true;
+  };
+  const cancel = () => {
+    if (disarm()) cancelFlow(flowId);
+  };
+  if (signal.aborted) {
+    cancel();
+    return null;
+  }
+  signal.addEventListener("abort", cancel, { once: true });
+  return { flowId, disarm, cancel };
+}
+
+// Older Ferrum servers support device authorization but cannot transfer a profile.
+export function profileTransferUnavailable(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "_tag" in error &&
+    error._tag === "ProviderSetupError" &&
+    "operation" in error &&
+    error.operation === "export" &&
+    "detail" in error &&
+    error.detail === "This provider does not support ChatGPT profile transfer."
+  );
+}
+
+export function supportsIsolatedCodexAccounts(provider: ServerProvider | undefined): boolean {
+  return provider?.driver === "codex" && provider.setup?.isolatedCodexHomes === true;
+}
+
+// A status probe alone may describe a pre-existing CLI login. Only accept the
+// new instance's own completed browser or device flow.
+export function newCodexAccountConnected(
+  provider: ServerProvider | undefined,
+  auth: ProviderAuthState | null,
+  flowId: string | null,
+): boolean {
+  return (
+    supportsIsolatedCodexAccounts(provider) &&
+    flowId !== null &&
+    auth?.flowId === flowId &&
+    auth.phase === "succeeded" &&
+    auth.instanceId === provider?.instanceId &&
+    provider.auth.status === "authenticated" &&
+    (provider.auth.type === "chatgpt" || provider.auth.subscriptionSharing === true)
+  );
+}
 
 export function readCodexSetupMode(config: unknown): "managed" | "existing" {
   return config !== null &&
@@ -48,6 +113,8 @@ export function settleAuthorizationPage(
   if (state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled")
     return null;
   if (state.phase !== "waiting") return undefined;
+  // The user needs the displayed code before visiting a device verification page.
+  if (state.interaction?.type === "deviceCode") return null;
   const url =
     state.interaction?.type === "browser" ? state.interaction.url : state.authorizationUrl;
   return url ?? undefined;

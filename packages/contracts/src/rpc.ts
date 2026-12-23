@@ -2511,6 +2511,8 @@ export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerCon
      * and skills. The client keeps the lists it holds and loads new ones with a cwd snapshot.
      */
     providerCatalogDigests: Schema.optional(Schema.Boolean),
+    /** Ask native servers to advertise isolated homes before creating a Codex account. */
+    isolatedCodexHomes: Schema.optional(Schema.Boolean),
     /** Send provider changes as `providerStatusDeltas`; older clients reject the event type. */
     providerStatusDeltas: Schema.optional(Schema.Boolean),
     /**

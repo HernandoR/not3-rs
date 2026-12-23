@@ -285,6 +285,8 @@ export const ServerProvider = Schema.Struct({
     Schema.Struct({
       canAuthenticate: Schema.Boolean,
       canInstall: Schema.Boolean,
+      // Older servers run additional Codex instances with the default CLI login.
+      isolatedCodexHomes: Schema.optionalKey(Schema.Boolean),
       documentationUrl: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(2_048))),
     }),
   ),
