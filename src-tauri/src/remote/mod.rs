@@ -5,10 +5,11 @@ pub mod artifacts;
 pub mod install;
 pub mod port_forwards;
 pub mod ssh;
-#[cfg(test)]
+// Both test harnesses use Unix permissions and shell scripts to fake remote hosts.
+#[cfg(all(test, unix))]
 mod tests;
 pub mod wsl;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod wsl_tests;
 
 use crate::utils::random_hex;
