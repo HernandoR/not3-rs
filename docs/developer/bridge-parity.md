@@ -116,8 +116,10 @@ the next pending step. The display clears when the ledger is current or startup 
 - **Reconnect and update** is available only when the launcher identified the active SSH route as
   `managed`. The client keeps that route ID on the prepared connection or compatibility failure.
   It closes the cached forward and runs the launcher again without requesting a pairing token.
-  External servers and unconfirmed owners get manual instructions for the hosting app or the
-  [standalone server](npm-release.md).
+  When a batch targets another version, the user must update this desktop first. An older
+  server that advertises a usable self-updater keeps its built-in update action. Otherwise
+  external servers and unconfirmed owners get instructions for the hosting app or the
+  [standalone server](npm-release.md), with the selected release in the `npx` command.
 - `disconnect_ssh_environment` closes the session and the port forward. The server keeps
   running on the host.
 

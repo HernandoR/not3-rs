@@ -22794,5 +22794,10 @@
     "Uppdatera ",
     ["brand"],
     "‑appen som startade servern, starta om servern och anslut igen. Om servern körs fristående stoppar du den, kör följande kommando på värden med de ursprungliga alternativen och ansluter igen."
+  ],
+  "98120017be052cde": [
+    "Uppdatera först den här skrivbordsappen till ",
+    ["version"],
+    ". När appen har startat om ansluter du igen för att uppdatera SSH-servern."
   ]
 }

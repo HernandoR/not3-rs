@@ -22995,5 +22995,10 @@
     "Aktualisiere die ",
     ["brand"],
     " App, die den Server gestartet hat. Starte den Server neu und verbinde dich erneut. Bei einem eigenständigen Server halte ihn an, führe diesen Befehl auf dem Host mit den bisherigen Optionen aus und verbinde dich erneut."
+  ],
+  "98120017be052cde": [
+    "Aktualisiere zuerst diese Desktop-App auf ",
+    ["version"],
+    ". Verbinde dich nach dem Neustart der App erneut, um den SSH-Server zu aktualisieren."
   ]
 }

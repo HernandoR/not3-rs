@@ -22948,5 +22948,10 @@
     "Actualiza la aplicación ",
     ["brand"],
     " que inició el servidor, reinícialo y vuelve a conectarte. Si es independiente, detén el servidor y ejecuta este comando en el equipo remoto con las opciones originales. Luego vuelve a conectarte."
+  ],
+  "98120017be052cde": [
+    "Actualiza primero esta aplicación de escritorio a la versión ",
+    ["version"],
+    ". Cuando se reinicie, vuelve a conectarte para actualizar el servidor SSH."
   ]
 }

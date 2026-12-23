@@ -2,6 +2,12 @@ import { connectionRoutes, type ConnectionCatalogEntry } from "@t3tools/client-r
 import type { DesktopBridge, DesktopSshEnvironmentTarget } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
+/** Older hosts may both require a protocol upgrade and support the built-in updater. */
+export function blockedServerUpdate(entry: ConnectionCatalogEntry) {
+  if (entry.serverUpdateRequired) return "self-update";
+  return entry.enabled && entry.serverUpgrade ? "guidance" : null;
+}
+
 export function managedUpdateTarget(
   entry: ConnectionCatalogEntry | undefined,
   connectionId: string | undefined,

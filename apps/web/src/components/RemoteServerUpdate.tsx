@@ -4,7 +4,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 import * as Option from "effect/Option";
-import { useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { managedUpdateTarget, reconnectManagedServer } from "./RemoteServerUpdate.logic";
@@ -18,7 +18,13 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
 
-export function RemoteServerUpdate({ environmentId }: { readonly environmentId: EnvironmentId }) {
+export function RemoteServerUpdate({
+  environmentId,
+  targetVersion = APP_VERSION,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly targetVersion?: string;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const environment = useEnvironment(environmentId);
@@ -41,14 +47,31 @@ export function RemoteServerUpdate({ environmentId }: { readonly environmentId: 
       : prepared?.managedSshConnectionId;
   const target = managedUpdateTarget(entry, connectionId);
   const bridge = window.desktopBridge;
-  if (denial !== undefined || !bridge || !target) {
+  if (denial !== undefined) {
+    return <span className="mt-1 block text-xs text-muted-foreground">{denial}</span>;
+  }
+  if (!bridge || !target) {
+    // The fleet version can come from a remote registry. Only display a single package version in a shell command.
+    if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(targetVersion)) {
+      return (
+        <span className="text-xs text-muted-foreground">
+          <T>Update the desktop app on that machine to update this server.</T>
+        </span>
+      );
+    }
     return (
       <span className="mt-1 block wrap-anywhere text-xs text-muted-foreground">
-        {denial ??
-          gt`Update the ${{ brand: BRAND_NAME }} app that started the server, then restart and reconnect. For a standalone server, stop it and run this on the host with the original options, then reconnect.`}
-        {denial === undefined ? (
-          <code className="mt-1 block">pnpm dlx @not3code/not3@{APP_VERSION}</code>
-        ) : null}
+        {gt`Update the ${{ brand: BRAND_NAME }} app that started the server, then restart and reconnect. For a standalone server, stop it and run this on the host with the original options, then reconnect.`}
+        <code className="mt-1 block">npx @not3code/not3@{targetVersion}</code>
+      </span>
+    );
+  }
+
+  // The SSH launcher can only install the Ferrum build pinned by the running desktop.
+  if (targetVersion !== APP_VERSION) {
+    return (
+      <span className="mt-1 block wrap-anywhere text-xs text-muted-foreground">
+        {gt`Update this desktop app to ${{ version: targetVersion }} first. After it restarts, reconnect to update the SSH server.`}
       </span>
     );
   }
