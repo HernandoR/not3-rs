@@ -70,9 +70,11 @@
 # - HernandoR/Ferrum#38: Codex and Antigravity CLI installation plus Antigravity non-personal auth.
 # - HernandoR/Ferrum#39: force Antigravity personal Google auth into profile-scoped file-token storage,
 #   avoiding conflicts with an existing unified Google session.
+# - HernandoR/Ferrum#40: automatic sidebar settlement, Codex and Claude prompt suggestions,
+#   GitHub agent credit removal, and typed unsupported ChatGPT transfer errors.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "a36b423676d0f093e865a2675eb85ef535c4cc27"
+commit = "e350ddcd800471fa1aacc73374ece748039178f4"
 contract = "0.1.15"
 database_migration = 133
 

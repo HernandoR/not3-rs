@@ -7,8 +7,8 @@ without that override restores the pinned sidecar.
 
 ## Native server settings under test
 
-These checks require the corresponding Ferrum changes beyond `a36b423`. They do not establish
-Workers support.
+These checks cover the native server changes in [Ferrum #40](https://github.com/HernandoR/Ferrum/pull/40).
+Workers support is tracked separately.
 
 - Enable prompt suggestions in Labs. After a completed Codex or Claude turn, the composer
   offers a suggestion only for that run. Codex uses `thread/sample` when available. Claude sends
