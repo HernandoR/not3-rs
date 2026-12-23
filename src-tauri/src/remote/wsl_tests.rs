@@ -220,6 +220,7 @@ fn the_backend_settings_outlive_the_app_and_take_only_distro_names() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn installs_and_starts_ferrum_in_the_default_distro_and_lists_it_until_turned_off() {
     let distros = Distros::new(LIST);
     let backend = distros.backend();
@@ -274,6 +275,7 @@ fn installs_and_starts_ferrum_in_the_default_distro_and_lists_it_until_turned_of
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn stopping_the_backend_stops_its_server() {
     let distros = Distros::new(LIST);
     let backend = distros.backend();

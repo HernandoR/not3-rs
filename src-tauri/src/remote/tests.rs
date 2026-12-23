@@ -234,6 +234,7 @@ impl Run {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn installs_and_launches_on_the_first_run_and_reuses_the_server_on_the_second() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -284,6 +285,7 @@ fn refuses_a_machine_other_than_linux_x86_64_or_aarch64_and_names_it() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_second_launch_waits_on_the_lock_then_reuses_the_server_the_first_started() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -304,6 +306,7 @@ fn a_second_launch_waits_on_the_lock_then_reuses_the_server_the_first_started() 
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn takes_over_a_lock_whose_owner_died() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -323,6 +326,7 @@ fn takes_over_a_lock_whose_owner_died() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn offers_a_server_it_did_not_start_for_adoption_and_leaves_it_running() {
     let home = Home::new();
     let other =
@@ -341,6 +345,7 @@ fn offers_a_server_it_did_not_start_for_adoption_and_leaves_it_running() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn reports_electrons_server_separately_and_stops_it_only_when_confirmed() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -368,6 +373,7 @@ fn reports_electrons_server_separately_and_stops_it_only_when_confirmed() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn restarts_its_own_server_with_a_new_token_when_no_session_is_stored() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -393,6 +399,7 @@ fn restarts_its_own_server_with_a_new_token_when_no_session_is_stored() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn cannot_pair_a_server_another_launcher_started_and_leaves_it_running() {
     let home = Home::new();
     home.stage_fake_ferrum(OTHER_LAUNCHER);
@@ -415,6 +422,7 @@ fn cannot_pair_a_server_another_launcher_started_and_leaves_it_running() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn backs_up_the_database_before_the_first_launch_only() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -462,6 +470,7 @@ fn backup_step(run: &Run) -> Option<String> {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -499,6 +508,7 @@ fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own(
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -531,6 +541,7 @@ fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_failed_backup_copy_leaves_no_file_under_the_final_name_and_no_partial() {
     let mut home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -562,6 +573,7 @@ fn a_failed_backup_copy_leaves_no_file_under_the_final_name_and_no_partial() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn waits_for_a_ferrum_that_is_still_migrating_instead_of_starting_a_second_one() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -602,6 +614,7 @@ fn waits_for_a_ferrum_that_is_still_migrating_instead_of_starting_a_second_one()
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn prunes_version_directories_no_process_runs_from() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -622,6 +635,7 @@ fn prunes_version_directories_no_process_runs_from() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn deletes_a_pushed_binary_whose_sha256_differs() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -794,6 +808,7 @@ impl Transport for LocalTransport<'_> {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn launch_pushes_the_binary_the_launcher_asks_for_and_returns_the_new_server() {
     let home = Home::new();
     let binary = home.dir.path().join("downloaded-ferrum");
@@ -837,6 +852,7 @@ fn launch_pushes_the_binary_the_launcher_asks_for_and_returns_the_new_server() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn launch_refuses_without_stopping_electrons_server_when_the_user_declines() {
     let home = Home::new();
     let electron =
@@ -1049,6 +1065,7 @@ fn a_database_folder_is_quoted_under_the_host_home_or_as_an_absolute_path() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_database_folder_is_created_passed_to_ferrum_and_restarts_a_server_started_with_another() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1087,6 +1104,7 @@ fn a_database_folder_is_created_passed_to_ferrum_and_restarts_a_server_started_w
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_database_still_in_userdata_waits_as_long_as_a_migration_while_ferrum_moves_it() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1119,6 +1137,7 @@ fn a_database_still_in_userdata_waits_as_long_as_a_migration_while_ferrum_moves_
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn the_backup_before_a_migration_copies_the_database_from_the_database_folder() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1145,6 +1164,7 @@ fn the_backup_before_a_migration_copies_the_database_from_the_database_folder() 
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn a_relative_database_folder_is_refused_on_the_host() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1426,6 +1446,7 @@ fn discovery_lists_config_aliases_and_known_hosts_no_alias_reaches() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn ignores_a_record_naming_a_live_process_that_is_not_ferrum() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
