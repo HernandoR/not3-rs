@@ -220,7 +220,9 @@ pub async fn ensure_ssh_environment(
     app: AppHandle,
     target: SshTarget,
     issue_pairing_token: bool,
+    claim_tunnel: bool,
 ) -> Result<SshBootstrap, String> {
+    let document = claim_tunnel.then(|| app.state::<SshEnvironments>().document());
     blocking(move || {
         let prompt = |request| prompt_user(&app, request);
         let trust_host_key = |request| ask_trust_host_key(&app, request);
@@ -229,6 +231,7 @@ pub async fn ensure_ssh_environment(
         let outcome = app.state::<SshEnvironments>().ensure_session(
             &target,
             issue_pairing_token,
+            document,
             &EnsureHooks {
                 prompt: &prompt,
                 trust_host_key: &trust_host_key,
@@ -249,6 +252,37 @@ pub async fn ensure_ssh_environment(
         outcome
             .map(|(bootstrap, _)| bootstrap)
             .map_err(|(error, _)| error)
+    })
+    .await
+}
+
+fn release_claim(app: &AppHandle, claim: &str) {
+    if let Some(disconnected) = app.state::<SshEnvironments>().release_claim(claim) {
+        app.state::<PortForwards>().stop_for_ssh(
+            &disconnected,
+            &crate::commands::preview::MainWebviewForwards(app),
+        );
+    }
+}
+
+pub(crate) fn on_reload(app: &AppHandle) {
+    let claims = app.state::<SshEnvironments>().reload_document();
+    if !claims.is_empty() {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            for claim in claims {
+                release_claim(&app, &claim);
+            }
+        });
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn release_ssh_tunnel_claim(app: AppHandle, claim: String) -> Result<(), String> {
+    blocking(move || {
+        release_claim(&app, &claim);
+        Ok(())
     })
     .await
 }

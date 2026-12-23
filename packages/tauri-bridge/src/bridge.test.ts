@@ -223,13 +223,26 @@ describe('createDesktopBridge', () => {
     }
 
     await bridge.ensureSshEnvironment(target)
-    await bridge.ensureSshEnvironment(target, { issuePairingToken: true })
+    await bridge.ensureSshEnvironment(target, {
+      issuePairingToken: true,
+      claimTunnel: true,
+    })
+    await bridge.releaseSshTunnelClaim('cancelled')
+    await bridge.setConnectionCatalog('{}', 'saved')
 
     // A target saved without a host-key policy goes to the shell as `strict`.
     const sent = { ...target, hostKeyPolicy: 'strict' }
     expect(calls).toEqual([
-      ['ensure_ssh_environment', { target: sent, issuePairingToken: false }],
-      ['ensure_ssh_environment', { target: sent, issuePairingToken: true }],
+      [
+        'ensure_ssh_environment',
+        { target: sent, issuePairingToken: false, claimTunnel: false },
+      ],
+      [
+        'ensure_ssh_environment',
+        { target: sent, issuePairingToken: true, claimTunnel: true },
+      ],
+      ['release_ssh_tunnel_claim', { claim: 'cancelled' }],
+      ['set_connection_catalog', { catalog: '{}', sshTunnelClaim: 'saved' }],
     ])
   })
 

@@ -134,6 +134,27 @@ pub async fn get_host_environment_id(
     Ok(environment.host_environment_id())
 }
 
+#[tauri::command]
+#[specta::specta]
+pub async fn get_database_migration_progress(
+    environment: State<'_, LocalEnvironment>,
+    snapshot: State<'_, SnapshotState>,
+) -> Result<Option<crate::home::MigrationProgress>, String> {
+    let pending = || {
+        snapshot.read(|s| match s.local_server {
+            SidecarState::Starting { migration_from, .. } => migration_from,
+            _ => None,
+        })
+    };
+    let Some(from) = pending() else {
+        return Ok(None);
+    };
+    let userdata = environment.userdata.clone();
+    let progress =
+        super::blocking(move || Ok(crate::home::migration_progress(&userdata, from))).await?;
+    Ok(progress.filter(|_| pending() == Some(from)))
+}
+
 impl LocalServer for Sidecar {
     fn stop(self: Box<Self>) {
         Sidecar::stop(*self);

@@ -1,5 +1,5 @@
 //! The server exposure group: the local Ferrum can be reached from the network (bound to private
-//! IPv4 addresses on a fixed port) and through Tailscale Serve. A change is saved in the shell's
+//! IPv4 addresses on a fixed port). A change is saved in the shell's
 //! `tauri-desktop-settings.json` and takes effect when the sidecar restarts with the matching
 //! flags. Pairing another device needs nothing here: the UI asks Ferrum for a pairing token over
 //! its owner bearer session.
@@ -23,7 +23,6 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
 pub const DESKTOP_SETTINGS_FILE: &str = "tauri-desktop-settings.json";
-const DEFAULT_TAILSCALE_SERVE_PORT: u16 = 443;
 /// `tailscale status` has been measured at up to 2.6 s on Windows.
 const TAILSCALE_STATUS_TIMEOUT: Duration = Duration::from_millis(3500);
 /// Bridges and VM adapters only reach this machine; a LAN address on another interface wins.
@@ -62,8 +61,6 @@ struct ExposureSettings {
     selected_private_hosts: Vec<Ipv4Addr>,
     /// The port an exposed server keeps, so the address other devices saved stays valid.
     port: Option<u16>,
-    tailscale_serve_enabled: bool,
-    tailscale_serve_port: u16,
     /// Whether the shell runs its own server; off stays off across launches.
     local_environment_enabled: bool,
 }
@@ -74,8 +71,6 @@ impl Default for ExposureSettings {
             server_exposure_mode: ExposureMode::LocalOnly,
             selected_private_hosts: Vec::new(),
             port: None,
-            tailscale_serve_enabled: false,
-            tailscale_serve_port: DEFAULT_TAILSCALE_SERVE_PORT,
             local_environment_enabled: true,
         }
     }
@@ -87,7 +82,6 @@ pub struct SidecarExposure {
     selected_private_hosts: Vec<Ipv4Addr>,
     pub exposed: bool,
     pub port: Option<u16>,
-    pub tailscale_serve_port: Option<u16>,
 }
 
 impl SidecarExposure {
@@ -97,9 +91,6 @@ impl SidecarExposure {
             exposed,
             selected_private_hosts: settings.selected_private_hosts.clone(),
             port: settings.port.filter(|_| exposed),
-            tailscale_serve_port: settings
-                .tailscale_serve_enabled
-                .then_some(settings.tailscale_serve_port),
         }
     }
 }
@@ -110,8 +101,6 @@ pub struct ServerExposureState {
     pub mode: ExposureMode,
     pub endpoint_url: Option<String>,
     pub advertised_host: Option<String>,
-    pub tailscale_serve_enabled: bool,
-    pub tailscale_serve_port: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -243,8 +232,6 @@ pub enum Reachability {
 #[serde(rename_all = "kebab-case")]
 pub enum HostedHttpsCompatibility {
     MixedContentBlocked,
-    RequiresConfiguration,
-    Unknown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
@@ -271,8 +258,6 @@ pub enum EndpointSource {
 #[serde(rename_all = "kebab-case")]
 pub enum EndpointStatus {
     Available,
-    Unavailable,
-    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Type)]
@@ -361,51 +346,11 @@ impl EndpointBuilder {
             description: description.to_string(),
         }
     }
-
-    /// The MagicDNS name over HTTPS. Whether Serve answers on it is not probed.
-    fn magic_dns(dns_name: &str, serve_port: u16, serve_enabled: bool) -> AdvertisedEndpoint {
-        let authority = if serve_port == DEFAULT_TAILSCALE_SERVE_PORT {
-            dns_name.to_string()
-        } else {
-            format!("{dns_name}:{serve_port}")
-        };
-        let http_base_url = format!("https://{authority}/");
-        let (status, hosted_https_app, description) = if serve_enabled {
-            (
-                EndpointStatus::Unknown,
-                HostedHttpsCompatibility::Unknown,
-                "HTTPS endpoint served by Tailscale Serve.",
-            )
-        } else {
-            (
-                EndpointStatus::Unavailable,
-                HostedHttpsCompatibility::RequiresConfiguration,
-                "MagicDNS hostname. Configure Tailscale Serve for HTTPS access.",
-            )
-        };
-        AdvertisedEndpoint {
-            id: format!("tailscale-magicdns:{http_base_url}"),
-            label: "Tailscale HTTPS".to_string(),
-            provider: Self::tailscale(),
-            ws_base_url: format!("wss://{authority}/"),
-            http_base_url,
-            reachability: Reachability::PrivateNetwork,
-            compatibility: EndpointCompatibility {
-                hosted_https_app,
-                desktop_app: DesktopCompatibility::Compatible,
-            },
-            source: EndpointSource::DesktopAddon,
-            status,
-            is_default: false,
-            description: description.to_string(),
-        }
-    }
 }
 
 /// What `tailscale status --json` says about this machine.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TailscaleStatus {
-    pub dns_name: Option<String>,
     pub ipv4: Vec<Ipv4Addr>,
 }
 
@@ -467,11 +412,6 @@ impl Tailscale {
 fn parse_tailscale_status(output: &[u8]) -> Option<TailscaleStatus> {
     let status: serde_json::Value = serde_json::from_slice(output).ok()?;
     let own = status.get("Self")?;
-    let dns_name = own
-        .get("DNSName")
-        .and_then(serde_json::Value::as_str)
-        .map(|name| name.trim_end_matches('.').to_string())
-        .filter(|name| !name.is_empty());
     let ipv4 = own
         .get("TailscaleIPs")
         .and_then(serde_json::Value::as_array)
@@ -480,7 +420,7 @@ fn parse_tailscale_status(output: &[u8]) -> Option<TailscaleStatus> {
         .filter_map(|address| address.as_str()?.parse::<Ipv4Addr>().ok())
         .filter(|address| is_tailscale_ipv4(*address))
         .collect();
-    Some(TailscaleStatus { dns_name, ipv4 })
+    Some(TailscaleStatus { ipv4 })
 }
 
 /// The `PATH` a terminal sees, where `tailscale` is usually installed; a GUI launch on macOS
@@ -616,7 +556,6 @@ impl ServerExposure {
         if let Some(port) = exposure.port {
             config.preferred_port = port;
         }
-        config.tailscale_serve_port = exposure.tailscale_serve_port;
         let hosts = self.hosts.clone();
         if !exposure.exposed {
             hosts.lock().expect("private hosts lock").clear();
@@ -665,8 +604,6 @@ impl ServerExposure {
             mode: settings.server_exposure_mode,
             endpoint_url,
             advertised_host,
-            tailscale_serve_enabled: settings.tailscale_serve_enabled,
-            tailscale_serve_port: settings.tailscale_serve_port,
         }
     }
 
@@ -723,36 +660,7 @@ impl ServerExposure {
         Ok(self.state(port))
     }
 
-    /// Turning Serve on without the `tailscale` command changes nothing.
-    pub fn set_tailscale_serve(
-        &self,
-        enabled: bool,
-        port: Option<u16>,
-        tailscale_installed: bool,
-        restart: impl FnOnce(SidecarExposure),
-    ) -> Result<(), String> {
-        if enabled && !tailscale_installed {
-            return Ok(());
-        }
-        self.change(
-            |settings| {
-                settings.tailscale_serve_enabled = enabled;
-                if let Some(port) = port {
-                    settings.tailscale_serve_port = port;
-                }
-                Ok(())
-            },
-            restart,
-        )
-    }
-
-    /// Loopback always; selected private addresses while exposed; the
-    /// MagicDNS name while exposed or served.
-    pub fn advertised_endpoints(
-        &self,
-        port: u16,
-        tailscale: Option<&TailscaleStatus>,
-    ) -> Vec<AdvertisedEndpoint> {
+    pub fn advertised_endpoints(&self, port: u16) -> Vec<AdvertisedEndpoint> {
         let settings = self.lock().clone();
         let exposed = settings.server_exposure_mode == ExposureMode::NetworkAccessible;
         let builder = EndpointBuilder { port };
@@ -784,22 +692,7 @@ impl ServerExposure {
                 endpoints.push(endpoint);
             }
         }
-        let dns_name = tailscale.and_then(|status| status.dns_name.as_deref());
-        if let Some(dns_name) = dns_name.filter(|_| exposed || settings.tailscale_serve_enabled) {
-            endpoints.push(EndpointBuilder::magic_dns(
-                dns_name,
-                settings.tailscale_serve_port,
-                settings.tailscale_serve_enabled,
-            ));
-        }
         endpoints
-    }
-
-    /// Whether the endpoints need `tailscale status`, which can prompt for access on macOS.
-    fn needs_tailscale(&self) -> bool {
-        let settings = self.lock();
-        settings.server_exposure_mode == ExposureMode::NetworkAccessible
-            || settings.tailscale_serve_enabled
     }
 }
 
@@ -879,23 +772,6 @@ pub async fn set_private_network_hosts(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn set_tailscale_serve_enabled(
-    app: AppHandle,
-    enabled: bool,
-    port: Option<u16>,
-) -> Result<ServerExposureState, String> {
-    blocking(move || {
-        let app = &app;
-        let installed = Tailscale::locate(search_path()).is_some();
-        let exposure = app.state::<ServerExposure>();
-        exposure.set_tailscale_serve(enabled, port, installed, |_| restart_local_server(app))?;
-        Ok(exposure.state(local_port(app)))
-    })
-    .await
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn get_advertised_endpoints(app: AppHandle) -> Result<Vec<AdvertisedEndpoint>, String> {
     blocking(move || {
         let app = &app;
@@ -903,11 +779,7 @@ pub async fn get_advertised_endpoints(app: AppHandle) -> Result<Vec<AdvertisedEn
         let Some(port) = local_port(app) else {
             return Ok(Vec::new());
         };
-        let tailscale = exposure
-            .needs_tailscale()
-            .then(|| Tailscale::locate(search_path())?.status())
-            .flatten();
-        Ok(exposure.advertised_endpoints(port, tailscale.as_ref()))
+        Ok(exposure.advertised_endpoints(port))
     })
     .await
 }

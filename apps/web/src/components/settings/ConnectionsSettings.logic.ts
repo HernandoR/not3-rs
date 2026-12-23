@@ -21,7 +21,6 @@ import {
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
   type DesktopBridge,
-  type DesktopServerExposureState,
   type DesktopSshEnvironmentTarget,
   type DesktopUpdateState,
   type DesktopWslState,
@@ -64,33 +63,6 @@ type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistr
 /** Never offer loopback URLs as QR targets; scanning devices would connect to themselves. */
 export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
-}
-
-/** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
- * means unchecked. */
-export function missingTailscaleEndpointDescription(
-  state: Pick<DesktopServerExposureState, "mode" | "tailscaleServeEnabled"> | null,
-  resolve: MessageResolver = m,
-): string {
-  return state && state.mode !== "network-accessible" && !state.tailscaleServeEnabled
-    ? resolve(msg("Turn on Network access to detect Tailscale."))
-    : resolve(msg("Start Tailscale to set up HTTPS access through MagicDNS."));
-}
-
-export function resolveTailscaleServeBaseUrl(
-  endpoint: Pick<AdvertisedEndpoint, "httpBaseUrl"> | null,
-  port: number,
-  isPortValid: boolean,
-): string | null {
-  if (!endpoint) return null;
-  if (!isPortValid) return endpoint.httpBaseUrl;
-  try {
-    const url = new URL(endpoint.httpBaseUrl);
-    url.port = String(port);
-    return url.toString().replace(/\/$/u, "");
-  } catch {
-    return endpoint.httpBaseUrl;
-  }
 }
 
 export function isWslSettingsRowVisible(input: {
@@ -415,17 +387,12 @@ export async function applyDesktopNetworkAccess(
   await bridge.setServerExposureMode(enable ? "network-accessible" : "local-only");
 }
 
-/** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;
   readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
 }): boolean {
   if (input.authPolicy === "remote-reachable") return true;
   return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
-}
-
-export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {
-  return endpoint.id.startsWith("tailscale-magicdns:");
 }
 
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
@@ -441,10 +408,6 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   if (endpoint.id.startsWith("vpn-ip:")) {
     return endpoint.id;
   }
-  if (isTailscaleHttpsEndpoint(endpoint)) {
-    return "tailscale:magicdns:https";
-  }
-
   let scheme = "unknown";
   try {
     scheme = new URL(endpoint.httpBaseUrl).protocol.replace(/:$/u, "");

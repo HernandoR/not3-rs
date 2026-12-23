@@ -1573,6 +1573,12 @@ s.bind(("127.0.0.1", int(sys.argv[1])))
 s.listen(8)
 while True:
     c, _ = s.accept()
+    try:
+        c.settimeout(1)
+        if c.recv(256):
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+    except OSError:
+        pass
     c.close()
 ' "$local_port" </dev/null >/dev/null 2>&1 &
   echo "$!" >>"$dir/bg.pids"
@@ -2309,6 +2315,7 @@ fn prunes_exited_forwards_and_cleans_up_on_drop() {
         .ensure_session(
             &target(),
             true,
+            None,
             &super::EnsureHooks {
                 prompt: &|_| None,
                 trust_host_key: &never_trusts,
@@ -2403,6 +2410,7 @@ fn standalone_forward_setup_cancels_when_its_session_is_replaced() {
             .ensure_session(
                 &target(),
                 true,
+                None,
                 &super::EnsureHooks {
                     prompt: &|_| None,
                     trust_host_key: &never_trusts,
@@ -2510,4 +2518,83 @@ fn standalone_forward_waits_for_its_own_ssh_bind_and_falls_back_when_taken() {
         }),
         "{log}"
     );
+}
+
+fn claim_tunnel(
+    harness: &PortForwardHarness,
+    document: u64,
+) -> Result<super::SshBootstrap, String> {
+    let (bootstrap, _) = harness
+        .environments
+        .ensure_session(
+            &target(),
+            true,
+            Some(document),
+            &super::EnsureHooks {
+                prompt: &|_| None,
+                trust_host_key: &never_trusts,
+                confirm_stop_electron: &|_| false,
+                download: &|_, _| Err("unused".to_string()),
+                backup_taken: &|_, _| {},
+            },
+        )
+        .map_err(|(error, _)| error)?;
+    Ok(bootstrap)
+}
+
+fn wait_for_ssh_bootstrap(url: &str) {
+    let port = tauri::Url::parse(url).unwrap().port().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !ssh::forward_answers(port, Duration::from_millis(500)) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn provisional_ssh_last_release_closes_only_an_unretained_session() {
+    let harness = PortForwardHarness::new();
+    let env = &harness.environments;
+    let first = claim_tunnel(&harness, env.document()).unwrap();
+    let first_claim = first.tunnel_claim.unwrap();
+    wait_for_ssh_bootstrap(&first.http_base_url);
+    let second = claim_tunnel(&harness, env.document()).unwrap();
+    assert_eq!(first.http_base_url, second.http_base_url);
+    let second_claim = second.tunnel_claim.unwrap();
+    assert_ne!(first_claim, second_claim);
+    assert!(env.release_claim(&first_claim).is_none());
+    assert!(env.release_claim(&first_claim).is_none());
+    assert!(env
+        .retain_claim(&second_claim, || Err("catalog write failed".into()))
+        .is_err());
+    let dropped = env
+        .release_claim(&second_claim)
+        .expect("last claim closes tunnel");
+    assert!(!dropped.is_active());
+    assert!(env.disconnect_session(&target()).unwrap().is_none());
+}
+
+#[test]
+fn provisional_ssh_reload_invalidates_old_claims_but_keeps_saved_sessions() {
+    let harness = PortForwardHarness::new();
+    let env = &harness.environments;
+    let document = env.document();
+    let claim = claim_tunnel(&harness, document)
+        .unwrap()
+        .tunnel_claim
+        .unwrap();
+    assert_eq!(env.reload_document(), [claim.clone()]);
+    assert!(env.release_claim(&claim).is_some());
+    assert!(claim_tunnel(&harness, document).is_err());
+    let saved_bootstrap = claim_tunnel(&harness, env.document()).unwrap();
+    let saved = saved_bootstrap.tunnel_claim.unwrap();
+    env.retain_claim(&saved, || Ok(())).unwrap();
+    wait_for_ssh_bootstrap(&saved_bootstrap.http_base_url);
+    let shared = claim_tunnel(&harness, env.document()).unwrap();
+    assert_eq!(saved_bootstrap.http_base_url, shared.http_base_url);
+    assert!(env.release_claim(&shared.tunnel_claim.unwrap()).is_none());
+    assert!(env.release_claim(&claim).is_none());
+    assert!(env.release_claim(&saved).is_none());
+    assert!(env.reload_document().is_empty());
+    assert!(env.disconnect_session(&target()).unwrap().is_some());
 }

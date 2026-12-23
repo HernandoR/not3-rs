@@ -15435,8 +15435,6 @@
   "cd904b1454c70227": "This client can change who can issue pairing credentials.",
   "83415d81aad5dbb9": "Creating…",
   "d15bc134303f23f2": "Default",
-  "814f90c6276141ed": "Setup",
-  "deac3ea8d60804a3": "Disable",
   "568aae4a722512f5": "Granted scopes",
   "95e792b0c8b0121a": "Create a new link to share from this client.",
   "c70997735272aa6c": "Copy the token and pair from another client using this backend's reachable host.",
@@ -15985,8 +15983,6 @@
   "23f769dd2971059d": "Retry now",
   "0d67a123a8dd869d": "Copy diagnostics",
   "6d8afa770f773281": "Add direct route",
-  "cc02b788b6488cf4": "Turn on Network access to detect Tailscale.",
-  "0c2a66276421595f": "Start Tailscale to set up HTTPS access through MagicDNS.",
   "7435b85fbb6eabfe": ["Downloading update ", ["version"]],
   "ebe3d7c09c1fc470": ["Update ", ["version"], " downloaded"],
   "44493efcb69fb407": ["Update ", ["version"], " available"],
@@ -16023,10 +16019,6 @@
   "318e47cb88f2b022": "Clients on this machine",
   "b09a0f4fc8e2dfd5": "Failed to update network exposure.",
   "423906ca882e2e7a": "Could not update network access",
-  "b676c03278242d7b": "Failed to configure Tailscale HTTPS.",
-  "4a429c57c9be8024": "Could not set up Tailscale HTTPS",
-  "40c0719e5564bdfa": "Failed to disable Tailscale HTTPS.",
-  "79cca4d998390db3": "Could not disable Tailscale HTTPS",
   "013949ad896e32ac": "Failed to revoke pairing link.",
   "dff23614ef9faa84": "Could not revoke pairing link",
   "c0141018210d6de2": "Failed to revoke client access.",
@@ -16068,8 +16060,6 @@
   "d239ed7c6e542da6": "WSL only",
   "237ed4d9438837f8": ["Run only the WSL backend. ", ["brand"], " restarts when this changes."],
   "ba3bf51fa2a6ae22": "Run WSL only",
-  "6a8d63ab52d247dd": "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.",
-  "98d6a6eacdf5ff2b": "Enable Tailscale HTTPS",
   "8eb707d9834e4ba3": ["Reachable at ", ["url"]],
   "c95fffac0a300123": "Listen addresses",
   "89b502d834d0be7a": "No private network addresses available.",
@@ -16099,8 +16089,8 @@
     ["brand"],
     " will restart."
   ],
-  "dbf9ccc4163476a2": [
-    "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ",
+  "afae5b92f415f801": [
+    "Devices connected over your local network will disconnect. ",
     ["brand"],
     " will restart."
   ],
@@ -16139,8 +16129,6 @@
   "81c78109f4ae0e38": "Switch to Windows",
   "4e69251212dcfc96": "Disable WSL",
   "1669b1e51692bd59": "Switch distro",
-  "1164eadb66b5d232": "Pending MagicDNS endpoint",
-  "4a28b56ab348075e": "Enable",
   "20c4328b8a2ecc7e": "No environment selected",
   "732f68fd72e6c3ad": "Connect an environment to view its settings and access.",
   "e07af20313f28479": "This app",
@@ -16162,26 +16150,7 @@
   "a7f525695195f5b3": "Rename…",
   "5efa21c55ba2ac54": "This connection can create access links but cannot view authorized clients.",
   "40335d08877bc746": "Applying…",
-  "84fc63fcbcce915e": "Disable Tailscale HTTPS?",
-  "10baee2f0ac427e3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " will restart the local backend without Tailscale Serve."
-  ],
   "336b538d6e55ed78": "Restarting…",
-  "cd7ad8d91a063d09": "Set up Tailscale HTTPS?",
-  "c9292292a93a3f96": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend."
-  ],
-  "2a0148ea9068a814": "HTTPS port",
-  "7f4f2ba57d3d1c76": "Enter a port from 1 to 65535.",
-  "82af9c66caf2f40c": "HTTPS endpoint",
   "3f48a92617b7e6ce": "Pinned",
   "f505b62311ba6476": "Other environments",
   "7925ae502ce5cf55": "value",
@@ -21039,7 +21008,8 @@
   "5c848638dd4603b3": "turn off on disable enable local server agents remote only restart",
   "58a065da212cdd50": "Network access",
   "9664d6196205ab00": "expose backend remote pairing local machine interfaces host restart",
-  "e40a92cba662a890": "serve magicdns endpoint remote secure network",
+  "cbd886a9eb4918dc": "MCP URL",
+  "aa9f3186be8b16ef": "local agent server address copy",
   "da569a02e37e8e7a": "windows subsystem linux distro second server projects stop windows backend restart wsl only",
   "918229b38ab2c831": "Preview tunnel",
   "f3ad6fb1c4a347e5": "localhost loopback port forwarding open on this device browser tabs stream security",

@@ -386,7 +386,8 @@ export function createDesktopBridge({
     getPathForFile: file => dropped.pathFor(file),
 
     // window
-    getDatabaseMigrationProgress: () => Promise.resolve(null),
+    getDatabaseMigrationProgress: () =>
+      unwrap(commands.getDatabaseMigrationProgress()),
     getLocalEnvironmentBearerToken: () =>
       unwrap(commands.getLocalEnvironmentBearerToken()),
     // Chromium's separate audio process does not exist in the system webview.
@@ -447,8 +448,8 @@ export function createDesktopBridge({
 
     // connectionCatalog
     getConnectionCatalog: () => unwrap(commands.getConnectionCatalog()),
-    setConnectionCatalog: catalog =>
-      unwrap(commands.setConnectionCatalog(catalog)),
+    setConnectionCatalog: (catalog, claim) =>
+      unwrap(commands.setConnectionCatalog(catalog, claim ?? null)),
 
     // sshEnvironment
     discoverSshHosts: async () =>
@@ -461,11 +462,11 @@ export function createDesktopBridge({
       (await unwrap(
         commands.ensureSshEnvironment(
           sshTarget(target),
-          options?.issuePairingToken === true
+          options?.issuePairingToken === true,
+          options?.claimTunnel === true
         )
       )) as DesktopSshEnvironmentBootstrap,
-    // The shell returns no tunnel claim, so there is never one to release.
-    releaseSshTunnelClaim: nothing,
+    releaseSshTunnelClaim: claim => done(commands.releaseSshTunnelClaim(claim)),
     disconnectSshEnvironment: target =>
       done(commands.disconnectSshEnvironment(sshTarget(target))),
     fetchSshEnvironmentDescriptor: async httpBaseUrl =>
@@ -501,8 +502,6 @@ export function createDesktopBridge({
     getPrivateNetworkHosts: () => unwrap(commands.getPrivateNetworkHosts()),
     setPrivateNetworkHosts: hosts =>
       unwrap(commands.setPrivateNetworkHosts(hosts)),
-    setTailscaleServeEnabled: ({ enabled, port }) =>
-      unwrap(commands.setTailscaleServeEnabled(enabled, port ?? null)),
     getAdvertisedEndpoints: () => unwrap(commands.getAdvertisedEndpoints()),
 
     // wsl

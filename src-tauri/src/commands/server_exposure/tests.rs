@@ -101,7 +101,7 @@ fn a_legacy_exposed_server_waits_for_explicit_selection_and_only_restarts_on_cha
     assert!(select_while_local(&exposure, &available, &[])
         .selected
         .is_empty());
-    assert_eq!(exposure.advertised_endpoints(41234, None).len(), 1);
+    assert_eq!(exposure.advertised_endpoints(41234).len(), 1);
 }
 
 #[test]
@@ -158,7 +158,6 @@ fn a_saved_tailnet_address_must_still_be_verified_on_each_launch() {
                     status
                         .swap(false, std::sync::atomic::Ordering::Relaxed)
                         .then(|| TailscaleStatus {
-                            dns_name: None,
                             ipv4: vec![address],
                         })
                 },
@@ -168,7 +167,7 @@ fn a_saved_tailnet_address_must_still_be_verified_on_each_launch() {
     let resolve = config.private_hosts.unwrap();
     assert_eq!(resolve(), [available[1], address]);
     assert_eq!(resolve(), [available[1]]);
-    assert_eq!(exposure.advertised_endpoints(3773, None).len(), 2);
+    assert_eq!(exposure.advertised_endpoints(3773).len(), 2);
 }
 
 #[test]
@@ -239,7 +238,6 @@ fn advertises_only_the_private_hosts_sent_to_ferrum() {
     ]);
     let available = private_hosts(&interfaces, || {
         Some(TailscaleStatus {
-            dns_name: None,
             ipv4: vec![Ipv4Addr::new(100, 64, 0, 3)],
         })
     });
@@ -262,7 +260,6 @@ fn advertises_only_the_private_hosts_sent_to_ferrum() {
                 move || interfaces.clone(),
                 || {
                     Some(TailscaleStatus {
-                        dns_name: None,
                         ipv4: vec![
                             Ipv4Addr::new(100, 64, 0, 2),
                             Ipv4Addr::new(100, 64, 0, 3),
@@ -285,7 +282,7 @@ fn advertises_only_the_private_hosts_sent_to_ferrum() {
         ])
     );
     // A later status lookup must not add or remove direct listeners.
-    let endpoints = exposure.advertised_endpoints(3773, None);
+    let endpoints = exposure.advertised_endpoints(3773);
     assert_eq!(endpoints.len(), hosts.len() + 1);
     assert_eq!(endpoints[0].reachability, Reachability::Loopback);
     for (host, endpoint) in hosts.iter().zip(&endpoints[1..]) {
@@ -310,7 +307,7 @@ fn advertises_only_the_private_hosts_sent_to_ferrum() {
         })
         .unwrap();
     assert!(config.private_hosts.is_none());
-    assert_eq!(exposure.advertised_endpoints(3773, None).len(), 1);
+    assert_eq!(exposure.advertised_endpoints(3773).len(), 1);
     assert_eq!(exposure.state(Some(3773)).advertised_host, None);
 }
 
@@ -336,25 +333,19 @@ fn a_public_only_network_keeps_loopback_and_the_pinned_port() {
     assert_eq!(config.preferred_port, 41234);
     assert!(config.private_hosts.unwrap()().is_empty());
     assert!(state.endpoint_url.is_none());
-    assert_eq!(exposure.advertised_endpoints(41234, None).len(), 1);
+    assert_eq!(exposure.advertised_endpoints(41234).len(), 1);
 }
 
 #[test]
-fn tailscale_serve_without_a_tailscale_binary_is_unavailable_not_an_error() {
+fn legacy_serve_settings_do_not_advertise_or_configure_routes() {
     let userdata = tempfile::tempdir().unwrap();
-    let empty_path = tempfile::tempdir().unwrap();
+    std::fs::write(userdata.path().join(DESKTOP_SETTINGS_FILE),r#"{"tailscaleServeEnabled":true,"tailscaleServePort":8443,"localEnvironmentEnabled":false}"#).unwrap();
     let exposure = ServerExposure::open(userdata.path());
-    let tailscale = Tailscale::locate(Some(empty_path.path().as_os_str().to_os_string()));
-    assert!(tailscale.is_none());
-
-    exposure
-        .set_tailscale_serve(true, Some(8443), tailscale.is_some(), |_| {
-            panic!("nothing to restart for")
-        })
-        .expect("an unavailable state, not an error");
-
-    assert!(!exposure.state(None).tailscale_serve_enabled);
-    assert_eq!(exposure.sidecar().tailscale_serve_port, None);
+    assert!(!exposure.local_environment_enabled());
+    assert_eq!(exposure.advertised_endpoints(3773).len(), 1);
+    let state = serde_json::to_value(exposure.state(None)).unwrap();
+    assert!(state.get("tailscaleServeEnabled").is_none());
+    assert!(state.get("tailscaleServePort").is_none());
 }
 
 #[test]

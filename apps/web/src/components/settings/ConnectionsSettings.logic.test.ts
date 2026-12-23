@@ -101,8 +101,6 @@ describe("applyDesktopNetworkAccess", () => {
           mode,
           endpointUrl: null,
           advertisedHost: null,
-          tailscaleServeEnabled: false,
-          tailscaleServePort: 443,
         };
       },
     };

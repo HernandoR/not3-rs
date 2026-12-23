@@ -55,6 +55,8 @@ pub struct SshBootstrap {
     pub http_base_url: String,
     pub ws_base_url: String,
     pub pairing_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tunnel_claim: Option<String>,
     pub remote_port: u16,
     pub remote_server_kind: String,
 }
@@ -69,7 +71,17 @@ pub struct EnsureHooks<'a> {
     pub backup_taken: &'a dyn Fn(&str, &str),
 }
 
+/// Only the main document can claim a tunnel. A reload invalidates even
+/// outstanding ensure calls that have not yet finished opening a session.
+#[derive(Default)]
+struct TunnelClaims {
+    document: u64,
+    hosts: HashMap<String, String>,
+}
+
 struct Connected {
+    retained: bool,
+    started: std::time::SystemTime,
     session: Session,
     bootstrap: SshBootstrap,
     /// The loopback port here that forwards to the server.
@@ -91,6 +103,7 @@ pub struct SshEnvironments {
     artifacts: Artifacts,
     connections: Mutex<HashMap<String, Arc<Mutex<Option<Connected>>>>>,
     environment_keys: Mutex<HashMap<String, String>>,
+    claims: Mutex<TunnelClaims>,
 }
 
 impl SshEnvironments {
@@ -101,6 +114,7 @@ impl SshEnvironments {
             artifacts,
             connections: Mutex::new(HashMap::new()),
             environment_keys: Mutex::new(HashMap::new()),
+            claims: Mutex::default(),
         }
     }
 
@@ -141,6 +155,11 @@ impl SshEnvironments {
     }
 
     fn clear_environment_keys_for(&self, ssh_key: &str) {
+        self.claims
+            .lock()
+            .expect("ssh claims lock")
+            .hosts
+            .retain(|_, key| key != ssh_key);
         self.environment_keys
             .lock()
             .expect("ssh environment keys lock")
@@ -156,6 +175,88 @@ impl SshEnvironments {
         keys.insert(environment_id.to_string(), ssh_key.to_string());
     }
 
+    pub(crate) fn document(&self) -> u64 {
+        self.claims.lock().expect("ssh claims lock").document
+    }
+
+    pub(crate) fn reload_document(&self) -> Vec<String> {
+        let mut claims = self.claims.lock().expect("ssh claims lock");
+        claims.document += 1;
+        claims.hosts.keys().cloned().collect()
+    }
+
+    // Always take the session lock before the claims lock. Never hold the claims
+    // lock while waiting for a sign-in, writing credentials or dropping a session.
+    fn claim_host(&self, claim: &str) -> Option<String> {
+        self.claims
+            .lock()
+            .expect("ssh claims lock")
+            .hosts
+            .get(claim)
+            .cloned()
+    }
+
+    /// Once a catalog write begins it decides ownership, even if the page reloads.
+    pub(crate) fn retain_claim(
+        &self,
+        claim: &str,
+        save: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let expired = || "SSH connection expired. Please connect again.".to_string();
+        let key = self.claim_host(claim).ok_or_else(expired)?;
+        let slot = self.slot(&key);
+        let mut connected = slot.lock().expect("ssh connection lock");
+        let active = connected.as_mut().ok_or_else(expired)?;
+        if self.claim_host(claim).is_none() {
+            return Err(expired());
+        }
+        save()?;
+        active.retained = true;
+        self.claims
+            .lock()
+            .expect("ssh claims lock")
+            .hosts
+            .remove(claim);
+        Ok(())
+    }
+
+    pub(crate) fn release_claim(&self, claim: &str) -> Option<SessionLifetime> {
+        let key = self.claim_host(claim)?;
+        let slot = self.slot(&key);
+        let mut connected = slot.lock().expect("ssh connection lock");
+        let mut claims = self.claims.lock().expect("ssh claims lock");
+        claims.hosts.remove(claim)?;
+        if connected.as_ref()?.retained || claims.hosts.values().any(|host| host == &key) {
+            return None;
+        }
+        drop(claims);
+        self.clear_environment_keys_for(&key);
+        Some(connected.take()?.session.lifetime().clone())
+    }
+
+    fn bootstrap_for(
+        &self,
+        connected: &mut Connected,
+        key: &str,
+        target: &SshTarget,
+        document: Option<u64>,
+    ) -> Result<SshBootstrap, String> {
+        let mut answer = connected.bootstrap.clone();
+        answer.target = target_for_ui(&answer.target, target);
+        if let Some(document) = document {
+            let mut claims = self.claims.lock().expect("ssh claims lock");
+            if claims.document != document {
+                return Err("SSH connection cancelled by reload.".into());
+            }
+            let claim = random_hex(16);
+            claims.hosts.insert(claim.clone(), key.to_string());
+            answer.tunnel_claim = Some(claim);
+        } else {
+            connected.retained = true;
+        }
+        Ok(answer)
+    }
+
     /// Installs or reuses the pinned Ferrum on the host and forwards a local port to it. With
     /// `issue_pairing`, the UI holds no session, so the server must accept a fresh token.
     #[cfg(test)]
@@ -165,7 +266,7 @@ impl SshEnvironments {
         issue_pairing: bool,
         hooks: &EnsureHooks<'_>,
     ) -> Result<SshBootstrap, String> {
-        self.ensure_session(target, issue_pairing, hooks)
+        self.ensure_session(target, issue_pairing, None, hooks)
             .map(|(bootstrap, _)| bootstrap)
             .map_err(|(error, _)| error)
     }
@@ -177,6 +278,7 @@ impl SshEnvironments {
         &self,
         target: &SshTarget,
         issue_pairing: bool,
+        document: Option<u64>,
         hooks: &EnsureHooks<'_>,
     ) -> Result<(SshBootstrap, Option<SessionLifetime>), (String, Option<SessionLifetime>)> {
         let database_dir =
@@ -186,18 +288,32 @@ impl SshEnvironments {
         let key = resolved.key();
         let slot = self.slot(&key);
         let mut connected = slot.lock().expect("ssh connection lock");
+        if document.is_some_and(|id| id != self.document()) {
+            return Err(("SSH connection cancelled by reload.".into(), None));
+        }
         if let Some(existing) = connected.as_mut() {
-            // A new database folder takes a launcher run: it restarts the server with it.
-            if !issue_pairing && existing.session.is_open() && existing.database_dir == database_dir
+            // Concurrent onboarding attempts can use the same bootstrap credential.
+            // A new database folder or an explicit reprovision still runs the launcher.
+            // Ferrum accepts its bootstrap credential for one day. Leave a
+            // margin and never use a stale credential after a clock change.
+            let share = document.is_some()
+                && existing.bootstrap.pairing_token.is_some()
+                && existing
+                    .started
+                    .elapsed()
+                    .is_ok_and(|age| age < Duration::from_secs(23 * 3600));
+            if (!issue_pairing || share)
+                && existing.session.is_open()
+                && existing.database_dir == database_dir
             {
                 if ssh::forward_answers(existing.local_port, FORWARD_CHECK_LIMIT) {
-                    return Ok((
-                        SshBootstrap {
-                            target: target_for_ui(&existing.bootstrap.target, target),
-                            ..existing.bootstrap.clone()
-                        },
-                        None,
-                    ));
+                    let mut answer = self
+                        .bootstrap_for(existing, &key, target, document)
+                        .map_err(|error| (error, None))?;
+                    if !issue_pairing {
+                        answer.pairing_token = None;
+                    }
+                    return Ok((answer, None));
                 }
                 // The ssh process runs, but its connection died (sleep, a network change).
                 log::warn!(
@@ -213,6 +329,7 @@ impl SshEnvironments {
         if previous.is_some() {
             self.clear_environment_keys_for(&key);
         }
+        let retained = previous.as_ref().is_some_and(|old| old.retained);
         let secret = previous.and_then(|previous| previous.session.secret.clone());
         let open_and_launch = || -> Result<Connected, String> {
             let client = self.client()?;
@@ -237,6 +354,7 @@ impl SshEnvironments {
                 database_dir: database_dir.clone(),
             };
             let binary_for = |arch: &str| self.artifacts.binary_for(arch, hooks.download);
+            let started = std::time::SystemTime::now();
             let launched = install::launch(
                 &session,
                 request,
@@ -254,10 +372,13 @@ impl SshEnvironments {
                 http_base_url: format!("http://127.0.0.1:{local_port}/"),
                 ws_base_url: format!("ws://127.0.0.1:{local_port}/"),
                 pairing_token: launched.bootstrap_token.filter(|_| issue_pairing),
+                tunnel_claim: None,
                 remote_port: launched.port,
                 remote_server_kind: launched.kind.to_string(),
             };
             Ok(Connected {
+                retained,
+                started,
                 session,
                 bootstrap,
                 local_port,
@@ -265,16 +386,18 @@ impl SshEnvironments {
                 environment_id: None,
             })
         };
-        let next = match open_and_launch() {
+        let mut next = match open_and_launch() {
             Ok(next) => next,
             Err(error) => return Err((error, replaced)),
         };
-        let answer = SshBootstrap {
-            target: target_for_ui(&next.bootstrap.target, target),
-            ..next.bootstrap.clone()
-        };
-        *connected = Some(next);
-        Ok((answer, replaced))
+        let answer = self.bootstrap_for(&mut next, &key, target, document);
+        if answer.is_ok() || next.retained {
+            *connected = Some(next);
+        }
+        match answer {
+            Ok(answer) => Ok((answer, replaced)),
+            Err(error) => Err((error, replaced)),
+        }
     }
 
     /// Associates the descriptor's `environmentId` with the connected SSH session whose forwarded

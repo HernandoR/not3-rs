@@ -17001,8 +17001,6 @@
   "cd904b1454c70227": "Ten klient może zmieniać, kto może wystawiać dane parowania.",
   "83415d81aad5dbb9": "Tworzenie…",
   "d15bc134303f23f2": "Domyślne",
-  "814f90c6276141ed": "Konfiguracja",
-  "deac3ea8d60804a3": "Wyłącz",
   "568aae4a722512f5": "Nadane zakresy",
   "95e792b0c8b0121a": "Utwórz nowy link do udostępnienia z tego klienta.",
   "c70997735272aa6c": "Skopiuj token i sparuj z innego klienta, używając osiągalnego hosta tego backendu.",
@@ -17592,8 +17590,6 @@
   "23f769dd2971059d": "Ponów teraz",
   "0d67a123a8dd869d": "Skopiuj diagnostykę",
   "6d8afa770f773281": "Dodaj trasę bezpośrednią",
-  "cc02b788b6488cf4": "Włącz dostęp do sieci, aby wykryć Tailscale.",
-  "0c2a66276421595f": "Uruchom Tailscale, aby skonfigurować dostęp HTTPS przez MagicDNS.",
   "7435b85fbb6eabfe": ["Pobieranie aktualizacji ", ["version"]],
   "ebe3d7c09c1fc470": ["Pobrano aktualizację ", ["version"]],
   "44493efcb69fb407": ["Dostępna aktualizacja ", ["version"]],
@@ -17634,10 +17630,6 @@
   "318e47cb88f2b022": "Klienci na tym komputerze",
   "b09a0f4fc8e2dfd5": "Nie udało się zaktualizować ekspozycji sieciowej.",
   "423906ca882e2e7a": "Nie udało się zaktualizować dostępu do sieci",
-  "b676c03278242d7b": "Nie udało się skonfigurować Tailscale HTTPS.",
-  "4a429c57c9be8024": "Nie udało się skonfigurować Tailscale HTTPS",
-  "40c0719e5564bdfa": "Nie udało się wyłączyć Tailscale HTTPS.",
-  "79cca4d998390db3": "Nie udało się wyłączyć Tailscale HTTPS",
   "013949ad896e32ac": "Nie udało się unieważnić linku parowania.",
   "dff23614ef9faa84": "Nie udało się unieważnić linku parowania",
   "c0141018210d6de2": "Nie udało się unieważnić dostępu klienta.",
@@ -17683,8 +17675,6 @@
     " uruchamia się ponownie po zmianie."
   ],
   "ba3bf51fa2a6ae22": "Uruchamiaj tylko WSL",
-  "6a8d63ab52d247dd": "Użyj Tailscale Serve, aby udostępnić ten backend przez adres URL HTTPS MagicDNS.",
-  "98d6a6eacdf5ff2b": "Włącz Tailscale HTTPS",
   "8eb707d9834e4ba3": ["Osiągalne pod ", ["url"]],
   "c95fffac0a300123": "Adresy nasłuchiwania",
   "89b502d834d0be7a": "Brak dostępnych adresów sieci prywatnej.",
@@ -17714,10 +17704,10 @@
     ["brand"],
     " uruchomi się ponownie."
   ],
-  "dbf9ccc4163476a2": [
-    "Devices connected over your local network will disconnect. Existing tunnels, such as Tailscale HTTPS, keep working. ",
+  "afae5b92f415f801": [
+    "Urządzenia połączone przez sieć lokalną zostaną rozłączone. ",
     ["brand"],
-    " will restart."
+    " uruchomi się ponownie."
   ],
   "cbe80eca0e698d0a": "Uruchom ponownie i włącz",
   "2628614d596fcd69": "Uruchom ponownie i wyłącz",
@@ -17751,8 +17741,6 @@
   "81c78109f4ae0e38": "Przełącz na Windows",
   "4e69251212dcfc96": "Wyłącz WSL",
   "1669b1e51692bd59": "Przełącz dystrybucję",
-  "1164eadb66b5d232": "Oczekujący punkt końcowy MagicDNS",
-  "4a28b56ab348075e": "Włącz",
   "20c4328b8a2ecc7e": "Nie wybrano środowiska",
   "732f68fd72e6c3ad": "Połącz środowisko, aby wyświetlić jego ustawienia i dostęp.",
   "e07af20313f28479": "Ta aplikacja",
@@ -17774,26 +17762,7 @@
   "a7f525695195f5b3": "Zmień nazwę…",
   "5efa21c55ba2ac54": "To połączenie może tworzyć linki dostępu, ale nie może wyświetlać autoryzowanych klientów.",
   "40335d08877bc746": "Zastosowywanie…",
-  "84fc63fcbcce915e": "Wyłączyć Tailscale HTTPS?",
-  "10baee2f0ac427e3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " uruchomi ponownie lokalny backend bez Tailscale Serve."
-  ],
   "336b538d6e55ed78": "Ponowne uruchamianie…",
-  "cd7ad8d91a063d09": "Skonfigurować Tailscale HTTPS?",
-  "c9292292a93a3f96": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " uruchomi ponownie lokalny backend z włączonym Tailscale Serve i poprosi Tailscale o proxyfikację ruchu HTTPS do tego backendu."
-  ],
-  "2a0148ea9068a814": "Port HTTPS",
-  "7f4f2ba57d3d1c76": "Podaj port z zakresu od 1 do 65535.",
-  "82af9c66caf2f40c": "Punkt końcowy HTTPS",
   "3f48a92617b7e6ce": "Przypięte",
   "f505b62311ba6476": "Pozostałe środowiska",
   "7925ae502ce5cf55": "wartość",
@@ -22841,7 +22810,8 @@
   "5c848638dd4603b3": "wyłącz włącz wyłącz włącz lokalny serwer agenci tylko zdalnie restart",
   "58a065da212cdd50": "Dostęp sieciowy",
   "9664d6196205ab00": "eksponuj backend zdalne parowanie lokalna maszyna interfejsy host restart",
-  "e40a92cba662a890": "serve magicdns punkt końcowy zdalny bezpieczna sieć",
+  "cbd886a9eb4918dc": "Adres URL MCP",
+  "aa9f3186be8b16ef": "lokalny agent serwer adres kopiuj",
   "da569a02e37e8e7a": "windows subsystem linux dystrybucja drugi serwer projekty stop windows backend restart tylko wsl",
   "918229b38ab2c831": "Tunel podglądu",
   "f3ad6fb1c4a347e5": "localhost loopback przekazywanie portów otwórz na tym urządzeniu karty przeglądarki strumień bezpieczeństwo",

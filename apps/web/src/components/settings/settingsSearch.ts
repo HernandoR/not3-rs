@@ -1464,13 +1464,12 @@ const SETTINGS_SEARCH_ITEMS = [
     localBackendManagementOnly: true,
   },
   {
-    id: "tailscale-https",
-    title: msg("Tailscale HTTPS"),
+    id: "mcp-url",
+    title: msg("MCP URL"),
     to: "/settings/access",
-    targetId: "connections-environment",
-    searchTerms: [msg("serve magicdns endpoint remote secure network")],
-    desktopOnly: true,
-    localBackendManagementOnly: true,
+    searchTerms: [msg("local agent server address copy")],
+    primaryEnvironmentOnly: true,
+    localEnvironmentOnly: true,
   },
   {
     id: "wsl-backend",

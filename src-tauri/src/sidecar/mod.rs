@@ -88,6 +88,8 @@ pub enum SidecarState {
     /// `backup` is the database copy the pre-flight just took, if any.
     Starting {
         port: u16,
+        #[serde(skip)]
+        migration_from: Option<u32>,
         backup: Option<PathBuf>,
     },
     Ready {
@@ -119,8 +121,6 @@ pub struct SidecarConfig {
     /// Resolve additional listeners on the supervisor thread. Even an empty list pins
     /// the port when network access is enabled.
     pub(crate) private_hosts: Option<Box<dyn Fn() -> Vec<Ipv4Addr> + Send>>,
-    /// The HTTPS port Tailscale Serve publishes the server on, when Serve is on.
-    pub tailscale_serve_port: Option<u16>,
     /// The secret Ferrum accepts in exchange for a bearer session; fixed for this supervisor.
     pub bootstrap_token: String,
     pub(crate) inherited_env: Vec<(OsString, OsString)>,
@@ -136,7 +136,6 @@ impl SidecarConfig {
             home,
             preferred_port: DEFAULT_PORT,
             private_hosts: None,
-            tailscale_serve_port: None,
             bootstrap_token: bootstrap::new_token(),
             inherited_env: std::env::vars_os().collect(),
             pause: Pause::Real,
@@ -158,12 +157,6 @@ impl SidecarConfig {
         );
         arguments.push("--host".into());
         arguments.push(Ipv4Addr::LOCALHOST.to_string().into());
-        if let Some(port) = self.tailscale_serve_port {
-            arguments.push("--tailscale-serve".into());
-            arguments.push("true".into());
-            arguments.push("--tailscale-serve-port".into());
-            arguments.push(port.to_string().into());
-        }
         arguments
     }
 }
@@ -296,7 +289,11 @@ impl Supervisor {
                 Ok(port) => port,
                 Err(reason) => return self.emit(SidecarState::Failed { reason }),
             };
-            self.emit(SidecarState::Starting { port, backup });
+            self.emit(SidecarState::Starting {
+                port,
+                backup,
+                migration_from: migration.as_ref().map(|m| m.from),
+            });
             let child = match self.spawn(
                 port,
                 private_hosts.unwrap_or_default(),
