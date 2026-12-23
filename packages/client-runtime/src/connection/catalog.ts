@@ -56,6 +56,8 @@ export interface ConnectionCatalogEntry {
   readonly pinned?: boolean;
   readonly unsupportedReason?: string;
   readonly serverUpdateRequired?: boolean;
+  /** Preserved while an incompatible server's supervisor is paused. */
+  readonly serverUpgrade?: { readonly managedSshConnectionId?: string };
 }
 
 export class BearerConnectionCredential extends Schema.TaggedClass<BearerConnectionCredential>()(

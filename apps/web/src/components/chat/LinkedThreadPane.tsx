@@ -12,6 +12,7 @@ import {
   useConnectLinkedEnvironment,
   useLinkedThreadView,
 } from "../../state/linkedThreadView";
+import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -161,6 +162,9 @@ export function LinkedThread(props: {
     </Button>
   );
   const failure = error === null ? null : linkedThreadFailure(error, { via, label }, m);
+  const updateHelp = failure?.needsUpdate ? (
+    <RemoteServerUpdate environmentId={surface.environmentId} />
+  ) : null;
   const retryAction = failure?.retryable ? (
     <AlertAction>
       <Button size="sm" variant="outline" onClick={retry}>
@@ -210,7 +214,10 @@ export function LinkedThread(props: {
               ) : (
                 <Alert variant="error">
                   <AlertTitle>{failure.title}</AlertTitle>
-                  <AlertDescription>{failure.detail}</AlertDescription>
+                  <AlertDescription>
+                    {failure.detail}
+                    {updateHelp}
+                  </AlertDescription>
                   {retryAction}
                 </Alert>
               )}
@@ -245,6 +252,7 @@ export function LinkedThread(props: {
                       <AlertTitle>{failure.title}</AlertTitle>
                       <AlertDescription>
                         {failure.detail} <T>Showing what was read before.</T>
+                        {updateHelp}
                       </AlertDescription>
                       {retryAction}
                     </Alert>

@@ -131,6 +131,7 @@ export interface LinkedThreadFailure {
   readonly detail: string;
   /** Whether reading again can succeed without the user changing something first. */
   readonly retryable: boolean;
+  readonly needsUpdate?: boolean;
 }
 
 /**
@@ -196,6 +197,7 @@ export function linkedThreadFailure(
       };
     case "incompatible":
       return {
+        needsUpdate: true,
         title: resolve(msg`${{ label }} needs an update`),
         detail: serverMessage,
         retryable,

@@ -1,5 +1,6 @@
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { SessionPermissions } from "./SessionPermissions";
 import {
   ChevronRightIcon,
@@ -17,7 +18,7 @@ import { useState } from "react";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import {
   connectionRoutes,
-  hasSavedBearerRoute,
+  canRetryUnsupportedConnection,
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
@@ -112,7 +113,12 @@ export function savedBackendStatus(
         tone: "error",
       };
     case "unsupported":
-      return { text: resolve(msg("Client not supported")), tone: "muted" };
+      return {
+        text: environment.entry.serverUpgrade
+          ? resolve(msg("Update required"))
+          : resolve(msg("Client not supported")),
+        tone: "muted",
+      };
     case "error":
       return {
         text: error
@@ -190,7 +196,8 @@ export function SavedBackendListRow({
   const [databaseDirOpen, setDatabaseDirOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
-  const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
+  const needsServerUpgrade = environment.entry.serverUpgrade !== undefined;
+  const blocked = unsupported && !canRetryUnsupportedConnection(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
   const isRemoving = removingEnvironmentId === environmentId;
@@ -290,6 +297,11 @@ export function SavedBackendListRow({
     isConnected &&
     versionMismatch !== null &&
     (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
+
+  const showRemoteHelp =
+    serverUpdateState.status !== "running" &&
+    ((needsServerUpgrade && environment.entry.enabled) ||
+      (showUpdateAction && resolveServerSelfUpdateCapability(environment.serverConfig) === null));
 
   const statusTooltip = `${
     unsupported
@@ -393,6 +405,7 @@ export function SavedBackendListRow({
               onToggle={() => setDiagnosisOpen((open) => !open)}
             />
           ) : null}
+          {showRemoteHelp ? <RemoteServerUpdate environmentId={environmentId} /> : null}
           {serverUpdateState.status !== "idle" ? (
             <div className="mt-1 max-w-md">
               <ServerUpdateProgress state={serverUpdateState} />
@@ -432,6 +445,7 @@ export function SavedBackendListRow({
       }
     >
       {unsupported &&
+      !showRemoteHelp &&
       environment.entry.serverUpdateRequired === true &&
       serverUpdateState.status !== "running" ? (
         <OutdatedServerUpdateAction
@@ -444,7 +458,7 @@ export function SavedBackendListRow({
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
         />
       ) : null}
-      {showUpdateAction ? (
+      {showUpdateAction && !showRemoteHelp ? (
         <ServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({

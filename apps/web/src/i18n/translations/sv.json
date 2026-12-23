@@ -22787,5 +22787,12 @@
   "d8f200608c6c0290": "Lämna tomt för att behålla databaserna i serverns datamapp. Ange en mapp på en lokal disk när den mappen ligger på ett nätverksfilsystem.",
   "9abfa5ce9a5b2ab7": "Databasmapp",
   "7469c0a6c52dd1c4": "Databasmapp…",
-  "4ecc4b1f996e9bcc": "Servern startas om med den nya mappen nästa gång den ansluter."
+  "4ecc4b1f996e9bcc": "Servern startas om med den nya mappen nästa gång den ansluter.",
+  "25a91499aeaeb546": "Anslut igen och uppdatera",
+  "f2d34c7c501c7d2d": "När du ansluter igen installeras serverversionen som ingår i appen. En omstart kan avbryta pågående uppgifter.",
+  "e96b4617d2b82900": [
+    "Uppdatera ",
+    ["brand"],
+    "‑appen som startade servern, starta om servern och anslut igen. Om servern körs fristående stoppar du den, kör följande kommando på värden med de ursprungliga alternativen och ansluter igen."
+  ]
 }

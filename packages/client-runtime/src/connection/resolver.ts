@@ -270,6 +270,9 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
     return {
       ...authorized,
       target,
+      ...(prepared.bootstrap.remoteServerKind === "managed"
+        ? { managedSshConnectionId: target.connectionId }
+        : {}),
     } satisfies PreparedConnection;
   });
 });
@@ -328,7 +331,12 @@ export const make = Effect.gen(function* () {
     const { prepared, descriptor } = yield* authorize(entry);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
-      return yield* compatibilityError;
+      return yield* prepared.managedSshConnectionId === undefined
+        ? compatibilityError
+        : new ConnectionBlockedError({
+            ...compatibilityError,
+            managedSshConnectionId: prepared.managedSshConnectionId,
+          });
     }
     return {
       ...prepared,

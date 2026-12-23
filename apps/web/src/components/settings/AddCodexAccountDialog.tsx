@@ -14,6 +14,7 @@ import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSe
 import { randomUUID } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
 import { supportsIsolatedCodexAccounts } from "./CodexSetupSection.logic";
+import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -112,6 +113,7 @@ export function AddCodexAccountDialog({
             <SettingsRow
               title={gt`ChatGPT account`}
               description={gt`Upgrade Ferrum on this environment to add a ChatGPT account with its own sign-in.`}
+              status={<RemoteServerUpdate environmentId={environmentId} />}
             />
           ) : instanceId ? (
             provider?.setup ? (

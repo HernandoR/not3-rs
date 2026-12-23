@@ -15,6 +15,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
+import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -275,7 +276,11 @@ function UpdateEverythingDialogContent({
                         <span className="max-w-32 min-w-0">
                           <MiddleTruncate value={row.label} />
                         </span>
-                        <span className="wrap-anywhere">{row.skipped}</span>
+                        {row.manualUpdate && row.environmentId !== null ? (
+                          <RemoteServerUpdate environmentId={row.environmentId} />
+                        ) : (
+                          <span className="wrap-anywhere">{row.skipped}</span>
+                        )}
                       </Fragment>
                     ))}
                   </div>
