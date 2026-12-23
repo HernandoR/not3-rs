@@ -21,6 +21,15 @@ themselves.
   pushes to `main`. JS tests replay unchanged packages from the Vite Task cache
   ([testing.md](./testing.md#test-cache)).
 
+## Runner allocation retries
+
+After a failed release or release cache build, `retry-runner-failures.yml` checks the job
+annotations on Ubuntu. It retries failed jobs and their dependents up to three times when
+every unsuccessful, non-skipped job had no runner, ran no steps and has GitHub's hosted
+runner allocation error. A capacity warning alone is insufficient. A newer run of the same
+workflow or a manual rerun supersedes a pending retry. After four attempts, inspect the
+annotations and use **Re-run failed jobs** once capacity returns.
+
 ## Runners
 
 Use GitHub-hosted Linux runners and cross toolchains wherever they work; use macOS only where

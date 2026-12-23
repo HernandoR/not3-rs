@@ -1,0 +1,35 @@
+name: Retry release runner allocation
+
+on:
+  workflow_run:
+    workflows: ['Release Not3 Code', 'Release build cache']
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt <= 3 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency: retry-release-${{ github.event.workflow_run.id }}
+    steps:
+      # workflow_run uses the trusted default branch. Never check out the triggering ref.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check runner allocation and retry failed jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/retry-runner-failures.ts
