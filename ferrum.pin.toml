@@ -76,9 +76,12 @@
 #   separate homes for managed Codex accounts using the vendor CLI.
 # - HernandoR/Ferrum#42: advertise isolated Codex homes to clients that request the flag,
 #   and settle closed PRs independently of merge and inactivity rules.
+# - HernandoR/Ferrum#45: explicit private desktop listeners with per-socket peer checks.
+# - HernandoR/Ferrum#46: native host pressure, process telemetry and history, trace diagnostics,
+#   and read-only checks for user-managed desktop Serve routes.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "c70f8f46637ec47181ce53cd494c0ecfab4ff0a8"
+commit = "9ad067bd4acc192797bc2b4879f794833686fbf5"
 contract = "0.1.15"
 database_migration = 133
 
