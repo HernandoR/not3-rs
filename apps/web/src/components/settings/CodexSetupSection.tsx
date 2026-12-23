@@ -40,6 +40,7 @@ import {
   readChatGptSignInRouting,
 } from "./providerSignInRouting";
 import {
+  newCodexAccountConnected,
   profileTransferUnavailable,
   settleAuthorizationPage,
   settleHandoffAuthorizationPage,
@@ -96,7 +97,7 @@ export function AddManagedCodexAccountDialog({
       environmentId={environmentId}
       onClose={onClose}
       onAccountCreated={onAccountCreated}
-      renderSetup={(instanceId, provider) => (
+      renderSetup={(instanceId, provider, onConnected) => (
         <ManagedCodexSetup
           key={instanceId}
           environmentId={environmentId}
@@ -110,6 +111,7 @@ export function AddManagedCodexAccountDialog({
           onModeChange={noop}
           onSignInCancelled={onClose}
           allowExistingCli={false}
+          onConnected={onConnected}
         />
       )}
     />
@@ -127,10 +129,12 @@ function ManagedCodexSetup({
   onAutoStartConsumed,
   allowExistingCli = true,
   onSignInCancelled,
+  onConnected,
 }: CodexSetupSectionProps & {
   readonly autoStart: boolean;
   readonly onAutoStartConsumed: () => void;
   readonly allowExistingCli?: boolean;
+  readonly onConnected?: () => void;
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
@@ -202,7 +206,15 @@ function ManagedCodexSetup({
   useEffect(() => () => operation.current?.abort(), []);
   const [autoStartHandled, setAutoStartHandled] = useState(false);
   const installed = installation?.installedVersion != null;
-  const authenticated = provider?.auth.status === "authenticated";
+  const [startedFlowId, setStartedFlowId] = useState<string | null>(null);
+  const authenticated = onConnected
+    ? !pending && !handoff && newCodexAccountConnected(provider, authQuery.data, startedFlowId)
+    : provider?.auth.status === "authenticated";
+  const notifyConnected = useEffectEvent(() => onConnected?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notify the account wizard only after its own login and status probe have completed
+  useEffect(() => {
+    if (authenticated) notifyConnected();
+  }, [authenticated]);
   const updateAvailable =
     installed &&
     installation?.source !== "local" &&
@@ -380,6 +392,7 @@ function ManagedCodexSetup({
     if (pendingRef.current) return;
     setTransferFailed(false);
     setRequestedMethodId(methodId);
+    setStartedFlowId(null);
     const returnUrl = new URL(window.location.href);
     if (returnUrl.pathname === "/welcome") returnUrl.hash = `agents:${environmentId}`;
     if (returnUrl.pathname === "/settings/providers")
@@ -410,6 +423,7 @@ function ManagedCodexSetup({
                 })
               : null;
           if (signal.aborted) return;
+          setStartedFlowId(remote?.flowId ?? null);
           const nextHandoff = {
             environmentId: primaryAuthEnvironmentId,
             input: {
@@ -447,6 +461,7 @@ function ManagedCodexSetup({
       (started) => {
         setAwaitingProvider("sign-in");
         const startedFlowId = started.flowId;
+        setStartedFlowId(startedFlowId);
         // A remote browser cannot receive the callback, so the user opens the page from the card.
         if (remoteWeb || startedFlowId === null) return;
         const startedPage = settleAuthorizationPage(started, startedFlowId);

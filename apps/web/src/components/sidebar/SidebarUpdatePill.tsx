@@ -400,8 +400,11 @@ function SidebarUpdateControl() {
                 downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
             }
           : {}),
-        ...(bridge && action !== "none"
-          ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
+        ...(bridge && localUpdateVersion !== null
+          ? {
+              installLocal: (reportError) =>
+                installLocalUpdate(bridge, reportError, localUpdateVersion),
+            }
           : {}),
       }),
     );
@@ -455,6 +458,8 @@ function SidebarUpdateControl() {
     );
 
     if (run !== null) {
+      const restartBridge =
+        run.localVersion === null && action === "install" ? window.desktopBridge : undefined;
       const local: UpdateRunLocalState =
         run.localVersion === null
           ? null
@@ -468,7 +473,7 @@ function SidebarUpdateControl() {
             current={everything.machines}
             local={local}
             icon={statusIcon}
-            {...(run.localVersion === null && action === "install" && window.desktopBridge
+            {...(restartBridge && localUpdateVersion !== null
               ? {
                   onRestart: async () => {
                     saveUpdateEverythingResult({
@@ -478,7 +483,12 @@ function SidebarUpdateControl() {
                       failures: [],
                       restarting: [],
                     });
-                    if (!(await installLocalUpdate(window.desktopBridge!))) {
+                    const installed = await installLocalUpdate(
+                      restartBridge,
+                      undefined,
+                      localUpdateVersion,
+                    );
+                    if (!installed) {
                       clearSavedUpdateEverythingResult();
                     }
                   },

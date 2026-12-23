@@ -17,7 +17,8 @@ Workers support is tracked separately.
   threads, active work, open terminal sessions, pending requests and watched pull requests
   prevent automatic settlement. The native sweep checks stored PR snapshots once a minute.
   An open link blocks merge settlement. The keep-PR setting also blocks inactivity settlement
-  for linked threads. A manual reopening overrides a pending automatic decision.
+  for linked threads. A closed, unmerged PR can still trigger settlement with both merge and
+  inactivity rules disabled. A manual reopening overrides a pending automatic decision.
 - Enable agent credit removal and squash a GitHub PR with a generated footer and a human
   co-author. The merge body should retain the human trailer and code examples. The server
   uses the head revision that supplied the body. Rebase, stack and merge queue operations
@@ -32,4 +33,4 @@ Workers support is tracked separately.
 | `git.preparePullRequestThread` | Azure DevOps refuses local checkout of a fork. Worktree mode takes a separate path. The local restriction also exists in the copied Azure DevOps provider. |
 | `issues.templates`, `issues.react`, `issues.comment` | Jira advertises no templates or reactions. Linear rejects internal comments to avoid publishing a private note. |
 | `pullRequests.setLabels`, `pullRequests.setReaction` | The Bitbucket adapter refuses these operations. |
-| `server.updateServer`, `server.updateServerWithProgress`, `server.commitDesktopUpdate` | The bundled server follows the desktop update. The desktop confirmation uses the downloaded version when available and distinguishes prereleases from stable releases. |
+| `server.updateServer`, `server.updateServerWithProgress`, `server.commitDesktopUpdate` | The bundled server follows the desktop update. Confirmation distinguishes prereleases from stable releases. Batch updates and deferred restarts pass the confirmed version to the desktop installer so a newer download requires fresh confirmation. |

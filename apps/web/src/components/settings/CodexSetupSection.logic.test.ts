@@ -1,8 +1,10 @@
-import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts";
+import type { ProviderAuthState, ProviderInstallState, ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  newCodexAccountConnected,
   profileTransferUnavailable,
+  supportsIsolatedCodexAccounts,
   settleAuthorizationPage,
   settleProviderInstall,
   trackRemoteSignIn,
@@ -160,5 +162,54 @@ describe("remote Codex sign-in lifetime", () => {
     operation.abort();
     remote?.cancel();
     expect(cancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("new managed Codex accounts", () => {
+  const account = {
+    driver: "codex",
+    instanceId: "codex",
+    setup: { canInstall: true, canAuthenticate: true, isolatedCodexHomes: true },
+    auth: { status: "authenticated", type: "chatgpt" },
+  } as ServerProvider;
+  const completed = auth({ phase: "succeeded" });
+
+  it("requires explicit support even with an existing authenticated account", () => {
+    const old = { ...account, setup: { canInstall: true, canAuthenticate: true } };
+    expect(supportsIsolatedCodexAccounts(old)).toBe(false);
+    expect(supportsIsolatedCodexAccounts(undefined)).toBe(false);
+    expect(
+      supportsIsolatedCodexAccounts({ ...old, setup: { ...old.setup, isolatedCodexHomes: false } }),
+    ).toBe(false);
+    expect(newCodexAccountConnected(old, completed, "flow-1")).toBe(false);
+    expect(
+      newCodexAccountConnected(
+        { ...old, auth: { status: "authenticated", subscriptionSharing: true } },
+        completed,
+        "flow-1",
+      ),
+    ).toBe(false);
+  });
+
+  it("requires a completed sign-in for the intended flow, instance and ChatGPT login", () => {
+    expect(newCodexAccountConnected(account, completed, null)).toBe(false);
+    expect(newCodexAccountConnected(account, completed, "other")).toBe(false);
+    expect(newCodexAccountConnected(account, auth({ phase: "failed" }), "flow-1")).toBe(false);
+    expect(newCodexAccountConnected(account, auth({ phase: "waiting" }), "flow-1")).toBe(false);
+    expect(
+      newCodexAccountConnected(
+        account,
+        { ...completed, instanceId: "other" } as ProviderAuthState,
+        "flow-1",
+      ),
+    ).toBe(false);
+    expect(
+      newCodexAccountConnected(
+        { ...account, auth: { status: "authenticated", type: "apiKey" } },
+        completed,
+        "flow-1",
+      ),
+    ).toBe(false);
+    expect(newCodexAccountConnected(account, completed, "flow-1")).toBe(true);
   });
 });

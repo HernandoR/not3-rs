@@ -2,6 +2,7 @@ import type {
   ChatGptHandoffState,
   ProviderAuthState,
   ProviderInstallState,
+  ServerProvider,
 } from "@t3tools/contracts";
 
 /**
@@ -43,6 +44,28 @@ export function profileTransferUnavailable(error: unknown): boolean {
     error.operation === "export" &&
     "detail" in error &&
     error.detail === "This provider does not support ChatGPT profile transfer."
+  );
+}
+
+export function supportsIsolatedCodexAccounts(provider: ServerProvider | undefined): boolean {
+  return provider?.driver === "codex" && provider.setup?.isolatedCodexHomes === true;
+}
+
+// A status probe alone may describe a pre-existing CLI login. Only accept the
+// new instance's own completed browser or device flow.
+export function newCodexAccountConnected(
+  provider: ServerProvider | undefined,
+  auth: ProviderAuthState | null,
+  flowId: string | null,
+): boolean {
+  return (
+    supportsIsolatedCodexAccounts(provider) &&
+    flowId !== null &&
+    auth?.flowId === flowId &&
+    auth.phase === "succeeded" &&
+    auth.instanceId === provider?.instanceId &&
+    provider.auth.status === "authenticated" &&
+    (provider.auth.type === "chatgpt" || provider.auth.subscriptionSharing === true)
   );
 }
 

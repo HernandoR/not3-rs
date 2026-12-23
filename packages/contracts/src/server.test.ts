@@ -62,6 +62,26 @@ const baseProviderSnapshot = {
 };
 
 describe("provider status deltas", () => {
+  it("retains explicit Codex isolation across snapshots and drops it on downgrade", () => {
+    const setup = { canAuthenticate: true, canInstall: true };
+    const legacy = decodeServerProvider({ ...baseProviderSnapshot, setup });
+    const isolated = decodeServerProvider({
+      ...baseProviderSnapshot,
+      setup: { ...setup, isolatedCodexHomes: true },
+    });
+    expect(legacy.setup?.isolatedCodexHomes).toBeUndefined();
+    expect(isolated.setup?.isolatedCodexHomes).toBe(true);
+    const codec = Schema.toCodecJson(ServerConfigProviderStatusDeltasPayload);
+    for (const [before, after] of [
+      [legacy, isolated],
+      [isolated, legacy],
+    ] as const) {
+      const providers = serverProviderDeltas([before], [after]);
+      const received = Schema.decodeSync(codec)(Schema.encodeSync(codec)({ providers }));
+      expect(applyServerProviderDeltas([before], received.providers)).toEqual([after]);
+    }
+  });
+
   it("send a provider's lists only when they change and rebuild the full list", () => {
     const codex = decodeServerProvider({
       ...baseProviderSnapshot,
