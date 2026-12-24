@@ -49,7 +49,7 @@ function approvalDetail(item: Row): string | null {
         parts.push(option.label + " warning: " + option.warning);
       }
     }
-    if (decisions.size && (!decisions.has("accept") || !decisions.has("decline"))) return null;
+    if (!decisions.has("accept") || !decisions.has("decline")) return null;
   }
   return parts.join("\n");
 }

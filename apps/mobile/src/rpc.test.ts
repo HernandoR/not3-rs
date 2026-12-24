@@ -336,6 +336,7 @@ NodeTest.test("shows hook details and warnings and withholds malformed approvals
     },
   ]);
   NodeAssert.deepEqual(await read({ ...hooks, commands: [{ name: "missing" }] }, options), []);
+  NodeAssert.deepEqual(await read(hooks, []), []);
   NodeAssert.deepEqual(await read(hooks, options.slice(0, 1)), []);
   NodeAssert.deepEqual(await read(hooks, [{ ...options[0], warning: 42 }, options[1]]), []);
 });
