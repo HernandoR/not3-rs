@@ -815,6 +815,8 @@ impl ForwardTransport {
         command.args([
             "-N",
             "-v",
+            "-o",
+            "Compression=yes",
             "-S",
             "none",
             "-o",
@@ -981,9 +983,13 @@ impl Session {
         };
         // A pending cancellation from an old session must never reach its replacement.
         let socket = control_dir.join(socket_name(&crate::utils::random_hex(16)));
+        // A shared connection negotiates compression once. Keep it enabled for the
+        // WebSocket's large JSON snapshots, even when a channel later carries a self-extracting package.
         let mut master = self
             .authenticating_command()
             .args([
+                "-o",
+                "Compression=yes",
                 "-M",
                 "-N",
                 "-o",
@@ -1028,9 +1034,22 @@ impl Session {
     }
 
     /// Runs `remote` on the host with `stdin` written to it.
-    fn run(&self, remote: &[&str], stdin: &mut dyn std::io::Read) -> Result<Output, String> {
+    fn run(
+        &self,
+        remote: &[&str],
+        stdin: &mut dyn std::io::Read,
+        compress: bool,
+    ) -> Result<Output, String> {
         let mut child = self
             .command()
+            .args([
+                "-o",
+                if compress {
+                    "Compression=yes"
+                } else {
+                    "Compression=no"
+                },
+            ])
             .args(["-o", "ClearAllForwardings=yes"])
             .arg("--")
             .arg(&self.host)
@@ -1091,6 +1110,8 @@ impl Session {
                     .args([
                         "-N",
                         "-v",
+                        "-o",
+                        "Compression=yes",
                         "-S",
                         "none",
                         "-o",
@@ -1170,7 +1191,7 @@ impl Drop for Session {
 
 impl Transport for Session {
     fn run_script(&self, script: &str) -> Result<String, String> {
-        let output = self.run(&["sh", "-s"], &mut script.as_bytes())?;
+        let output = self.run(&["sh", "-s"], &mut script.as_bytes(), true)?;
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
@@ -1185,7 +1206,12 @@ impl Transport for Session {
         );
         let mut file = std::fs::File::open(binary)
             .map_err(|error| format!("open {}: {error}", binary.display()))?;
-        self.run(&["sh", "-c", &format!("'{command}'")], &mut file)?;
+        // Standalone transfers can skip redundant compression without another sign-in.
+        self.run(
+            &["sh", "-c", &format!("'{command}'")],
+            &mut file,
+            !relative.ends_with(".sfx"),
+        )?;
         Ok(())
     }
 
@@ -1237,11 +1263,6 @@ fn base_args_for(target: &SshTarget, batch: bool, accept_new_host_key: bool) -> 
         "ServerAliveInterval=15",
         "-o",
         "ServerAliveCountMax=3",
-        // The server's WebSocket replies are uncompressed JSON. On a slow link (a dev pod
-        // across a VPN: ~190 ms RTT, ~50 KB/s), a reconnect burst of snapshots queues for
-        // tens of seconds in the tunnel; zlib cuts that JSON several times over.
-        "-o",
-        "Compression=yes",
     ]
     .map(String::from)
     .to_vec();

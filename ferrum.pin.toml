@@ -85,5 +85,5 @@ commit = "9ad067bd4acc192797bc2b4879f794833686fbf5"
 contract = "0.1.15"
 database_migration = 133
 
-# Per-target sha256 of the built binary, written by CI at release time.
+# CI records the binary under <target> and its self-extractor under "<target>.sfx".
 [sha256]

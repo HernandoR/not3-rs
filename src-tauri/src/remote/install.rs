@@ -2,8 +2,9 @@
 //! script asks for it, asks the user before Electron Not3's server is stopped, and turns the last
 //! status line into the server to connect to.
 
+use super::artifacts::{Artifacts, Download, SfxAsset};
 use serde::Deserialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const LAUNCHER_SCRIPT: &str = include_str!("launcher.sh");
 
@@ -63,7 +64,7 @@ pub fn database_dir_text(folder: &str) -> Result<Option<String>, String> {
 impl LaunchRequest {
     /// The script with its inputs set above it. It goes to `sh -s` on stdin, so the token never
     /// shows in a process list.
-    pub fn script(&self) -> String {
+    pub fn script(&self, sfx: Option<&SfxAsset>, fetch: bool) -> String {
         let quoted = crate::utils::sh_quote;
         let flag = |on: bool| if on { "1" } else { "0" };
         let mut script = String::new();
@@ -82,7 +83,19 @@ impl LaunchRequest {
             ("NOT3_STOP_ELECTRON", flag(self.stop_electron).to_string()),
             (
                 "NOT3_SHA256",
-                quoted(self.sha256.as_deref().unwrap_or_default()),
+                quoted(
+                    sfx.map(|asset| asset.sha256.as_str())
+                        .or(self.sha256.as_deref())
+                        .unwrap_or_default(),
+                ),
+            ),
+            (
+                "NOT3_SFX_SHA256",
+                quoted(sfx.map_or("", |asset| &asset.sfx_sha256)),
+            ),
+            (
+                "NOT3_RELEASE_URL",
+                quoted(sfx.filter(|_| fetch).map_or("", |asset| &asset.url)),
             ),
         ] {
             script.push_str(&format!("{name}={value}\n"));
@@ -189,8 +202,8 @@ pub struct Launched {
 
 /// What `launch` needs from the app beyond the transport.
 pub struct LaunchHooks<'a> {
-    /// The musl binary for a host architecture (`x86_64` or `aarch64`).
-    pub binary_for: &'a dyn Fn(&str) -> Result<PathBuf, String>,
+    pub artifacts: &'a Artifacts,
+    pub download: Download<'a>,
     /// Asks the user whether Electron Not3's server on the host may be stopped.
     pub confirm_stop_electron: &'a dyn Fn(&str) -> bool,
 }
@@ -204,9 +217,11 @@ pub fn launch(
 ) -> Result<Launched, String> {
     let host = transport.describe();
     let mut pushed = false;
+    let mut sfx_asset = None;
     let mut backup = None;
     loop {
-        let steps = parse_steps(&transport.run_script(&request.script())?)?;
+        let steps =
+            parse_steps(&transport.run_script(&request.script(sfx_asset.as_ref(), !pushed))?)?;
         for step in &steps {
             log::info!("Remote launcher on {host}: {step:?}");
             if let Step::Backup { path } = step {
@@ -242,13 +257,28 @@ pub fn launch(
                 })
             }
             Some(Step::NeedBinary { arch }) if !pushed => {
-                let binary = (hooks.binary_for)(arch)?;
+                // The probe supplies the architecture. Give a capable host one chance to fetch
+                // directly before the desktop downloads anything or starts a push.
+                if sfx_asset.is_none() {
+                    sfx_asset = hooks.artifacts.sfx_for(arch);
+                    if sfx_asset.is_some() {
+                        continue;
+                    }
+                }
+                if let Some(asset) = &sfx_asset {
+                    match asset.download(hooks.download) {
+                        Ok(path) => {
+                            transport.stage(&path, &format!("{}.sfx", request.staged_name()))?;
+                            pushed = true;
+                            continue;
+                        }
+                        Err(error) => log::warn!("Compressed Ferrum unavailable: {error}"),
+                    }
+                    sfx_asset = None;
+                }
+                let (binary, digest) = hooks.artifacts.binary_for(arch, hooks.download)?;
+                request.sha256 = Some(digest);
                 transport.stage(&binary, &request.staged_name())?;
-                // The launcher checks the copy against this before it installs it.
-                request.sha256 = Some(
-                    super::artifacts::sha256_of(&binary)
-                        .map_err(|error| format!("read {}: {error}", binary.display()))?,
-                );
                 pushed = true;
             }
             Some(Step::ElectronServer { .. }) if !request.stop_electron => {

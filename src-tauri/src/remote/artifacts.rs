@@ -103,8 +103,42 @@ pub struct Artifacts {
     pub local_build_dir: Option<PathBuf>,
 }
 
+/// The release pin authenticates both the bytes in transit and the installed executable.
+pub struct SfxAsset {
+    pub url: String,
+    pub sha256: String,
+    pub sfx_sha256: String,
+    cached: PathBuf,
+}
+
+impl SfxAsset {
+    pub fn download(&self, download: Download<'_>) -> Result<PathBuf, String> {
+        cached_download(self.cached.clone(), &self.url, &self.sfx_sha256, download)
+    }
+}
+
 impl Artifacts {
-    pub fn binary_for(&self, arch: &str, download: Download<'_>) -> Result<PathBuf, String> {
+    pub fn sfx_for(&self, arch: &str) -> Option<SfxAsset> {
+        let target = target_for_arch(arch)?;
+        let name = format!("ferrum-{target}.sfx");
+        Some(SfxAsset {
+            url: format!("{RELEASES_URL}/download/{}/{name}", self.release_tag),
+            sha256: self.pin.sha256(target)?.to_owned(),
+            sfx_sha256: self.pin.sha256(&format!("{target}.sfx"))?.to_owned(),
+            cached: self
+                .cache_dir
+                .join("ferrum")
+                .join(&self.pin.commit)
+                .join(name),
+        })
+    }
+
+    /// Original asset and its executable digest, for older releases and missing self-extractors.
+    pub fn binary_for(
+        &self,
+        arch: &str,
+        download: Download<'_>,
+    ) -> Result<(PathBuf, String), String> {
         let target = target_for_arch(arch)
             .ok_or_else(|| format!("No Ferrum build exists for the {arch} architecture."))?;
         let file_name = format!("ferrum-{target}");
@@ -115,7 +149,9 @@ impl Artifacts {
                 .map(|directory| directory.join(&file_name))
                 .filter(|path| path.is_file())
             {
-                return Ok(local);
+                let digest = sha256_of(&local)
+                    .map_err(|error| format!("read {}: {error}", local.display()))?;
+                return Ok((local, digest));
             }
             return Err(format!(
                 "This build records no checksum for {file_name}, so it cannot install Ferrum on \
@@ -128,20 +164,36 @@ impl Artifacts {
             .join("ferrum")
             .join(&self.pin.commit)
             .join(&file_name);
-        if cached.is_file() && verify(&cached, expected).is_ok() {
-            return Ok(cached);
-        }
-        let parent = cached.parent().expect("the cache path has a parent");
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("create {}: {error}", parent.display()))?;
-        let partial = cached.with_extension("part");
         let url = format!("{RELEASES_URL}/download/{}/{file_name}", self.release_tag);
-        download(&url, &partial)?;
-        verify(&partial, expected)?;
-        std::fs::rename(&partial, &cached)
-            .map_err(|error| format!("move {}: {error}", cached.display()))?;
-        Ok(cached)
+        Ok((
+            cached_download(cached, &url, expected, download)?,
+            expected.to_owned(),
+        ))
     }
+}
+
+fn cached_download(
+    cached: PathBuf,
+    url: &str,
+    expected: &str,
+    download: Download<'_>,
+) -> Result<PathBuf, String> {
+    if cached.is_file() && verify(&cached, expected).is_ok() {
+        return Ok(cached);
+    }
+    let parent = cached.parent().expect("the cache path has a parent");
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("create {}: {error}", parent.display()))?;
+    // Concurrent launches (different hosts or architectures) must not share partial files.
+    let partial = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("create temporary download: {error}"))?
+        .into_temp_path();
+    download(url, &partial)?;
+    verify(&partial, expected)?;
+    partial
+        .persist(&cached)
+        .map_err(|error| format!("move {}: {error}", cached.display()))?;
+    Ok(cached)
 }
 
 /// Fetches `url` into `path` with the app's HTTP client.

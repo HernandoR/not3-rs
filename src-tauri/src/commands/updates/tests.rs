@@ -12,6 +12,7 @@ struct FakeUpdate {
     version: String,
     ferrum_migration: Option<u32>,
     ferrum_database_migration: Option<u32>,
+    fail_install: bool,
     log: Log,
 }
 
@@ -34,6 +35,9 @@ impl PendingUpdate for FakeUpdate {
 
     fn install(&self, _bytes: &[u8]) -> Result<(), String> {
         self.log.lock().unwrap().push("install");
+        if self.fail_install {
+            return Err("installation failed".into());
+        }
         Ok(())
     }
 }
@@ -52,6 +56,7 @@ fn update(log: &Log, ferrum_migration: Option<u32>) -> FakeUpdate {
         summary: None,
         ferrum_migration,
         ferrum_database_migration: None,
+        fail_install: false,
         log: Arc::clone(log),
     }
 }
@@ -94,6 +99,109 @@ fn install_stops_the_sidecar_before_the_update_installs() {
 
     assert!(result.accepted && result.completed);
     assert_eq!(*log.lock().unwrap(), ["stop sidecar", "install"]);
+}
+
+#[test]
+fn only_the_verified_compressed_payload_is_kept_for_confirmation() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    // gzip -n of "Not3", signed with a throwaway Tauri signer key and --app-version 2.0.0.
+    let package = STANDARD.decode("H4sIAAAAAAAAA/PLLzEGAOuhh+0EAAAA").unwrap();
+    let key = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3NjBBRkMyQUQ4OUE5RkUKUldUK3FZbXR3cTlncDNja2dLRGxnbmlLRmZmZWljYStOdVFENklQSTU2ZG1HNjNtTEdYMHFMd0cK";
+    let signature = "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUK3FZbXR3cTlncHl0aXM5SFJUSTJEZXE5dW16cjFnVHgrZWVUeW5hQ3BLdEtXZUlvNW8zNjlRSHp2bTJPb09KMTdzTmpGOSs3enBwdC9MVTl5dkhqR094RWY1dyt4cWdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDY3MTQxCWZpbGU6Zml4dHVyZS5negl2ZXJzaW9uOjIuMC4wCldYNGdOcUhTem5lWTF0VWlYalpIVXdXdjlSNmc0eGlvRW43WjhIb3lLcExVQmEzSmZaZS9uQmdmTHFKVHRXNWJEdFhiZGlSZGJFQ2tqQnM0UFR2WEN3PT0K";
+    let mut context = mock_context(noop_assets());
+    context.config_mut().plugins.0.insert(
+        "updater".into(),
+        serde_json::json!({"pubkey": key, "endpoints": ["https://example.invalid/latest.json"]}),
+    );
+    let app = mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+    let offer = app
+        .updater_builder()
+        .target("darwin-aarch64")
+        .build()
+        .unwrap()
+        .restore_update(serde_json::json!({
+            "version": "2.0.0",
+            "ferrumMigration": PINNED_MIGRATION,
+            "platforms": {"darwin-aarch64": {
+                "url": "https://example.invalid/Not3-Code_macos-arm64.app.tar.gz",
+                "signature": signature
+            }}
+        }))
+        .unwrap();
+    let offer = offer.expect("the fixture is a newer release");
+    let mut invalid_signature = offer.clone();
+    invalid_signature.signature = "malformed".to_string();
+    assert!(invalid_signature.verify(&package).is_err());
+    let updates = AppUpdates::new("1.0.0", Ok(()));
+    updates.finish_check(0, Ok(Some(offer)), "now");
+    let download = |bytes: Vec<u8>| {
+        let update = updates.begin_download().unwrap();
+        let result = update
+            .verify(&bytes)
+            .map(|_| bytes)
+            .map_err(|err| err.to_string());
+        updates.finish_download(result)
+    };
+    for invalid in [package[1..].to_vec(), b"Not3".to_vec()] {
+        let result = download(invalid);
+        assert_eq!(
+            result.state.error_context,
+            Some(UpdateErrorContext::Download)
+        );
+        assert!(result.state.can_retry);
+        assert!(!updates.install(None, || panic!(), || panic!()).accepted);
+    }
+    let result = download(package.clone());
+    assert_eq!(result.state.status, UpdateStatus::Downloaded);
+    assert!(!result.state.can_retry);
+    assert_eq!(updates.lock().downloaded.as_deref(), Some(&package));
+    assert!(
+        !updates
+            .install(Some("1.9.0"), || panic!(), || panic!())
+            .accepted
+    );
+}
+
+#[test]
+fn a_failed_install_cannot_reuse_the_package_with_another_offer() {
+    for switch_channel in [false, true] {
+        let updates = updates();
+        let log = Log::default();
+        let mut offer = versioned(&log, "0.2.0");
+        offer.fail_install = true;
+        updates.finish_check(0, Ok(Some(offer)), "now");
+        updates.begin_download().unwrap();
+        assert_eq!(
+            updates.download_progress(50.0).unwrap().download_percent,
+            Some(50.0)
+        );
+        assert!(updates.download_progress(50.1).is_none());
+        updates.finish_download(Ok(vec![1, 2, 3]));
+        let failed = updates.install(None, || {}, || log.lock().unwrap().push("restart"));
+        assert_eq!(
+            failed.state.error_context,
+            Some(UpdateErrorContext::Install)
+        );
+        assert_eq!(*log.lock().unwrap(), ["install", "restart"]);
+        assert_eq!(failed.state.downloaded_version.as_deref(), Some("0.2.0"));
+        if switch_channel {
+            let state = updates.set_channel(UpdateChannel::Nightly).unwrap();
+            assert_eq!(state.downloaded_version.as_deref(), Some("0.2.0"));
+        }
+        // Automatic checks cannot replace a verified package held for retry.
+        assert!(updates.begin_check().is_none());
+        assert!(
+            !updates
+                .install(Some("0.3.0"), || panic!(), || panic!())
+                .accepted
+        );
+        assert!(updates.install(Some("0.2.0"), || {}, || {}).accepted);
+    }
 }
 
 #[test]

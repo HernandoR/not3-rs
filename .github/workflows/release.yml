@@ -192,13 +192,13 @@ jobs:
       - name: Record remote Ferrum digests in the pin
         shell: bash
         run: |
-          for file in ferrum-sha256/*.sha256; do
-            target=$(basename "$file" .sha256)
-            digest=$(cut -d' ' -f1 "$file")
-            test ${#digest} -eq 64
-            echo "$target = \"$digest\"" >> ferrum.pin.toml
+          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+            for suffix in '' .sfx; do
+              digest=$(cut -d' ' -f1 "ferrum-sha256/$target$suffix.sha256")
+              [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+              printf '"%s" = "%s"\n' "$target$suffix" "$digest" >> ferrum.pin.toml
+            done
           done
-          grep -c 'unknown-linux-musl = "' ferrum.pin.toml | grep -qx 2
 
       # The updater artifacts and latest.json need both halves of the signing key pair. Without
       # them the release still builds, but installed apps cannot update to it.
@@ -219,10 +219,13 @@ jobs:
       - name: Build and release
         uses: tauri-apps/tauri-action@dev
         env:
+          NOT3_RELEASE_TARGET: ${{ matrix.target }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          # Finish compression and signing before tauri-action reads signatures and uploads.
+          tauriScript: bash scripts/release-desktop.sh
           tagName: ${{ env.TAG }}
           releaseName: 'Not3 Code ${{ env.TAG }}'
           releaseBody: |
@@ -288,7 +291,7 @@ jobs:
       - name: Install musl toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools
+          sudo apt-get install -y musl-tools zstd
 
       # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
       - name: Ferrum build cache
@@ -302,14 +305,27 @@ jobs:
 
       - name: Prepare Ferrum release asset
         run: |
-          cp src-tauri/binaries/ferrum-${{ matrix.target }} ferrum-${{ matrix.target }}
-          sha256sum ferrum-${{ matrix.target }} > ${{ matrix.target }}.sha256
+          target=${{ matrix.target }}
+          asset=ferrum-$target
+          cp "src-tauri/binaries/$asset" "$asset"
+          bash scripts/ferrum-sfx/build.sh "$asset"
+          sha256sum "$asset" > "$target.sha256"
+          sha256sum "$asset.sfx" > "$target.sfx.sha256"
+          wc -c "$asset" "$asset.sfx" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload compressed Ferrum
+        uses: actions/upload-artifact@v5
+        with:
+          name: ferrum-sfx-${{ matrix.target }}
+          path: ferrum-${{ matrix.target }}.sfx
+          compression-level: 0
+          if-no-files-found: error
 
       - name: Upload digest
         uses: actions/upload-artifact@v5
         with:
           name: ferrum-sha256-${{ matrix.target }}
-          path: ${{ matrix.target }}.sha256
+          path: ${{ matrix.target }}*.sha256
           if-no-files-found: error
 
       - name: Upload Ferrum for npm
@@ -334,10 +350,18 @@ jobs:
           pattern: ferrum-npm-*
           merge-multiple: true
           path: ferrum-release
+      - name: Download compressed Ferrum binaries
+        uses: actions/download-artifact@v5
+        with:
+          pattern: ferrum-sfx-*
+          merge-multiple: true
+          path: ferrum-release
       - name: Attach Ferrum release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "$TAG" ferrum-release/ferrum-x86_64-unknown-linux-musl ferrum-release/ferrum-aarch64-unknown-linux-musl --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          gh release upload "$TAG" ferrum-release/ferrum-{x86_64,aarch64}-unknown-linux-musl{,.sfx} \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
   # `npx @not3code/not3` runs Ferrum on any machine. scripts/assemble-npm.ts packs one
   # @not3code/not3-<os>-<cpu> package per platform and the @not3code/not3 launcher; see
@@ -398,7 +422,7 @@ jobs:
   # The app offers an update only when latest.json states the database migration of the Ferrum
   # it bundles, and only up to the migration the running build is pinned to.
   updater-feed:
-    needs: publish-tauri
+    needs: attach-ferrum-release-assets
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -414,10 +438,14 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json; then
+          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.assets' > assets.json
+          if ! jq -e 'any(.[]; .name == "latest.json")' assets.json >/dev/null; then
             echo "::warning::The release has no latest.json (no updater artifacts were built)."
             exit 0
           fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          jq -e --slurpfile assets assets.json -f scripts/verify-update-feed.jq latest.json
           migration=$(sed -n 's/^database_migration = \([0-9][0-9]*\)$/\1/p' ferrum.pin.toml)
           test -n "$migration"
           # ferrumMigration is the oldest home migration the bundled Ferrum opens (it migrates from
