@@ -32,6 +32,7 @@ upstream T3 Code (see "Upstream").
 - `fork/`, `scripts/lib/fork/` and `scripts/fork-*`: the fork's rebrand-at-build tooling.
 - `apps/server`, `apps/desktop`, `apps/mobile`, `apps/marketing`, `infra/`, `packages/ssh`.
   The server is Ferrum, bundled as a sidecar. The Tauri shell replaces the Electron desktop.
+  The [iOS client](./ios-client.md) is a separate, selective port of mobile functionality.
 
 ## Brand
 

@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Not3 Code",
+    "slug": "not3-code",
+    "version": "0.1.0",
+    "platforms": ["ios"],
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "icon": "../../src-tauri/icons/icon.png",
+    "ios": {
+      "bundleIdentifier": "io.github.hernandor.not3code.mobile",
+      "supportsTablet": true,
+      "requireFullScreen": false,
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connect to your computer running Not3 Code on your LAN or private network.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
+      }
+    },
+    "plugins": ["expo-secure-store"]
+  }
+}
