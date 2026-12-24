@@ -2,7 +2,11 @@ import { SshConnectionProfile, SshConnectionTarget } from "@t3tools/client-runti
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { managedUpdateTarget, reconnectManagedServer } from "./RemoteServerUpdate.logic";
+import {
+  blockedServerUpdate,
+  managedUpdateTarget,
+  reconnectManagedServer,
+} from "./RemoteServerUpdate.logic";
 
 const host = { hostname: "dev.example.org", alias: "dev", username: "user", port: 22 };
 const route = (connectionId: string) => {
@@ -17,6 +21,14 @@ const route = (connectionId: string) => {
 const entry = { ...route("first"), enabled: true, alternateRoutes: [route("active")] };
 
 describe("remote server updates", () => {
+  it("prefers the built-in updater even when the old server also needs a protocol upgrade", () => {
+    const outdated = { ...entry, serverUpgrade: {} };
+    expect(blockedServerUpdate({ ...outdated, serverUpdateRequired: true })).toBe("self-update");
+    expect(blockedServerUpdate(outdated)).toBe("guidance");
+    expect(blockedServerUpdate({ ...outdated, enabled: false })).toBeNull();
+    expect(blockedServerUpdate(entry)).toBeNull();
+  });
+
   it("uses only the route the launcher identified as managed", () => {
     expect(managedUpdateTarget(entry, "active")?.alias).toBe("active");
     expect(managedUpdateTarget(entry, undefined)).toBeNull();

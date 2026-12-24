@@ -23048,5 +23048,10 @@
     "Mettez à jour l’application ",
     ["brand"],
     " qui a lancé le serveur, redémarrez-le et reconnectez-vous. Pour un serveur autonome, arrêtez-le, exécutez cette commande sur l’hôte avec les options initiales, puis reconnectez-vous."
+  ],
+  "98120017be052cde": [
+    "Mettez d’abord cette application de bureau à jour vers la version ",
+    ["version"],
+    ". Après son redémarrage, reconnectez-vous pour mettre à jour le serveur SSH."
   ]
 }

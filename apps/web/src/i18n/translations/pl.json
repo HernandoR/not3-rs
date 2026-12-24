@@ -24583,5 +24583,10 @@
     "Zaktualizuj aplikację ",
     ["brand"],
     ", która uruchomiła serwer, uruchom go ponownie i połącz się ponownie. Jeśli serwer działa samodzielnie, zatrzymaj go, wykonaj na hoście poniższe polecenie z dotychczasowymi opcjami i połącz się ponownie."
+  ],
+  "98120017be052cde": [
+    "Najpierw zaktualizuj tę aplikację komputerową do wersji ",
+    ["version"],
+    ". Po jej ponownym uruchomieniu połącz się jeszcze raz, aby zaktualizować serwer SSH."
   ]
 }

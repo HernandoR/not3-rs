@@ -1,5 +1,6 @@
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
+import { blockedServerUpdate } from "../RemoteServerUpdate.logic";
 import { RemoteServerUpdate } from "../RemoteServerUpdate";
 import { SessionPermissions } from "./SessionPermissions";
 import {
@@ -196,7 +197,7 @@ export function SavedBackendListRow({
   const [databaseDirOpen, setDatabaseDirOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
-  const needsServerUpgrade = environment.entry.serverUpgrade !== undefined;
+  const blockedUpdate = unsupported ? blockedServerUpdate(environment.entry) : null;
   const blocked = unsupported && !canRetryUnsupportedConnection(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
@@ -300,7 +301,7 @@ export function SavedBackendListRow({
 
   const showRemoteHelp =
     serverUpdateState.status !== "running" &&
-    ((needsServerUpgrade && environment.entry.enabled) ||
+    (blockedUpdate === "guidance" ||
       (showUpdateAction && resolveServerSelfUpdateCapability(environment.serverConfig) === null));
 
   const statusTooltip = `${
@@ -444,10 +445,7 @@ export function SavedBackendListRow({
         </>
       }
     >
-      {unsupported &&
-      !showRemoteHelp &&
-      environment.entry.serverUpdateRequired === true &&
-      serverUpdateState.status !== "running" ? (
+      {blockedUpdate === "self-update" && serverUpdateState.status !== "running" ? (
         <OutdatedServerUpdateAction
           environmentId={environmentId}
           serverLabel={gt({

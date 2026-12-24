@@ -6,6 +6,7 @@ import {
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
+  describeUpdateEverything,
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
@@ -74,6 +75,21 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
+  it("keeps the fleet target on manual rows even if the desktop update trails the registry", () => {
+    const { skipped } = collectServerUpdateTargets(
+      [machine("manual", "0.2.3", undefined)],
+      "0.2.5",
+    );
+    const { rows } = describeUpdateEverything({
+      localVersion: "0.2.4",
+      localMachines: [],
+      servers: [],
+      skipped,
+      providerMachines: [],
+    });
+    expect(rows.find((row) => row.label === "manual")?.manualUpdateVersion).toBe("0.2.5");
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [
@@ -104,8 +120,8 @@ describe("collectServerUpdateTargets", () => {
       ["service", "0.0.50"],
       ["other-desktop", "0.0.50"],
     ]);
-    expect(skipped.filter((entry) => entry.manualUpdate).map((entry) => entry.label)).toEqual([
-      "manual",
+    expect(skipped.filter((entry) => entry.manualUpdateVersion)).toEqual([
+      expect.objectContaining({ label: "manual", manualUpdateVersion: "0.0.50" }),
     ]);
     expect(skipped.map((entry) => [entry.label, entry.reason])).toEqual([
       ["nightly-service", "on the nightly channel"],

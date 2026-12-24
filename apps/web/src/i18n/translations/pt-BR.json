@@ -22981,5 +22981,10 @@
     "Atualize o aplicativo ",
     ["brand"],
     " que iniciou o servidor, reinicie o servidor e reconecte. Se o servidor for independente, pare-o e execute este comando no host com as opções originais. Depois reconecte."
+  ],
+  "98120017be052cde": [
+    "Primeiro, atualize este aplicativo para desktop para a versão ",
+    ["version"],
+    ". Quando ele reiniciar, reconecte para atualizar o servidor SSH."
   ]
 }

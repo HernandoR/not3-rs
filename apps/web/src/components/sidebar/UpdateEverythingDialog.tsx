@@ -276,8 +276,11 @@ function UpdateEverythingDialogContent({
                         <span className="max-w-32 min-w-0">
                           <MiddleTruncate value={row.label} />
                         </span>
-                        {row.manualUpdate && row.environmentId !== null ? (
-                          <RemoteServerUpdate environmentId={row.environmentId} />
+                        {row.manualUpdateVersion && row.environmentId !== null ? (
+                          <RemoteServerUpdate
+                            environmentId={row.environmentId}
+                            targetVersion={row.manualUpdateVersion}
+                          />
                         ) : (
                           <span className="wrap-anywhere">{row.skipped}</span>
                         )}

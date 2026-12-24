@@ -22613,5 +22613,10 @@
     "Update the ",
     ["brand"],
     " app that started the server, then restart and reconnect. For a standalone server, stop it and run this on the host with the original options, then reconnect."
+  ],
+  "98120017be052cde": [
+    "Update this desktop app to ",
+    ["version"],
+    " first. After it restarts, reconnect to update the SSH server."
   ]
 }

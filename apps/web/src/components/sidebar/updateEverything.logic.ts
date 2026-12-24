@@ -73,7 +73,7 @@ export interface SkippedMachine {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly reason: string;
-  readonly manualUpdate?: boolean;
+  readonly manualUpdateVersion?: string;
 }
 
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
@@ -138,7 +138,7 @@ export function collectServerUpdateTargets(
         environmentId: machine.environmentId,
         label: machine.label,
         reason: resolve(msg("needs a manual update")),
-        manualUpdate: true,
+        manualUpdateVersion: targetVersion,
       });
       continue;
     }
@@ -796,7 +796,7 @@ export interface UpdateEverythingRow {
   readonly label: string;
   readonly app: "this-app" | "server" | "desktop-app" | null;
   readonly skipped: string | null;
-  readonly manualUpdate?: boolean;
+  readonly manualUpdateVersion?: string;
   readonly providers: ReadonlyArray<string>;
 }
 
@@ -1029,7 +1029,7 @@ export function describeUpdateEverything(
   for (const machine of plan.skipped) {
     update(machine.environmentId, machine.label, {
       skipped: machine.reason,
-      ...(machine.manualUpdate ? { manualUpdate: true } : {}),
+      ...(machine.manualUpdateVersion ? { manualUpdateVersion: machine.manualUpdateVersion } : {}),
     });
   }
 
