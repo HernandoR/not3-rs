@@ -9,7 +9,9 @@
 #   NOT3_BOOTSTRAP_TOKEN  the token a newly started server accepts for 24 hours
 #   NOT3_NEEDS_PAIRING    1 when the app holds no session for this host
 #   NOT3_STOP_ELECTRON    1 when the user agreed to stop Electron Not3's server
-#   NOT3_SHA256           the sha256 a staged binary must have (may be empty)
+#   NOT3_SHA256           the required digest of the installed executable
+#   NOT3_SFX_SHA256       when set, verify the self-extractor before running it
+#   NOT3_RELEASE_URL      when set, try fetching the archive before asking for a push
 #   NOT3_DATABASE_DIR     an absolute folder for Ferrum's SQLite files, such as a local disk when
 #                         the data folder is on a network file system (may be empty: they stay in
 #                         userdata)
@@ -85,7 +87,7 @@ release_lock() {
 }
 WAITED=0
 UNOWNED=0
-until mkdir "$LOCK" 2>/dev/null; do
+until mkdir -m 700 "$LOCK" 2>/dev/null; do
   OWNER="$(lock_owner)"
   if [ -n "$OWNER" ]; then
     UNOWNED=0
@@ -250,24 +252,66 @@ if [ -n "$OWNER_PID" ]; then
   fi
 fi
 
-# 4. Install: the app pushed the binary to the staging file; it moves into place in one rename.
-if [ ! -x "$BINARY" ]; then
-  rm -f "$STAGED.part"
-  if [ ! -f "$STAGED" ]; then
-    printf '{"step":"need-binary","arch":"%s"}\n' "$ARCH"
-    exit 0
+# 4. Install. Never consume a staging file left over from an earlier, interrupted launch
+# until this launch has supplied the digest for the probed architecture.
+need_binary() {
+  printf '{"step":"need-binary","arch":"%s"}\n' "$ARCH"
+  exit 0
+}
+digest() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum <"$1" | cut -d ' ' -f 1
+  else
+    shasum -a 256 <"$1" | cut -d ' ' -f 1
   fi
-  if [ -n "${NOT3_SHA256:-}" ] && command -v sha256sum >/dev/null 2>&1; then
-    ACTUAL="$(sha256sum "$STAGED" | cut -d ' ' -f 1)"
-    if [ "$ACTUAL" != "$NOT3_SHA256" ]; then
-      rm -f "$STAGED"
-      fail "The pushed Ferrum binary has sha256 $ACTUAL, not the pinned $NOT3_SHA256. It was deleted."
+}
+fetch_archive() {
+  # Bound the time holding the launch lock. A missing downloader, proxy failure or slow
+  # connection hands the transfer back to the desktop.
+  if command -v curl >/dev/null 2>&1; then
+    curl -q -fsSL --connect-timeout 8 --max-time 90 --proto '=https' -o "$1" "$NOT3_RELEASE_URL"
+  elif command -v wget >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    timeout 90 wget -q -T 8 -t 1 -O "$1" "$NOT3_RELEASE_URL"
+  else
+    return 1
+  fi
+}
+if [ ! -x "$BINARY" ]; then
+  command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail "Ferrum installation needs sha256sum or shasum."
+  [ -n "$NOT3_SHA256" ] || need_binary
+  if [ -n "$NOT3_SFX_SHA256" ]; then
+    ARCHIVE="$LOCK/ferrum.sfx"
+    if [ -n "$NOT3_RELEASE_URL" ]; then
+      (ulimit -f 262144 && fetch_archive "$ARCHIVE") || need_binary
+    else
+      [ -f "$STAGED.sfx" ] || need_binary
+      mv "$STAGED.sfx" "$ARCHIVE"
     fi
+    [ -f "$ARCHIVE" ] && [ ! -L "$ARCHIVE" ] || need_binary
+    if [ "$(digest "$ARCHIVE")" != "$NOT3_SFX_SHA256" ]; then
+      rm -f "$ARCHIVE"
+      [ -z "$NOT3_RELEASE_URL" ] || need_binary
+      fail "The pushed Ferrum archive does not match its pinned sha256."
+    fi
+    # Execute only the pinned package, inside the private launch directory.
+    chmod 700 "$ARCHIVE"
+    if ! (ulimit -f 524288 && "$ARCHIVE" --stdout </dev/null >"$LOCK/ferrum"); then
+      rm -f "$ARCHIVE"
+      fail "Could not decompress the Ferrum archive."
+    fi
+    rm -f "$ARCHIVE"
+  else
+    [ -f "$STAGED" ] || need_binary
+    mv "$STAGED" "$LOCK/ferrum"
+  fi
+  ACTUAL="$(digest "$LOCK/ferrum")"
+  if [ "$ACTUAL" != "$NOT3_SHA256" ]; then
+    fail "The Ferrum binary has sha256 $ACTUAL, not the pinned $NOT3_SHA256. It was deleted."
   fi
   PARTIAL="$VERSIONS_DIR/.$NOT3_COMMIT.$$"
   rm -rf "$PARTIAL" "$VERSIONS_DIR/$NOT3_COMMIT"
   mkdir -p "$PARTIAL"
-  mv "$STAGED" "$PARTIAL/ferrum"
+  mv "$LOCK/ferrum" "$PARTIAL/ferrum"
   chmod 755 "$PARTIAL/ferrum"
   mv "$PARTIAL" "$VERSIONS_DIR/$NOT3_COMMIT"
   printf '{"step":"install","path":"%s"}\n' "$(json_string "$BINARY")"

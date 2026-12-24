@@ -353,13 +353,13 @@ impl SshEnvironments {
                 sha256: None,
                 database_dir: database_dir.clone(),
             };
-            let binary_for = |arch: &str| self.artifacts.binary_for(arch, hooks.download);
             let started = std::time::SystemTime::now();
             let launched = install::launch(
                 &session,
                 request,
                 &LaunchHooks {
-                    binary_for: &binary_for,
+                    artifacts: &self.artifacts,
+                    download: hooks.download,
                     confirm_stop_electron: hooks.confirm_stop_electron,
                 },
             )?;

@@ -529,12 +529,12 @@ impl WslBackend {
             sha256: None,
             database_dir: None,
         };
-        let binary_for = |arch: &str| self.artifacts.binary_for(arch, hooks.download);
         let launched = install::launch(
             &shell,
             request,
             &LaunchHooks {
-                binary_for: &binary_for,
+                artifacts: &self.artifacts,
+                download: hooks.download,
                 confirm_stop_electron: hooks.confirm_stop_electron,
             },
         )?;

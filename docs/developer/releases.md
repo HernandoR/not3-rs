@@ -172,6 +172,62 @@ for v in /Volumes/Not3\ Code*; do hdiutil detach "$v"; done
 killall Dock
 ```
 
+## Compressed updates
+
+Stable and Beta use the same signed full packages. `scripts/release-desktop.sh` runs
+inside the Tauri action before upload. Keep the native formats so installed clients can
+upgrade without a transition release.
+
+| Target | Updater payload |
+| --- | --- |
+| macOS | Keep the smaller of Tauri's `.app.tar.gz` and gzip level 9 over the identical tar stream. Sign the replacement with the app version. Manual DMGs stay separate. |
+| Linux | Bundle the AppImage SquashFS and deb data with xz before Tauri signs them. Apply the deb compression config only at bundle time. |
+| Windows | Use LZMA inside the signed NSIS installer. |
+
+Before publishing the migration fields or copying the Beta feed, `scripts/verify-update-feed.jq`
+checks both the generic platform keys and installer-specific keys against this release's
+asset URLs and requires a signature for each. The updater verifies the actual bytes before
+installation. After a failed install the updater keeps the verified package for retry and blocks new checks.
+
+### Remote Ferrum self-extractors
+
+CI publishes each Linux musl binary alongside `ferrum-<target>.sfx`. On each architecture
+`scripts/ferrum-sfx/build.sh` verifies the pinned [Zstandard release](https://github.com/facebook/zstd/releases/tag/v1.5.7),
+generates its single-file decoder (`zstddeclib.c`) and statically links it with musl and
+a read-only Zstd level 19 frame. The package streams a single executable to stdout with
+`--stdout` and includes the upstream BSD license via `--license`. The host needs no
+installed Zstd or root privileges. The release build checks static linking, the license
+and a byte-for-byte round trip before upload.
+
+The desktop embeds the SHA-256 digests of the executable and self-extractor under
+`"<target>"` and `"<target>.sfx"` in the pin. When the host needs a binary it reports
+its architecture and gets one chance to download the package directly via HTTPS. On
+failure the desktop downloads, verifies, caches and pushes the package via SSH or WSL.
+The launcher verifies the package **before executing it**, checks the exit status and
+verifies the extracted binary before installation. Older pins and unavailable compressed
+downloads retain the plain binary path. A failed extraction stops installation.
+
+### Measuring a release
+
+For each target compare the same build with the previous packaging settings. Record bytes
+on the wire and elapsed time from download through extraction and restart on the same
+machine and connection. Exercise both feeds with a previously released client, check that
+the install prompt still appears, and reject a modified package before replacing the app.
+For remote installs also test a host without GitHub access and check the staging transfer.
+
+Offline measurements on v0.2.3-beta.5, with identical decompressed contents:
+
+| Sample | Original bytes | Repacked bytes | Change |
+| --- | ---: | ---: | ---: |
+| Linux x64 Ferrum, Zstd -19 including extractor | 98,151,832 | 25,065,592 | −74.5% |
+| Linux arm64 Ferrum, Zstd -19 including extractor | 84,653,088 | 22,284,352 | −73.7% |
+| Linux x64 deb, replacing only data.tar.gz with xz level 6 | 133,975,370 | 119,487,478 | −10.8% |
+| macOS arm64 updater, gzip -9 | 127,966,882 | 126,553,697 | −1.1% |
+
+The Ferrum samples used Alpine musl containers. On the test Mac, decoding the deb data in memory
+took 0.23 s for gzip and 1.08 s for xz. Measure the final signed CI outputs and end-to-end
+upgrade time separately.
+
 ## The update feed and the database migration
 
 `tauri-action` merges each platform's entry into the release's `latest.json`. A last job,

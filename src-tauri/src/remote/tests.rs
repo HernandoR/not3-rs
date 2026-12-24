@@ -97,7 +97,12 @@ impl Home {
             bootstrap_token: token.to_string(),
             needs_pairing: false,
             stop_electron: false,
-            sha256: None,
+            sha256: artifacts::sha256_of(
+                &self
+                    .not3()
+                    .join(format!("ferrum/staging/{COMMIT}.{launcher_id}")),
+            )
+            .ok(),
             database_dir: None,
         }
     }
@@ -149,7 +154,7 @@ impl Home {
             .stdin
             .take()
             .unwrap()
-            .write_all(request.script().as_bytes())
+            .write_all(request.script(None, false).as_bytes())
             .unwrap();
         let output = child.wait_with_output().unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -807,27 +812,232 @@ impl Transport for LocalTransport<'_> {
     }
 }
 
+/// Exercise the real launcher with a local release and no network. No Linux /proc access
+/// is needed on the first launch, so this also covers the protocol on macOS.
+fn sfx_release(curl: &str) -> (Home, Artifacts) {
+    let mut home = Home::new();
+    let root = home.dir.path();
+    let bin = root.join("bin");
+    write_executable(
+        &bin.join("uname"),
+        "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
+    );
+    write_executable(
+        &bin.join("curl"),
+        &format!(
+            r#"#!/bin/sh
+while [ "$1" != "-o" ]; do shift || exit 1; done
+echo "$3" >>"$HOME/fetched"
+{curl}
+"#
+        ),
+    );
+    home.path_prefix = Some(bin);
+    let binary = root.join("release");
+    write_executable(&binary, FAKE_FERRUM);
+    // Exercise the launcher's SFX contract. CI separately round-trips the native decoder.
+    let archive = root.join("release.sfx");
+    std::fs::write(
+        &archive,
+        r#"#!/bin/sh
+[ "$1" = --stdout ] || exit 2
+cat "$HOME/release"
+"#,
+    )
+    .unwrap();
+    let sha = artifacts::sha256_of(&binary).unwrap();
+    let sfx_sha = artifacts::sha256_of(&archive).unwrap();
+    let artifacts = Artifacts {
+        pin: Pin::parse(&format!(
+            r#"commit = "{COMMIT}"
+[sha256]
+"x86_64-unknown-linux-musl" = "{sha}"
+"x86_64-unknown-linux-musl.sfx" = "{sfx_sha}"
+"#
+        )),
+        cache_dir: root.join("cache"),
+        release_tag: "v0.1.0".into(),
+        local_build_dir: None,
+    };
+    (home, artifacts)
+}
+
+#[test]
+fn sfx_host_fetch_avoids_the_desktop_download_and_push() {
+    let (home, artifacts) = sfx_release(r#"cp "$HOME/release.sfx" "$2""#);
+    let transport = LocalTransport {
+        home: &home,
+        staged: RefCell::new(vec![]),
+    };
+    install::launch(
+        &transport,
+        home.request(LAUNCHER, "token"),
+        &LaunchHooks {
+            artifacts: &artifacts,
+            download: &|_, _| panic!("download on host only"),
+            confirm_stop_electron: &|_| unreachable!(),
+        },
+    )
+    .unwrap();
+    assert!(transport.staged.borrow().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(home.dir.path().join("fetched")).unwrap(),
+        format!(
+            "{}/download/v0.1.0/ferrum-x86_64-unknown-linux-musl.sfx\n",
+            artifacts::RELEASES_URL
+        )
+    );
+    assert_eq!(
+        home.read(&format!("ferrum/versions/{COMMIT}/ferrum")),
+        FAKE_FERRUM
+    );
+}
+
+#[test]
+fn sfx_wrong_host_digest_falls_back_to_verified_compressed_push() {
+    let (home, artifacts) = sfx_release(r#"echo corrupted >"$2""#);
+    let transport = LocalTransport {
+        home: &home,
+        staged: RefCell::new(vec![]),
+    };
+    install::launch(
+        &transport,
+        home.request(LAUNCHER, "token"),
+        &LaunchHooks {
+            artifacts: &artifacts,
+            download: &|url, path| {
+                assert!(url.ends_with("ferrum-x86_64-unknown-linux-musl.sfx"));
+                std::fs::copy(home.dir.path().join("release.sfx"), path).unwrap();
+                Ok(())
+            },
+            confirm_stop_electron: &|_| unreachable!(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        *transport.staged.borrow(),
+        [format!("ferrum/staging/{COMMIT}.{LAUNCHER}.sfx")]
+    );
+    artifacts
+        .sfx_for("x86_64")
+        .unwrap()
+        .download(&|_, _| panic!("already cached"))
+        .unwrap();
+    assert_eq!(
+        home.read(&format!("ferrum/versions/{COMMIT}/ferrum")),
+        FAKE_FERRUM
+    );
+}
+
+#[test]
+fn sfx_unavailable_on_host_and_desktop_uses_verified_plain_release() {
+    let (home, artifacts) = sfx_release("exit 1");
+    let transport = LocalTransport {
+        home: &home,
+        staged: RefCell::new(vec![]),
+    };
+    install::launch(
+        &transport,
+        home.request(LAUNCHER, "token"),
+        &LaunchHooks {
+            artifacts: &artifacts,
+            download: &|url, path| {
+                if url.ends_with(".sfx") {
+                    return Err("HTTP 404".into());
+                }
+                std::fs::write(path, FAKE_FERRUM).unwrap();
+                Ok(())
+            },
+            confirm_stop_electron: &|_| unreachable!(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        *transport.staged.borrow(),
+        [format!("ferrum/staging/{COMMIT}.{LAUNCHER}")]
+    );
+}
+
+#[test]
+fn sfx_rejects_corrupt_download_and_checks_both_digests_on_host() {
+    let (home, artifacts) = sfx_release("exit 1");
+    let mut asset = artifacts.sfx_for("x86_64").unwrap();
+    let error = asset
+        .download(&|_, path| {
+            std::fs::write(path, "corrupt").unwrap();
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(error.contains("not the pinned"));
+    assert!(walk(&artifacts.cache_dir).is_empty());
+
+    let transport = LocalTransport {
+        home: &home,
+        staged: RefCell::new(vec![]),
+    };
+    let request = home.request(LAUNCHER, "token");
+    let archive = format!("{}.sfx", request.staged_name());
+    let binary = home.dir.path().join("release");
+    let untrusted = home.dir.path().join("untrusted");
+    write_executable(&untrusted, "#!/bin/sh\ntouch \"$HOME/ran-untrusted\"\n");
+    transport.stage(&untrusted, &archive).unwrap();
+    let error = transport
+        .run_script(&request.script(Some(&asset), false))
+        .unwrap_err();
+    assert!(error.contains("archive does not match"), "{error}");
+    assert!(!home.dir.path().join("ran-untrusted").exists());
+    // Even a pinned extractor that emits correct bytes but exits unsuccessfully
+    // must leave the old installation untouched.
+    let failed = home.dir.path().join("failed");
+    write_executable(&failed, "#!/bin/sh\ncat \"$HOME/release\"\nexit 1\n");
+    let original = asset.sfx_sha256.clone();
+    asset.sfx_sha256 = artifacts::sha256_of(&failed).unwrap();
+    transport.stage(&failed, &archive).unwrap();
+    let error = transport
+        .run_script(&request.script(Some(&asset), false))
+        .unwrap_err();
+    assert!(error.contains("Could not decompress"), "{error}");
+    asset.sfx_sha256 = original;
+    asset.sha256 = "0".repeat(64);
+    transport
+        .stage(&binary.with_extension("sfx"), &archive)
+        .unwrap();
+    let error = transport
+        .run_script(&request.script(Some(&asset), false))
+        .unwrap_err();
+    assert!(error.contains("not the pinned"), "{error}");
+    assert!(!home
+        .not3()
+        .join(format!("ferrum/versions/{COMMIT}/ferrum"))
+        .exists());
+    assert!(walk(&home.not3().join("ferrum/staging")).is_empty());
+}
+
 #[test]
 #[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
 fn launch_pushes_the_binary_the_launcher_asks_for_and_returns_the_new_server() {
     let home = Home::new();
-    let binary = home.dir.path().join("downloaded-ferrum");
-    write_executable(&binary, FAKE_FERRUM);
+    let target = artifacts::target_for_arch(std::env::consts::ARCH).unwrap();
+    write_executable(
+        &home.dir.path().join(format!("ferrum-{target}")),
+        FAKE_FERRUM,
+    );
     let transport = LocalTransport {
         home: &home,
         staged: RefCell::new(Vec::new()),
     };
-    let arches = RefCell::new(Vec::new());
-    let binary_for = |arch: &str| {
-        arches.borrow_mut().push(arch.to_string());
-        Ok(binary.clone())
+    let artifacts = Artifacts {
+        pin: Pin::parse(&format!("commit = \"{COMMIT}\"\n")),
+        cache_dir: home.dir.path().join("cache"),
+        release_tag: "v0.0.0".into(),
+        local_build_dir: Some(home.dir.path().to_owned()),
     };
-
     let launched = install::launch(
         &transport,
         home.request(LAUNCHER, "fresh-token"),
         &LaunchHooks {
-            binary_for: &binary_for,
+            artifacts: &artifacts,
+            download: &|_, _| panic!("development binary is local"),
             confirm_stop_electron: &|_| panic!("no Electron server runs"),
         },
     )
@@ -844,7 +1054,6 @@ fn launch_pushes_the_binary_the_launcher_asks_for_and_returns_the_new_server() {
             backup: None,
         }
     );
-    assert_eq!(arches.borrow().len(), 1);
     assert_eq!(
         transport.staged.borrow().as_slice(),
         [format!("ferrum/staging/{COMMIT}.{LAUNCHER}")]
@@ -871,7 +1080,13 @@ fn launch_refuses_without_stopping_electrons_server_when_the_user_declines() {
         &transport,
         home.request(LAUNCHER, "token"),
         &LaunchHooks {
-            binary_for: &|_| panic!("nothing is installed"),
+            artifacts: &Artifacts {
+                pin: Pin::bundled(),
+                cache_dir: home.dir.path().join("cache"),
+                release_tag: "v0.0.0".into(),
+                local_build_dir: None,
+            },
+            download: &|_, _| panic!("nothing is installed"),
             confirm_stop_electron: &decline,
         },
     )
@@ -968,6 +1183,30 @@ fn a_refused_sign_in_asks_for_a_password_and_later_commands_reuse_the_master() {
             .trim(),
         "through-the-master"
     );
+}
+
+#[test]
+fn standalone_ssh_skips_recompressing_sfx_transfers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut client = fake_ssh_client(dir.path());
+    client.control_dir = None;
+    write_executable(
+        &dir.path().join("ssh"),
+        r#"#!/bin/sh
+echo "$*" >>"$(dirname "$0")/ssh.log"
+cat >/dev/null
+"#,
+    );
+    let session = client
+        .open(&target(), Vec::new(), None, &|_| None, &never_trusts)
+        .unwrap();
+    let binary = dir.path().join("binary");
+    std::fs::write(&binary, "bytes").unwrap();
+    session.stage(&binary, "file.sfx").unwrap();
+    session.stage(&binary, "file").unwrap();
+    let commands = read_log(&dir.path().join("ssh.log"));
+    assert!(commands[1].contains("Compression=no"));
+    assert!(commands[2].contains("Compression=yes"));
 }
 
 #[test]

@@ -394,6 +394,7 @@ impl<U: PendingUpdate> Updates<U> {
         match inner.offer.clone() {
             Some(offer) if downloadable => {
                 inner.state.status = UpdateStatus::Downloading;
+                inner.state.can_retry = false;
                 inner.state.download_percent = Some(0.0);
                 inner.state.message = None;
                 inner.state.error_context = None;
