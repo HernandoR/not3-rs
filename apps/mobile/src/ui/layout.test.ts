@@ -1,6 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
-import { clearSentDraft, filterThreads, sidebarWidth } from "./layout.ts";
+import { filterThreads, sidebarWidth } from "./layout.ts";
 
 NodeTest.test("compact windows and landscape phones stay single-pane", () => {
   NodeAssert.equal(sidebarWidth(393, 852), null);
@@ -23,14 +23,4 @@ NodeTest.test("search matches project or thread without changing server order", 
   NodeAssert.deepEqual(filterThreads(threads, " ferruM "), threads);
   NodeAssert.deepEqual(filterThreads(threads, "not3"), [threads[1]]);
   NodeAssert.deepEqual(filterThreads(threads, "unknown"), []);
-});
-
-NodeTest.test("a delayed send cannot clear another thread or replace newer input", () => {
-  const drafts = new Map([
-    ["a", "first"],
-    ["b", "second"],
-  ]);
-  NodeAssert.equal(clearSentDraft(drafts, "a", "old text"), drafts);
-  NodeAssert.deepEqual([...clearSentDraft(drafts, "a", "first")], [["b", "second"]]);
-  NodeAssert.equal(drafts.size, 2);
 });

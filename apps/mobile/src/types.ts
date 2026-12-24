@@ -27,6 +27,8 @@ export type WorkspaceProps = {
   onSelect: (id: string | null) => void;
   onRefresh: () => void;
   onDisconnect: () => void;
-  onSend: (text: string) => Promise<boolean>;
-  onApprove: (requestId: string, allow: boolean) => void;
+  drafts: Map<string, string>;
+  onDraft: (id: string, text: string) => void;
+  onSend: (id: string) => Promise<boolean>;
+  onApprove: (id: string, requestId: string, allow: boolean) => void;
 };

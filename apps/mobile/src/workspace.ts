@@ -2,6 +2,7 @@ import type { Conversation, MobileClient, Thread } from "./types.ts";
 
 interface Snapshot {
   threads: Thread[];
+  drafts: Map<string, string>;
   selectedId: string | null;
   conversation: Conversation | null;
   loading: boolean;
@@ -14,6 +15,7 @@ interface Snapshot {
 export function createWorkspace(open: () => MobileClient) {
   let state: Snapshot = {
     threads: [],
+    drafts: new Map(),
     selectedId: null,
     conversation: null,
     loading: false,
@@ -25,7 +27,9 @@ export function createWorkspace(open: () => MobileClient) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let failureCount = 0;
-  let mutationError: string | null = null;
+  const errors = new Map<string, string>();
+  const answered = new Map<string, Set<string>>();
+  let writing: string | null = null;
 
   function update(changes: Partial<Snapshot>) {
     state = { ...state, ...changes };
@@ -34,23 +38,33 @@ export function createWorkspace(open: () => MobileClient) {
 
   async function refresh() {
     clearTimeout(timer);
-    if (!client || state.busy) return;
+    if (!client || writing !== null) return;
     const current = ++generation;
+    const mutationError = errors.get(state.selectedId ?? "") ?? null;
     const { selectedId } = state;
     if (!state.threads.length || (selectedId && !state.conversation)) update({ loading: true });
     try {
-      const [threads, conversation] = await Promise.all([
+      const [threads, projection] = await Promise.all([
         client.listThreads(),
         selectedId ? client.readThread(selectedId) : null,
       ]);
       if (current !== generation) return;
       failureCount = 0;
-      update({ threads, conversation, loading: false, error: mutationError });
+      let conversation = projection;
+      const hidden = selectedId && answered.get(selectedId);
+      if (conversation && hidden) {
+        conversation = {
+          ...conversation,
+          approvals: conversation.approvals.filter(({ id }) => !hidden.has(id)),
+        };
+      }
+      update({ threads, conversation, loading: false, busy: false, error: mutationError });
     } catch {
       if (current !== generation) return;
       failureCount++;
       update({
         loading: false,
+        busy: false,
         error: mutationError ?? "Cannot refresh. Check the computer and network, or pair again.",
       });
     } finally {
@@ -63,27 +77,50 @@ export function createWorkspace(open: () => MobileClient) {
     }
   }
 
-  async function submit(action: (rpc: MobileClient, id: string) => Promise<void>) {
-    const { selectedId } = state;
-    if (!client || !selectedId || state.busy || !state.conversation) return false;
+  async function submit(
+    id: string,
+    action: { text: string } | { request: string; allow: boolean },
+  ) {
+    if (!client || state.selectedId !== id || state.busy || !state.conversation || state.error)
+      return false;
     const target = client;
     generation++;
     clearTimeout(timer);
-    mutationError = null;
-    update({ busy: true, error: null, loading: false });
+    writing = id;
+    update({ busy: true, loading: false });
     try {
-      await action(target, selectedId);
-      return client === target && state.selectedId === selectedId;
+      if ("text" in action) await target.send(id, action.text);
+      else await target.approve(id, action.request, action.allow);
     } catch {
-      if (client === target)
-        mutationError = "Action not confirmed. Check the thread before trying again.";
+      if (client !== target) return false;
+      writing = null;
+      errors.set(id, "Action not confirmed. Check the thread before trying again.");
+      await refresh();
       return false;
-    } finally {
-      if (client === target) {
-        update({ busy: false, error: mutationError });
-        await refresh();
+    }
+    if (client !== target) return false;
+    writing = null;
+    // Commit the acknowledgement to its original thread before unlocking.
+    // A stale projection must not make an answered request actionable again.
+    if ("text" in action) {
+      if (state.drafts.get(id) === action.text) {
+        const drafts = new Map(state.drafts);
+        drafts.delete(id);
+        update({ drafts });
+      }
+    } else {
+      const hidden = answered.get(id) ?? new Set<string>();
+      hidden.add(action.request);
+      answered.set(id, hidden);
+      if (state.selectedId === id && state.conversation) {
+        const { messages, approvals } = state.conversation;
+        update({
+          conversation: { messages, approvals: approvals.filter((a) => a.id !== action.request) },
+        });
       }
     }
+    await refresh();
+    return true;
   }
 
   return {
@@ -106,22 +143,30 @@ export function createWorkspace(open: () => MobileClient) {
       const previous = client;
       client = null;
       previous?.close();
-      if (state.busy) mutationError = "Action interrupted. Check the thread before trying again.";
-      update({ busy: false, loading: false, error: mutationError });
+      if (writing) errors.set(writing, "Action interrupted. Check the thread before trying again.");
+      writing = null;
+      update({ busy: false, loading: false, error: errors.get(state.selectedId ?? "") ?? null });
     },
     select(id: string | null) {
       if (id === state.selectedId) return;
-      mutationError = null;
-      update({ selectedId: id, conversation: null, error: null });
+      update({ selectedId: id, conversation: null, error: errors.get(id ?? "") ?? null });
       return refresh();
     },
     refresh() {
       if (state.loading || state.busy) return;
-      mutationError = null;
+      if (state.selectedId) errors.delete(state.selectedId);
       return refresh();
     },
-    send: (text: string) => submit((rpc, id) => rpc.send(id, text)),
-    approve: (request: string, allow: boolean) =>
-      submit((rpc, id) => rpc.approve(id, request, allow)),
+    setDraft(id: string, text: string) {
+      update({ drafts: new Map(state.drafts).set(id, text) });
+    },
+    async send(id: string) {
+      const text = state.drafts.get(id);
+      return text?.trim() ? submit(id, { text }) : false;
+    },
+    async approve(id: string, request: string, allow: boolean) {
+      if (!state.conversation?.approvals.some((a) => a.id === request)) return false;
+      return submit(id, { request, allow });
+    },
   };
 }

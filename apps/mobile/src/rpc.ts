@@ -13,6 +13,47 @@ const approvalLabels = new Map([
   ["mcp-elicitation", "MCP request"],
 ]);
 
+function nonempty(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function approvalDetail(item: Row): string | null {
+  const parts = [item.appName, item.prompt, item.reason].filter(nonempty);
+  if (!parts.length) return null;
+  const hooks = item.pushHooks;
+  if (hooks !== undefined) {
+    if (
+      !isRow(hooks) ||
+      !nonempty(hooks.branch) ||
+      !Array.isArray(hooks.files) ||
+      !hooks.files.every(nonempty) ||
+      !Array.isArray(hooks.commands) ||
+      !(hooks.files.length || hooks.commands.length)
+    )
+      return null;
+    parts.push("Branch: " + hooks.branch);
+    for (const file of hooks.files) parts.push("Hook file: " + file);
+    for (const entry of hooks.commands) {
+      if (!isRow(entry) || !nonempty(entry.name) || !nonempty(entry.command)) return null;
+      parts.push(entry.name + ": " + entry.command);
+    }
+  }
+  if (item.options !== undefined) {
+    if (!Array.isArray(item.options)) return null;
+    const decisions = new Set<string>();
+    for (const option of item.options) {
+      if (!isRow(option) || !nonempty(option.decision) || !nonempty(option.label)) return null;
+      decisions.add(option.decision);
+      if (option.warning !== undefined) {
+        if (!nonempty(option.warning)) return null;
+        parts.push(option.label + " warning: " + option.warning);
+      }
+    }
+    if (!decisions.has("accept") || !decisions.has("decline")) return null;
+  }
+  return parts.join("\n");
+}
+
 function readProjection(threadId: string, projection: unknown): Conversation {
   if (!isRow(projection) || !isRow(projection.thread) || projection.thread.id !== threadId) {
     throw new Error("Unexpected thread response.");
@@ -37,13 +78,7 @@ function readProjection(threadId: string, projection: unknown): Conversation {
     const item = items.get(id);
     const title = approvalLabels.get(string(request.kind));
     if (!item || !title || item.requestKind !== request.kind) continue;
-    if (Array.isArray(item.options) && item.options.length > 0) {
-      const options = rows(item.options).map((option) => option.decision);
-      if (!options.includes("accept") || !options.includes("decline")) continue;
-    }
-    const detail = [item.appName, item.prompt, item.reason]
-      .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
-      .join("\n");
+    const detail = approvalDetail(item);
     if (detail) approvals.push({ id, title, detail });
   }
   const messages = rows(projection.messages).map((message) => ({

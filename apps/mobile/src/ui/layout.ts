@@ -15,11 +15,3 @@ export function filterThreads(threads: readonly Thread[], query: string) {
       title.toLowerCase().includes(needle) || project.toLowerCase().includes(needle),
   );
 }
-
-// A delivery acknowledgement may arrive after the user has switched threads or kept typing.
-export function clearSentDraft(drafts: Map<string, string>, id: string, sent: string) {
-  if (drafts.get(id) !== sent) return drafts;
-  const remaining = new Map(drafts);
-  remaining.delete(id);
-  return remaining;
-}

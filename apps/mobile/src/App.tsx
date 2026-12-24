@@ -30,8 +30,9 @@ function Connected({ session, disconnect }: { session: Session; disconnect: () =
       session={session}
       onSelect={store.select}
       onRefresh={store.refresh}
+      onDraft={store.setDraft}
       onSend={store.send}
-      onApprove={(id, allow) => void store.approve(id, allow)}
+      onApprove={store.approve}
       onDisconnect={() => {
         store.pause();
         disconnect();

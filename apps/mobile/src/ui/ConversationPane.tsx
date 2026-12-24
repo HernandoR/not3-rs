@@ -15,7 +15,7 @@ import type { Conversation, WorkspaceProps } from "../types";
 import { Empty, IconButton, Notice, usePalette } from "./elements";
 
 type Message = Conversation["messages"][number];
-type Props = WorkspaceProps & {
+type Props = Omit<WorkspaceProps, "onDraft"> & {
   compact: boolean;
   draft: string;
   onDraft: (text: string) => void;
@@ -136,7 +136,9 @@ export function ConversationPane({
                         accessibilityRole="button"
                         accessibilityLabel={label + " · " + request.title}
                         disabled={disabled}
-                        onPress={() => onApprove(request.id, allow)}
+                        onPress={() => {
+                          if (selectedId) onApprove(selectedId, request.id, allow);
+                        }}
                         style={({ pressed }) => [
                           s.action,
                           {
