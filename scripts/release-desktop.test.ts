@@ -130,23 +130,26 @@ NodeTest.it("unsigned builds do not require an updater archive", (t) => {
   NodeAssert.equal(calls.length, 1);
 });
 
-NodeTest.it("Linux applies XZ to both bundle formats while preserving the updater config", (t) => {
-  const { result, args, calls } = fixture(t, "aarch64-unknown-linux-gnu").run("appimage,deb");
-  NodeAssert.equal(result.status, 0, result.stderr);
-  NodeAssert.deepEqual(calls[0].args, ["exec", "tauri", "build", "--no-bundle", ...args]);
-  NodeAssert.deepEqual(calls[1].args.slice(0, -1), [
-    "exec",
-    "tauri",
-    "bundle",
-    ...args,
-    "--config",
-  ]);
-  NodeAssert.equal(calls[1].comp, "xz");
-  NodeAssert.deepEqual(JSON.parse(calls[1].args.at(-1)).bundle.linux.deb.compression, {
-    type: "xz",
-    level: 6,
-  });
-});
+NodeTest.it(
+  "Linux uses Zstd for AppImage and XZ for deb while preserving the updater config",
+  (t) => {
+    const { result, args, calls } = fixture(t, "aarch64-unknown-linux-gnu").run("appimage,deb");
+    NodeAssert.equal(result.status, 0, result.stderr);
+    NodeAssert.deepEqual(calls[0].args, ["exec", "tauri", "build", "--no-bundle", ...args]);
+    NodeAssert.deepEqual(calls[1].args.slice(0, -1), [
+      "exec",
+      "tauri",
+      "bundle",
+      ...args,
+      "--config",
+    ]);
+    NodeAssert.equal(calls[1].comp, "zstd");
+    NodeAssert.deepEqual(JSON.parse(calls[1].args.at(-1)).bundle.linux.deb.compression, {
+      type: "xz",
+      level: 6,
+    });
+  },
+);
 
 NodeTest.it("Windows uses the NSIS package directly", (t) => {
   const { result, args, calls } = fixture(t, "x86_64-pc-windows-msvc").run("nsis");

@@ -13,7 +13,8 @@ if [[ $target == *-linux-* ]]; then
   # Both the AppImage SquashFS and the deb archives are compressed before signing.
   shift
   pnpm exec tauri build --no-bundle "$@"
-  LDAI_COMP=xz pnpm exec tauri bundle "$@" \
+  # linuxdeploy-plugin-appimage ships a zstd-only mksquashfs.
+  LDAI_COMP=zstd pnpm exec tauri bundle "$@" \
     --config '{"bundle":{"linux":{"deb":{"compression":{"type":"xz","level":6}}}}}'
   exit 0
 fi

@@ -181,7 +181,7 @@ upgrade without a transition release.
 | Target | Updater payload |
 | --- | --- |
 | macOS | Keep the smaller of Tauri's `.app.tar.gz` and gzip level 9 over the identical tar stream. Sign the replacement with the app version. Manual DMGs stay separate. |
-| Linux | Bundle the AppImage SquashFS and deb data with xz before Tauri signs them. Apply the deb compression config only at bundle time. |
+| Linux | Use Zstandard for AppImage SquashFS and xz for deb data before Tauri signs them. Apply the deb compression config only at bundle time. |
 | Windows | Use LZMA inside the signed NSIS installer. |
 
 Before publishing the migration fields or copying the Beta feed, `scripts/verify-update-feed.jq`
