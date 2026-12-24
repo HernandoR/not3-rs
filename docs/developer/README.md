@@ -9,6 +9,7 @@ Technical documentation for building and extending this app. These docs describe
 | [Architecture Guide](./architecture-guide.md) | High-level overview, mental models, system architecture   |
 | [Rust Architecture](./rust-architecture.md)   | Rust module organization and patterns                     |
 | [State Management](./state-management.md)     | Three-layer state onion, Zustand, TanStack Query          |
+| [iPhone and iPad](./ios-client.md)            | Private pairing, Expo builds and device checks            |
 | [Copied UI](./copied-ui.md)                   | Where `apps/web` came from, the brand rules, what was cut |
 | [Error Handling](./error-handling.md)         | Error propagation, user feedback, retry patterns          |
 
