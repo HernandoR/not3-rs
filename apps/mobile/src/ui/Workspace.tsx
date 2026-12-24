@@ -17,7 +17,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import type { WorkspaceProps } from "../types";
 import { ConversationPane } from "./ConversationPane";
 import { Empty, IconButton, Notice, usePalette } from "./elements";
-import { clearSentDraft, filterThreads, sidebarWidth } from "./layout";
+import { filterThreads, sidebarWidth } from "./layout";
 
 export function Workspace(props: WorkspaceProps) {
   const p = usePalette();
@@ -25,15 +25,7 @@ export function Workspace(props: WorkspaceProps) {
   const insets = useSafeAreaInsets();
   const column = sidebarWidth(width - insets.left - insets.right, height);
   const [search, setSearch] = useState("");
-  const [drafts, setDrafts] = useState(new Map<string, string>());
   const selected = props.selectedId;
-  const draft = selected === null ? "" : (drafts.get(selected) ?? "");
-  const send = async () => {
-    if (selected === null || props.busy || !draft.trim()) return;
-    if (await props.onSend(draft)) {
-      setDrafts((current) => clearSentDraft(current, selected, draft));
-    }
-  };
   const showList = column !== null || props.selectedId === null;
   const showDetail = column !== null || props.selectedId !== null;
   return (
@@ -63,9 +55,9 @@ export function Workspace(props: WorkspaceProps) {
               <ConversationPane
                 {...props}
                 compact={column === null}
-                draft={draft}
-                onDraft={(value) => setDrafts((current) => new Map(current).set(selected, value))}
-                send={() => void send()}
+                draft={props.drafts.get(selected) ?? ""}
+                onDraft={(value) => props.onDraft(selected, value)}
+                send={() => void props.onSend(selected)}
               />
             )}
           </View>

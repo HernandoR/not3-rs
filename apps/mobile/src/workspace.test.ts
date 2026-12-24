@@ -53,8 +53,9 @@ NodeTest.test(
     t.after(store.pause);
     await store.resume();
     await store.select("a");
-    const result = store.send("hello");
-    NodeAssert.equal(await store.send("duplicate"), false);
+    store.setDraft("a", "hello");
+    const result = store.send("a");
+    NodeAssert.equal(await store.send("a"), false);
     store.pause();
     await store.resume();
     response.resolve();
@@ -71,6 +72,7 @@ NodeTest.test("a rejected approval is not replayed or silently cleared on reload
   const calls: unknown[] = [];
   const store = createWorkspace(() =>
     mockClient({
+      readThread: async () => pending(),
       approve: async (...args) => {
         calls.push(args);
         throw new Error("failure");
@@ -80,7 +82,119 @@ NodeTest.test("a rejected approval is not replayed or silently cleared on reload
   t.after(store.pause);
   await store.resume();
   await store.select("b");
-  NodeAssert.equal(await store.approve("request", false), false);
+  NodeAssert.equal(await store.approve("b", "request", false), false);
   NodeAssert.deepEqual(calls, [["b", "request", false]]);
   NodeAssert.match(store.getSnapshot().error ?? "", /not confirmed/);
 });
+
+function pending(): Conversation {
+  return { messages: [], approvals: [{ id: "request", title: "Command", detail: "git status" }] };
+}
+
+NodeTest.test(
+  "confirmed actions stay locked during refresh and stale reads cannot restore approvals",
+  async (t) => {
+    for (const approval of [false, true]) {
+      const read = Promise.withResolvers<Conversation>();
+      const started = Promise.withResolvers<void>();
+      let calls = 0;
+      const act = async () => {
+        calls++;
+      };
+      const store = createWorkspace(() =>
+        mockClient({
+          send: act,
+          approve: act,
+          readThread: async () => {
+            if (!calls) return pending();
+            started.resolve();
+            return read.promise;
+          },
+        }),
+      );
+      t.after(store.pause);
+      await store.resume();
+      await store.select("a");
+      store.setDraft("a", "hello");
+      const submit = () => (approval ? store.approve("a", "request", true) : store.send("a"));
+      const first = submit();
+      await started.promise;
+      NodeAssert.equal(store.getSnapshot().busy, true);
+      if (approval) NodeAssert.deepEqual(store.getSnapshot().conversation?.approvals, []);
+      else NodeAssert.equal(store.getSnapshot().drafts.has("a"), false);
+      NodeAssert.equal(await submit(), false);
+      read.resolve(pending());
+      NodeAssert.equal(await first, true);
+      NodeAssert.equal(await submit(), false);
+      NodeAssert.equal(calls, 1);
+      NodeAssert.equal(store.getSnapshot().busy, false);
+    }
+  },
+);
+
+for (const outcome of ["success", "edited", "failure", "interrupted"]) {
+  NodeTest.test(
+    "send stays attached to its original thread after switching: " + outcome,
+    async (t) => {
+      const response = Promise.withResolvers<void>();
+      const store = createWorkspace(() => mockClient({ send: () => response.promise }));
+      t.after(store.pause);
+      await store.resume();
+      await store.select("a");
+      store.setDraft("a", "first");
+      const result = store.send("a");
+      if (outcome === "edited") store.setDraft("a", "newer");
+      await store.select("b");
+      store.setDraft("b", "second");
+      if (outcome === "interrupted") {
+        store.pause();
+        await store.resume();
+      }
+      if (outcome === "failure") response.reject(new Error("offline"));
+      else response.resolve();
+      const confirmed = outcome === "success" || outcome === "edited";
+      NodeAssert.equal(await result, confirmed);
+      NodeAssert.equal(store.getSnapshot().error, null);
+      NodeAssert.deepEqual(store.getSnapshot().conversation, conversation("b"));
+      NodeAssert.equal(store.getSnapshot().drafts.get("b"), "second");
+      NodeAssert.equal(await store.send("a"), false);
+      await store.select("a");
+      NodeAssert.equal(
+        store.getSnapshot().drafts.get("a"),
+        outcome === "success" ? undefined : outcome === "edited" ? "newer" : "first",
+      );
+      NodeAssert.equal(!!store.getSnapshot().error, !confirmed);
+    },
+  );
+}
+
+NodeTest.test(
+  "backgrounding during the post-send read does not mark a confirmed send interrupted",
+  async (t) => {
+    const started = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<Conversation>();
+    let reads = 0;
+    const store = createWorkspace(() =>
+      mockClient({
+        readThread: async (id) => {
+          if (++reads !== 2) return conversation(id);
+          started.resolve();
+          return read.promise;
+        },
+      }),
+    );
+    t.after(store.pause);
+    await store.resume();
+    await store.select("a");
+    store.setDraft("a", "sent");
+    const result = store.send("a");
+    await started.promise;
+    store.pause();
+    await store.resume();
+    read.resolve(conversation("stale"));
+    NodeAssert.equal(await result, true);
+    NodeAssert.equal(store.getSnapshot().error, null);
+    NodeAssert.equal(store.getSnapshot().drafts.has("a"), false);
+    NodeAssert.deepEqual(store.getSnapshot().conversation, conversation("a"));
+  },
+);

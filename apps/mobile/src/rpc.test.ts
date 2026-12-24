@@ -298,3 +298,44 @@ NodeTest.test(
     client.close();
   },
 );
+
+NodeTest.test("shows hook details and warnings and withholds malformed approvals", async (t) => {
+  const { client, sockets, nextFrame } = fixture();
+  t.after(() => client.close());
+  const hooks = {
+    branch: "main",
+    files: [".git/hooks/pre-push"],
+    commands: [{ name: "check", command: "just test" }],
+  };
+  const options = [
+    { decision: "accept", label: "Allow once", warning: "Runs local code" },
+    { decision: "decline", label: "Decline", warning: "Stops push" },
+  ];
+  const read = async (pushHooks: unknown, choices: unknown) => {
+    const sent = nextFrame();
+    const detail = client.readThread("t1");
+    await sent;
+    const socket = sockets[0]!;
+    const request = socket.frames.findLast(
+      (frame) => frame.tag === "orchestration.getThreadProjection",
+    )!;
+    socket.exit(request.id, {
+      ...projection,
+      turnItems: [
+        { ...projection.turnItems[0], prompt: "Run hooks?", pushHooks, options: choices },
+      ],
+    });
+    return (await detail).approvals;
+  };
+  NodeAssert.deepEqual(await read(hooks, options), [
+    {
+      id: "a",
+      title: "Run command",
+      detail:
+        "Run hooks?\nReview changes\nBranch: main\nHook file: .git/hooks/pre-push\ncheck: just test\nAllow once warning: Runs local code\nDecline warning: Stops push",
+    },
+  ]);
+  NodeAssert.deepEqual(await read({ ...hooks, commands: [{ name: "missing" }] }, options), []);
+  NodeAssert.deepEqual(await read(hooks, options.slice(0, 1)), []);
+  NodeAssert.deepEqual(await read(hooks, [{ ...options[0], warning: 42 }, options[1]]), []);
+});
