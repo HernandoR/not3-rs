@@ -81,7 +81,7 @@
 #   and read-only checks for user-managed desktop Serve routes.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "9ad067bd4acc192797bc2b4879f794833686fbf5"
+commit = "fc6b3d3027006171639626732b0d02af0d59f870"
 contract = "0.1.15"
 database_migration = 133
 
