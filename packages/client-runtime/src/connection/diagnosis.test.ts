@@ -4,7 +4,7 @@ import {
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import { presentConnectionDiagnosis } from "./diagnosis.ts";
+import { formatEnvironmentVersions, presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -51,6 +51,21 @@ const results = (state: SupervisorConnectionState, via?: "relay" | "direct") =>
   diagnose(state, via)?.hops.map((hop) => `${hop.hop}:${hop.result}`);
 
 describe("presentConnectionDiagnosis", () => {
+  it("distinguishes the desktop release from the reported contract in details and diagnostics", () => {
+    expect(formatEnvironmentVersions("0.2.3", "0.1.15")).toBe(
+      `${BRAND_NAME} desktop 0.2.3 · Ferrum API contract 0.1.15`,
+    );
+    const diagnosis = presentConnectionDiagnosis({
+      state: backoff(unavailable("origin_unreachable")),
+      hostLabel: "devpod",
+      via: "direct",
+      clientVersion: "0.2.3",
+      serverVersion: "0.1.14",
+    });
+    expect(diagnosis?.facts).toContainEqual([`${BRAND_NAME} desktop`, "0.2.3"]);
+    expect(diagnosis?.facts).toContainEqual(["Ferrum API contract", "0.1.14"]);
+  });
+
   it("tells a working tunnel apart from T3 Code not answering", () => {
     expect(diagnose(backoff(unavailable("origin_unreachable")))?.headline).toBe(
       `Tunnel works, but ${BRAND_NAME} on Mac mini did not answer`,

@@ -3,12 +3,14 @@ import {
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
+  formatEnvironmentVersions,
 } from "@t3tools/client-runtime/connection";
 import type { DesktopSshEnvironmentTarget, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { msg, useMessages } from "gt-react";
 import type { ReactNode } from "react";
 
+import { APP_VERSION } from "~/branding";
 import { cn } from "~/lib/utils";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { usePreparedConnection } from "~/state/session";
@@ -70,6 +72,20 @@ export function EnvironmentTransportLabel(props: {
   readonly environment: EnvironmentPresentation;
 }) {
   return useEnvironmentTransportLabel(props.environment);
+}
+
+export function EnvironmentVersions({
+  serverVersion,
+}: {
+  readonly serverVersion: string | undefined;
+}) {
+  const resolve = useMessages();
+  if (!serverVersion) return null;
+  return (
+    <p className="wrap-anywhere text-xs text-muted-foreground">
+      {formatEnvironmentVersions(APP_VERSION, serverVersion, resolve)}
+    </p>
+  );
 }
 
 export function EnvironmentRow({

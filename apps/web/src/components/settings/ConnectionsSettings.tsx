@@ -74,6 +74,8 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { formatEnvironmentVersions } from "@t3tools/client-runtime/connection";
+import { APP_VERSION } from "~/branding";
 import { type ServerClientSessionRecord } from "~/environments/primary";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { useUiStateStore } from "~/uiStateStore";
@@ -1208,7 +1210,13 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     <ServerUpdateProgress state={primaryServerUpdateState} />
                   ) : (
                     [
-                      primaryServerConfig?.environment.serverVersion ?? null,
+                      primaryServerConfig
+                        ? formatEnvironmentVersions(
+                            APP_VERSION,
+                            primaryServerConfig.environment.serverVersion,
+                            m,
+                          )
+                        : null,
                       primaryEnvironment?.displayUrl ?? null,
                     ]
                       .filter((value): value is string => value !== null)

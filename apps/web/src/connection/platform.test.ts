@@ -24,6 +24,7 @@ import {
   provisionDesktopSshEnvironment,
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
+import { BRAND_NAME } from "@t3tools/shared/brand";
 import { APP_VERSION } from "../branding.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
@@ -269,8 +270,9 @@ describe("desktop SSH pairing", () => {
       const error = yield* failPairing("0.0.46-nightly.20261004.2652", PAIRING_500);
 
       expect(error).toBeInstanceOf(ConnectionBlockedError);
-      expect(error.detail).toContain("0.0.46-nightly.20261004.2652");
-      expect(error.detail).toContain(APP_VERSION);
+      expect(error.detail).toContain(
+        `${BRAND_NAME} desktop ${APP_VERSION} · Ferrum API contract 0.0.46-nightly.20261004.2652`,
+      );
     }),
   );
 

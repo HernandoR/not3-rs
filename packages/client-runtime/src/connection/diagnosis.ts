@@ -15,6 +15,17 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
+const desktopLabel = msg`${{ brand: BRAND_NAME }} desktop`;
+const contractLabel = msg({ context: "environment version" })`Ferrum API contract`;
+
+export function formatEnvironmentVersions(
+  clientVersion: string,
+  serverVersion: string,
+  resolve: M = mFallback,
+): string {
+  return `${resolve(desktopLabel)} ${clientVersion} · ${resolve(contractLabel)} ${serverVersion}`;
+}
+
 export type ConnectionHopResult = "ok" | "failed" | "unchecked";
 
 export interface ConnectionDiagnosisHop {
@@ -415,8 +426,8 @@ export function presentConnectionDiagnosis(
     resolve(msg({ context: "diagnostics field label" })`Route`),
     relayPath ? "T3 Connect" : resolve(msg({ context: "connection route" })`Direct`),
   );
-  add(resolve(msg("App version")), input.clientVersion);
-  add(resolve(msg("Host version")), input.serverVersion);
+  add(resolve(desktopLabel), input.clientVersion);
+  add(resolve(contractLabel), input.serverVersion);
   add(resolve(msg({ context: "diagnostics field label" })`Error`), failure?.detail);
   add(resolve(msg("Trace ID")), failure?.traceId);
 

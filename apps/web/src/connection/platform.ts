@@ -14,6 +14,7 @@ import {
   ConnectionTransientError,
   Connectivity,
   mapRemoteEnvironmentError,
+  formatEnvironmentVersions,
   orchestrationProtocolCompatibilityError,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
@@ -68,7 +69,6 @@ import * as ConnectionStorage from "./storage";
 import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
-import { BRAND_NAME } from "@t3tools/shared/brand";
 
 let nextObservedRpcRequestId = 0;
 
@@ -330,9 +330,10 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       }
       return new ConnectionBlockedError({
         reason: "configuration",
-        detail: m(
-          msg`${{ label: descriptor.label }} runs ${{ brand: BRAND_NAME }} ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION }}, and that server could not accept its pairing. Restart the ${{ brand: BRAND_NAME }} server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION }}, then retry.`,
-        ),
+        detail: [
+          m(msg`${{ host: descriptor.label }} rejected pairing. Restart its server and try again.`),
+          formatEnvironmentVersions(APP_VERSION, descriptor.serverVersion, m),
+        ].join("\n"),
       });
     },
   });
