@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
@@ -966,6 +967,43 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ),
     Effect.forkScoped,
   );
+
+  // A launch can finish after the composer unmounts. Give normal deltas time to arrive,
+  // then check once in the shell's scope without blocking the next command on that thread.
+  if (supervisor.launches !== undefined) {
+    const launches = yield* PubSub.subscribe(supervisor.launches);
+    yield* Stream.fromSubscription(launches).pipe(
+      Stream.runForEach(({ threadId, sequence }) =>
+        Effect.gen(function* () {
+          const current = yield* SubscriptionRef.get(state);
+          if (current.status !== "live" || Option.isNone(current.snapshot)) return;
+          const snapshot = current.snapshot.value;
+          const removed = current.removedAt.get(threadId);
+          if (removed !== undefined && (sequence === undefined || removed >= sequence)) return;
+          if (
+            (sequence === undefined || snapshot.snapshotSequence >= sequence) &&
+            snapshot.threads.some((row) => row.id === threadId)
+          ) {
+            return;
+          }
+
+          // A cursor can cover the receipt while missing its row. Never resume that cursor.
+          yield* replaceActiveSubscription(null);
+          yield* Ref.set(origin, undefined);
+          yield* setSynchronizing;
+          yield* Queue.offer(reloadRequests, undefined);
+          yield* Effect.logWarning("Refreshing shell after a missing thread launch.").pipe(
+            Effect.annotateLogs({
+              environmentId,
+              sequence,
+              snapshotSequence: snapshot.snapshotSequence,
+            }),
+          );
+        }).pipe(snapshotWriteLock.withPermit, Effect.delay("3 seconds"), Effect.forkIn(stateScope)),
+      ),
+      Effect.forkScoped,
+    );
+  }
 
   const resubscriptions = Stream.merge(
     Stream.fromQueue(reloadRequests),

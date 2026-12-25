@@ -1,8 +1,11 @@
 import {
+  CommandId,
+  MessageId,
   EnvironmentId,
   type ExecutionEnvironmentDescriptor,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadLaunchResult,
   type OrchestrationV2ShellStreamItem,
   ThreadId,
 } from "@t3tools/contracts";
@@ -12,6 +15,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
@@ -32,7 +37,13 @@ import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { type EnvironmentShellState, makeEnvironmentShellState } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
-import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { startThreadTurn } from "../operations/commands.ts";
+import {
+  v2Projection,
+  v2Project,
+  v2ShellSnapshot,
+  v2ThreadShell,
+} from "./orchestrationV2TestFixtures.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -74,13 +85,21 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
 const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(function* (
   saveShell: Persistence.EnvironmentCacheStore["Service"]["saveShell"],
   cachedShell?: Persistence.CachedShellSnapshot,
+  launchThread?: () => Effect.Effect<OrchestrationV2ThreadLaunchResult>,
 ) {
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+  const launches = yield* PubSub.unbounded<{ threadId: ThreadId; sequence?: number }>();
+  const subscriptions: Array<{ afterSequence?: number }> = [];
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+    [ORCHESTRATION_V2_WS_METHODS.launchThread]: launchThread,
+    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: { afterSequence?: number }) => {
+      subscriptions.push(input);
+      return Stream.fromQueue(events);
+    },
   } as unknown as WsRpcProtocolClient;
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: TARGET,
+    launches,
     state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
     session: yield* SubscriptionRef.make(Option.some(session(client))),
     prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
@@ -131,10 +150,106 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
       : { kind: "synchronized" },
     () => true,
   );
-  return { state, send };
+  return { state, send, supervisor, subscriptions };
 });
 
 describe("environment shell synchronization", () => {
+  it.effect.each(["stalled", "missing", "delivered", "removed", "legacy"] as const)(
+    "reconciles a worktree launch after its caller leaves (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make("worktree");
+        const thread = { ...v2ThreadShell, id: threadId, worktreePath: "/worktree" };
+        const preparing = yield* Deferred.make<void>();
+        const prepared = yield* Deferred.make<void>();
+        const { send, supervisor, subscriptions } = yield* makePersistenceHarness(
+          () => Effect.void,
+          undefined,
+          () =>
+            Deferred.succeed(preparing, undefined).pipe(
+              Effect.andThen(Deferred.await(prepared)),
+              Effect.as({
+                threadId,
+                projection: v2Projection,
+                resumed: false,
+                ...(scenario === "legacy" ? {} : { sequence: 2 }),
+              }),
+            ),
+        );
+        yield* send({ kind: "synchronized" }, () => true);
+        const launch = yield* startThreadTurn({
+          commandId: CommandId.make("launch"),
+          threadId,
+          message: {
+            messageId: MessageId.make("message"),
+            role: "user",
+            text: "hi",
+            attachments: [],
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          bootstrap: {
+            createThread: {
+              projectId: thread.projectId,
+              title: thread.title,
+              modelSelection: thread.modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
+            },
+            prepareWorktree: { projectCwd: "/project", baseBranch: "main" },
+          },
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(preparing);
+        yield* Deferred.succeed(prepared, undefined);
+        yield* Fiber.join(launch);
+        // The command has finished and no draft or thread-detail observer is mounted.
+        if (scenario === "removed") {
+          yield* send(
+            { kind: "thread.removed", threadId, sequence: 3, location: "active" },
+            (snapshot) => snapshot.snapshotSequence === 3,
+          );
+        } else if (scenario !== "stalled") {
+          yield* send(
+            {
+              kind: "thread.updated",
+              sequence: 2,
+              location: "active",
+              thread:
+                scenario === "delivered" ? thread : { ...v2ThreadShell, title: "Other thread" },
+            },
+            (snapshot) => snapshot.snapshotSequence === 2,
+          );
+        }
+        yield* TestClock.adjust("5 seconds");
+        const covered = scenario === "delivered" || scenario === "removed";
+        expect(subscriptions).toHaveLength(covered ? 1 : 2);
+        if (covered) return;
+        expect(subscriptions[1]?.afterSequence).toBeUndefined();
+        const snapshot = yield* send(
+          {
+            kind: "snapshot",
+            snapshot: {
+              ...LIVE_SHELL_SNAPSHOT,
+              threads: [thread, v2ThreadShell],
+              snapshotSequence: 3,
+            },
+          },
+          (value) => value.snapshotSequence === 3,
+        );
+        expect(snapshot.threads.map((row) => row.id)).toEqual([threadId, v2ThreadShell.id]);
+      }),
+  );
+
   it.effect.each([
     { bufferSize: Infinity, expectedSequences: [51], existingRows: true },
     { bufferSize: 16, expectedSequences: [17, 33, 49, 51], existingRows: true },
