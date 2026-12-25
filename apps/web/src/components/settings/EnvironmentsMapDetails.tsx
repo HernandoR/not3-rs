@@ -19,7 +19,7 @@ import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
-import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
+import { EnvironmentRow, EnvironmentVersions, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   type FleetEnvironmentNode,
   type FleetFocus,
@@ -786,10 +786,12 @@ function NodeDetails({
                 <EnvironmentTransportLabel environment={environment} />
                 {" · "}
                 {connectionStatusTitle(environment.connection, m)}
-                {environment.serverConfig
-                  ? ` · ${environment.serverConfig.environment.serverVersion}`
-                  : ""}
               </>
+            }
+            below={
+              <EnvironmentVersions
+                serverVersion={environment.serverConfig?.environment.serverVersion}
+              />
             }
           />
         ) : null)}

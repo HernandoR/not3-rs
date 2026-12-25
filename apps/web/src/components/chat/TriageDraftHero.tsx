@@ -1,4 +1,6 @@
-import { T, Var } from "gt-react";
+import { formatEnvironmentVersions } from "@t3tools/client-runtime/connection";
+import { APP_VERSION } from "~/branding";
+import { T, useMessages, Var } from "gt-react";
 
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BRAND_NAME } from "@t3tools/shared/brand";
@@ -11,6 +13,7 @@ export function TriageDraftHero(props: {
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;
 }) {
+  const m = useMessages();
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
       <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
@@ -31,7 +34,9 @@ export function TriageDraftHero(props: {
         >
           {props.machineLabel ?? <T>This machine</T>}
           {props.serverVersion === null ? null : (
-            <span className="ml-1.5 font-normal text-muted-foreground">v{props.serverVersion}</span>
+            <span className="ml-1.5 font-normal text-muted-foreground">
+              {formatEnvironmentVersions(APP_VERSION, props.serverVersion, m)}
+            </span>
           )}
         </SharedTooltipTrigger>
       </p>

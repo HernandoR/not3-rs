@@ -4,6 +4,7 @@ import type {
   ServerInstallation,
   ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
+import { SUPPORTED_SERVERS } from "@t3tools/client-runtime/connection";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import * as Schema from "effect/Schema";
@@ -87,7 +88,10 @@ export function resolveServerConfigVersionMismatch(
   serverConfig: Pick<ServerConfig, "environment"> | null | undefined,
   resolve: MessageResolver = m,
 ): VersionMismatch | null {
-  return resolveVersionMismatch(serverConfig?.environment.serverVersion, APP_VERSION, resolve);
+  // A supported Ferrum API contract is independent of the desktop release.
+  const contract = serverConfig?.environment.serverVersion;
+  if (SUPPORTED_SERVERS.some((server) => server.serverVersion === contract)) return null;
+  return resolveVersionMismatch(contract, APP_VERSION, resolve);
 }
 
 export function resolveServerSelfUpdateCapability(

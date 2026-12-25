@@ -42,7 +42,7 @@ import {
   useConnectionDiagnosis,
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
-import { EnvironmentRow, environmentTransportLabel } from "./EnvironmentRow";
+import { EnvironmentRow, EnvironmentVersions, environmentTransportLabel } from "./EnvironmentRow";
 import {
   Menu,
   MenuItem,
@@ -228,7 +228,6 @@ export function SavedBackendListRow({
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
   const status = savedBackendStatus(environment, messages);
-  const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
   // Discovery empties its map on every refresh, so hold the last descriptor
   // seen or the glyph would blink back to the generic one each time.
   const relayDiscovery = useRelayEnvironmentDiscovery();
@@ -288,7 +287,6 @@ export function SavedBackendListRow({
     environmentTransportLabel(environment, connectedTarget, messages),
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
-    enabled && versionMismatch ? serverVersion : null,
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
@@ -304,18 +302,12 @@ export function SavedBackendListRow({
     (blockedUpdate === "guidance" ||
       (showUpdateAction && resolveServerSelfUpdateCapability(environment.serverConfig) === null));
 
-  const statusTooltip = `${
-    unsupported
-      ? (connectionErrorText(environment.connection, messages) ??
-        connectionStatusText(environment.connection, messages))
-      : enabled
-        ? connectionStatusText(environment.connection, messages)
-        : gt`Switched off`
-  }${
-    versionMismatch
-      ? `\n${gt`Update available: ${{ serverVersion: versionMismatch.serverVersion }} → ${{ clientVersion: versionMismatch.clientVersion }}`}`
-      : ""
-  }`;
+  const statusTooltip = unsupported
+    ? (connectionErrorText(environment.connection, messages) ??
+      connectionStatusText(environment.connection, messages))
+    : enabled
+      ? connectionStatusText(environment.connection, messages)
+      : gt`Switched off`;
 
   return (
     <EnvironmentRow
@@ -397,6 +389,11 @@ export function SavedBackendListRow({
       }
       below={
         <>
+          {enabled ? (
+            <EnvironmentVersions
+              serverVersion={environment.serverConfig?.environment.serverVersion}
+            />
+          ) : null}
           {diagnosis ? (
             <ConnectionDiagnosisSummary
               diagnosis={diagnosis}

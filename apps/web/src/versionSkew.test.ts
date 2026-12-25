@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const branding = vi.hoisted(() => ({ APP_VERSION: "0.0.34" }));
 vi.mock("./branding", () => branding);
-import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew";
+import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import {
+  manualServerUpdateCommand,
+  resolveServerConfigVersionMismatch,
+  resolveVersionMismatch,
+} from "./versionSkew";
 import { BRAND_NAME } from "@t3tools/shared/brand";
 
 const MISMATCH_HINT = `Version mismatch. Try syncing the client and server to the same ${BRAND_NAME} version.`;
@@ -32,6 +37,22 @@ describe("versionSkew", () => {
   });
   beforeEach(() => {
     branding.APP_VERSION = "0.0.34";
+  });
+
+  it("does not offer an update just because the Ferrum contract predates the desktop release", () => {
+    branding.APP_VERSION = "0.2.3";
+    expect(
+      resolveServerConfigVersionMismatch({
+        environment: {
+          environmentId: EnvironmentId.make("ssh"),
+          label: "devpod",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.1.15",
+          orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          capabilities: { repositoryIdentity: true },
+        },
+      }),
+    ).toBeNull();
   });
 
   it("returns a mismatch when the server is behind the client", () => {
