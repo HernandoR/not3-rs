@@ -88,12 +88,13 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
   launchThread?: () => Effect.Effect<OrchestrationV2ThreadLaunchResult>,
 ) {
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+  const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const launches = yield* PubSub.unbounded<{ threadId: ThreadId; sequence?: number }>();
-  const subscriptions: Array<{ afterSequence?: number }> = [];
+  const subscriptions = yield* Queue.unbounded<{ afterSequence?: number }>();
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.launchThread]: launchThread,
     [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: { afterSequence?: number }) => {
-      subscriptions.push(input);
+      Queue.offerUnsafe(subscriptions, input);
       return Stream.fromQueue(events);
     },
   } as unknown as WsRpcProtocolClient;
@@ -124,6 +125,9 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
   const state = yield* makeEnvironmentShellState().pipe(
     Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
     Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+    Effect.provideService(ConnectionWakeups.ConnectionWakeups, {
+      changes: Stream.fromQueue(wakeups),
+    }),
     Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, {
       load: () => Effect.succeedNone,
     }),
@@ -150,11 +154,11 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
       : { kind: "synchronized" },
     () => true,
   );
-  return { state, send, supervisor, subscriptions };
+  return { state, send, supervisor, subscriptions, wakeups };
 });
 
 describe("environment shell synchronization", () => {
-  it.effect.each(["stalled", "missing", "delivered", "removed", "legacy"] as const)(
+  it.effect.each(["stalled", "missing", "delivered", "removed", "legacy", "wakeup"] as const)(
     "reconciles a worktree launch after its caller leaves (%s)",
     (scenario) =>
       Effect.gen(function* () {
@@ -162,7 +166,7 @@ describe("environment shell synchronization", () => {
         const thread = { ...v2ThreadShell, id: threadId, worktreePath: "/worktree" };
         const preparing = yield* Deferred.make<void>();
         const prepared = yield* Deferred.make<void>();
-        const { send, supervisor, subscriptions } = yield* makePersistenceHarness(
+        const { send, supervisor, subscriptions, wakeups } = yield* makePersistenceHarness(
           () => Effect.void,
           undefined,
           () =>
@@ -177,6 +181,7 @@ describe("environment shell synchronization", () => {
             ),
         );
         yield* send({ kind: "synchronized" }, () => true);
+        yield* Queue.take(subscriptions); // Initial subscription.
         const launch = yield* startThreadTurn({
           commandId: CommandId.make("launch"),
           threadId,
@@ -230,11 +235,21 @@ describe("environment shell synchronization", () => {
             (snapshot) => snapshot.snapshotSequence === 2,
           );
         }
+        if (scenario === "wakeup") {
+          yield* TestClock.adjust("2900 millis");
+          yield* Queue.offer(wakeups, "application-active");
+          yield* TestClock.adjust("200 millis");
+          expect((yield* Queue.take(subscriptions)).afterSequence).toBe(2);
+          yield* send({ kind: "synchronized" }, () => true);
+        }
         yield* TestClock.adjust("5 seconds");
         const covered = scenario === "delivered" || scenario === "removed";
-        expect(subscriptions).toHaveLength(covered ? 1 : 2);
-        if (covered) return;
-        expect(subscriptions[1]?.afterSequence).toBeUndefined();
+        if (covered) {
+          expect(yield* Queue.size(subscriptions)).toBe(0);
+          return;
+        }
+        expect((yield* Queue.take(subscriptions)).afterSequence).toBeUndefined();
+        expect(yield* Queue.size(subscriptions)).toBe(0);
         const snapshot = yield* send(
           {
             kind: "snapshot",

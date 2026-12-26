@@ -974,32 +974,44 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const launches = yield* PubSub.subscribe(supervisor.launches);
     yield* Stream.fromSubscription(launches).pipe(
       Stream.runForEach(({ threadId, sequence }) =>
-        Effect.gen(function* () {
-          const current = yield* SubscriptionRef.get(state);
-          if (current.status !== "live" || Option.isNone(current.snapshot)) return;
-          const snapshot = current.snapshot.value;
-          const removed = current.removedAt.get(threadId);
-          if (removed !== undefined && (sequence === undefined || removed >= sequence)) return;
-          if (
-            (sequence === undefined || snapshot.snapshotSequence >= sequence) &&
-            snapshot.threads.some((row) => row.id === threadId)
-          ) {
-            return;
-          }
+        // A wakeup may be resuming the shell when the timer fires. Wait outside the
+        // write lock and recheck under it in case another sync has started.
+        SubscriptionRef.changes(state).pipe(
+          Stream.filter((current) => current.status === "live"),
+          Stream.filterEffect(() =>
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(state);
+              if (current.status !== "live" || Option.isNone(current.snapshot)) return false;
+              const snapshot = current.snapshot.value;
+              const removed = current.removedAt.get(threadId);
+              if (removed !== undefined && (sequence === undefined || removed >= sequence))
+                return true;
+              if (
+                (sequence === undefined || snapshot.snapshotSequence >= sequence) &&
+                snapshot.threads.some((row) => row.id === threadId)
+              ) {
+                return true;
+              }
 
-          // A cursor can cover the receipt while missing its row. Never resume that cursor.
-          yield* replaceActiveSubscription(null);
-          yield* Ref.set(origin, undefined);
-          yield* setSynchronizing;
-          yield* Queue.offer(reloadRequests, undefined);
-          yield* Effect.logWarning("Refreshing shell after a missing thread launch.").pipe(
-            Effect.annotateLogs({
-              environmentId,
-              sequence,
-              snapshotSequence: snapshot.snapshotSequence,
-            }),
-          );
-        }).pipe(snapshotWriteLock.withPermit, Effect.delay("3 seconds"), Effect.forkIn(stateScope)),
+              // A cursor can cover the receipt while missing its row. Never resume that cursor.
+              yield* replaceActiveSubscription(null);
+              yield* Ref.set(origin, undefined);
+              yield* setSynchronizing;
+              yield* Queue.offer(reloadRequests, undefined);
+              yield* Effect.logWarning("Refreshing shell after a missing thread launch.").pipe(
+                Effect.annotateLogs({
+                  environmentId,
+                  sequence,
+                  snapshotSequence: snapshot.snapshotSequence,
+                }),
+              );
+              return true;
+            }).pipe(snapshotWriteLock.withPermit),
+          ),
+          Stream.runHead,
+          Effect.delay("3 seconds"),
+          Effect.forkIn(stateScope),
+        ),
       ),
       Effect.forkScoped,
     );
