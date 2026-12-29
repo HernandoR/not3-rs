@@ -227,6 +227,59 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+describe("sidebar project folders", () => {
+  it("shows a late worktree row after leaving the draft without reloading or changing selection", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const repo = project("repo");
+    const other = threadShell(repo.id, 0);
+    const launched = { ...threadShell(repo.id, 1), worktreePath: "/worktree" };
+    vi.mocked(useProjects).mockReturnValue([repo]);
+    vi.mocked(useThreadRouteTarget).mockReset();
+    let publish!: (threads: EnvironmentThreadShell[]) => void;
+    vi.mocked(useQuietThreadShells).mockImplementation(function useShellRows() {
+      const [rows, setRows] = useState([other]);
+      publish = setRows;
+      return rows;
+    });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/draft/$draftId" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/draft/worktree"] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+      { router: false },
+    );
+    await userEvent.click(screen.getByText("Thread 0", { exact: true }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread-0"));
+    const folder = screen.container.querySelector('[data-sidebar-row^="folder:"]');
+    expect(folder).toBeInTheDocument();
+    await act(() => publish([launched, other]));
+    await expect.element(screen.getByText("Thread 1", { exact: true })).toBeVisible();
+    expect(folder).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/local/thread-0");
+  });
+});
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {

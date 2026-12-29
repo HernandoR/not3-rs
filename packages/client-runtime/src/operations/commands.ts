@@ -40,6 +40,7 @@ import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -909,7 +910,16 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
       },
     });
-    return yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+    const result = yield* resend ? resendAfterSocketLoss(launch, maxResends) : launch;
+    const { launches } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    if (launches !== undefined) {
+      const { threadId, sequence } = result;
+      yield* PubSub.publish(launches, {
+        threadId,
+        ...(sequence === undefined ? {} : { sequence }),
+      });
+    }
+    return result;
   }
 
   const requestedMode = input.dispatchMode ?? "auto";

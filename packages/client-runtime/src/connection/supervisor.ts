@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { type OrchestrationV2ThreadLaunchResult, WS_METHODS } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
@@ -334,6 +335,8 @@ function unexpectedFailure(target: ConnectionTarget): TracedAttemptFailure {
   };
 }
 
+type LaunchReceipt = Pick<OrchestrationV2ThreadLaunchResult, "threadId" | "sequence">;
+
 export class EnvironmentSupervisor extends Context.Service<
   EnvironmentSupervisor,
   {
@@ -346,6 +349,7 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly connect: Effect.Effect<void>;
     readonly disconnect: Effect.Effect<void>;
     readonly retryNow: Effect.Effect<void>;
+    readonly launches?: PubSub.PubSub<LaunchReceipt>;
     /** Verifies the live session's HTTP origin and switches to a ready alternate route if it stopped answering. */
     readonly checkHttpOrigin?: Effect.Effect<void>;
   }
@@ -1949,6 +1953,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   );
 
   return EnvironmentSupervisor.of({
+    launches: yield* PubSub.unbounded<LaunchReceipt>(),
     target,
     state,
     session,
