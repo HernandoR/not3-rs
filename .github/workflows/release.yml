@@ -207,7 +207,10 @@ jobs:
         run: |
           for asset in {x86_64,aarch64}-unknown-linux-musl{,.sfx} {x86_64,aarch64}-apple-darwin; do
             digest=$(cut -d' ' -f1 "ferrum-sha256/$asset.sha256")
-            [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+            if ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid SHA-256 for $asset"
+              exit 1
+            fi
             printf '"%s" = "%s"\n' "$asset" "$digest" >> ferrum.pin.toml
           done
 
