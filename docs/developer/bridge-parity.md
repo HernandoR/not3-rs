@@ -106,7 +106,8 @@ the next pending step. The display clears when the ledger is current or startup 
   Under a lock in `~/.not3`, the launcher installs the pinned Ferrum in
   `~/.not3/ferrum/versions/<commit>/` (pushed by the app, checked by sha256), backs up
   `statev2.sqlite` once before the first start, prunes versions no process runs, and starts
-  Ferrum detached on port 0. It reads the real port from `userdata/server-runtime.json`.
+  Ferrum detached on port 0. A platform marker beside the executable triggers replacement
+  when a home moves between Intel and Apple silicon even with the same pin. It reads the real port from `userdata/server-runtime.json`.
 - The binary comes from the app cache, filled from the release asset `ferrum-<target>` whose
   sha256 `ferrum.pin.toml` records. A development build uses `src-tauri/binaries/` instead.
 - An already running server is reused when this app started it, and restarted with a new token

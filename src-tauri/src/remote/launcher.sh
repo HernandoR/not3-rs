@@ -173,6 +173,17 @@ if [ -n "$OWNER_PID" ]; then
       ;;
   esac
 fi
+# A home copied to another machine can contain a different build of this same commit.
+# Releases before platform markers only installed Linux binaries.
+PLATFORM="$OS/$ARCH"
+if [ "$PLATFORM" = Darwin/arm64 ]; then
+  PLATFORM=Darwin/aarch64
+fi
+INSTALLED_PLATFORM="$(cat "$VERSIONS_DIR/$NOT3_COMMIT/platform" 2>/dev/null || true)"
+if [ -z "$INSTALLED_PLATFORM" ] && [ "$OS" = Linux ]; then
+  INSTALLED_PLATFORM="$PLATFORM"
+fi
+
 STARTED_PID="$(cat "$STATE_DIR/pid" 2>/dev/null || true)"
 STARTED_BY="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
 STARTED_COMMIT="$(cat "$STATE_DIR/commit" 2>/dev/null || true)"
@@ -237,7 +248,7 @@ if [ -n "$OWNER_PID" ]; then
     if [ "${NOT3_NEEDS_PAIRING:-0}" = "1" ]; then
       # Ferrum issues no new pairing token while it runs; only a restart brings a fresh one.
       stop_server "$OWNER_PID" pairing
-    elif [ "$STARTED_COMMIT" != "$NOT3_COMMIT" ]; then
+    elif [ "$STARTED_COMMIT" != "$NOT3_COMMIT" ] || [ "$INSTALLED_PLATFORM" != "$PLATFORM" ]; then
       stop_server "$OWNER_PID" version
     elif [ "$STARTED_DATABASE_DIR" != "$DATABASE_DIR" ]; then
       # Ferrum reads --database-dir once, at start; it moves the files there itself.
@@ -294,7 +305,7 @@ fetch_archive() {
     return 1
   fi
 }
-if [ ! -x "$BINARY" ]; then
+if [ ! -x "$BINARY" ] || [ "$INSTALLED_PLATFORM" != "$PLATFORM" ]; then
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail "Ferrum installation needs sha256sum or shasum."
   [ -n "$NOT3_SHA256" ] || need_binary
   if [ -n "$NOT3_SFX_SHA256" ]; then
@@ -331,6 +342,7 @@ if [ ! -x "$BINARY" ]; then
   mkdir -p "$PARTIAL"
   mv "$LOCK/ferrum" "$PARTIAL/ferrum"
   chmod 755 "$PARTIAL/ferrum"
+  printf '%s\n' "$PLATFORM" >"$PARTIAL/platform"
   mv "$PARTIAL" "$VERSIONS_DIR/$NOT3_COMMIT"
   printf '{"step":"install","path":"%s"}\n' "$(json_string "$BINARY")"
 fi

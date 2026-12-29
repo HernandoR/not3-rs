@@ -842,6 +842,47 @@ impl Transport for LocalTransport<'_> {
 }
 
 #[test]
+fn a_home_moved_from_intel_to_apple_silicon_replaces_the_same_pin() {
+    let mut home = Home::new();
+    let bin = home.dir.path().join("bin");
+    let uname = bin.join("uname");
+    home.path_prefix = Some(bin);
+    let probe = |arch: &str| {
+        write_executable(
+            &uname,
+            &format!("#!/bin/sh\ncase $1 in -s) echo Darwin ;; -m) echo {arch} ;; esac\n"),
+        );
+    };
+    probe("x86_64");
+    home.stage_fake_ferrum(LAUNCHER);
+    let (intel, _) = home.launch(&home.request(LAUNCHER, "initial"), &[]).ready();
+    unsafe { libc::kill(intel as i32, libc::SIGTERM) };
+    for _ in 0..50 {
+        if !alive(intel) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!alive(intel));
+
+    probe("arm64");
+    let request = home.request(LAUNCHER, "new");
+    assert_eq!(
+        home.launch(&request, &[]).last(),
+        &Step::NeedBinary {
+            os: "Darwin".into(),
+            arch: "arm64".into()
+        }
+    );
+    home.stage_fake_ferrum(LAUNCHER);
+    let installed = home.launch(&home.request(LAUNCHER, "new"), &[]);
+    assert!(installed.has(|step| matches!(step, Step::Install { .. })));
+    let (arm, _) = installed.ready();
+    probe("aarch64");
+    assert_eq!(home.launch(&request, &[]).ready(), (arm, true));
+}
+
+#[test]
 fn managed_darwin_update_pushes_the_verified_replacement_and_reuses_it() {
     for (arch, target) in [
         ("arm64", "aarch64-apple-darwin"),
