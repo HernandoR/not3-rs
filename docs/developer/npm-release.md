@@ -9,8 +9,8 @@ package and the `t3.codes` installer.
 | Package                        | Contents                                                        | Built from              |
 | ------------------------------ | --------------------------------------------------------------- | ----------------------- |
 | `@not3code/not3`               | `bin/not3code.js` launcher, `lib/platforms.js`, README, license | `npm/not3code/`         |
-| `@not3code/not3-darwin-arm64` | Ferrum for `aarch64-apple-darwin`                               | `publish-tauri` sidecar |
-| `@not3code/not3-darwin-x64`   | Ferrum for `x86_64-apple-darwin`                                | `publish-tauri` sidecar |
+| `@not3code/not3-darwin-arm64` | Ferrum for `aarch64-apple-darwin`                               | `build-ferrum-remote`   |
+| `@not3code/not3-darwin-x64`   | Ferrum for `x86_64-apple-darwin`                                | `build-ferrum-remote`   |
 | `@not3code/not3-linux-x64`    | Ferrum for `x86_64-unknown-linux-musl`                          | `build-ferrum-remote`   |
 | `@not3code/not3-linux-arm64`  | Ferrum for `aarch64-unknown-linux-musl`                         | `build-ferrum-remote`   |
 | `@not3code/not3-win32-x64`    | Ferrum for `x86_64-pc-windows-msvc`                             | `publish-tauri` sidecar |
@@ -57,8 +57,8 @@ Tests: `node --test scripts/assemble-npm.test.ts scripts/npm-launcher.test.ts` (
 
 `.github/workflows/release.yml`:
 
-1. `publish-tauri` uploads the macOS and Windows Ferrum sidecars as `ferrum-npm-<target>` artifacts
-   right after building them. `build-ferrum-remote` uploads the two musl binaries the same way.
+1. `publish-tauri` uploads the Windows Ferrum sidecar as `ferrum-npm-<target>` artifacts
+   after building it. `build-ferrum-remote` uploads both macOS and both Linux musl binaries the same way.
 2. `publish-npm` runs after both jobs succeed. It downloads the `ferrum-npm-*` artifacts, runs
    `scripts/assemble-npm.ts --pack`, then publishes the five platform packages and `@not3code/not3`
    last, each with `npm publish --provenance --access public --tag <tag>`.

@@ -83,7 +83,7 @@ fn manage_bridge_state(
             pin: remote::artifacts::Pin::bundled(),
             cache_dir: app.path().app_cache_dir()?,
             release_tag: format!("v{}", app.package_info().version),
-            // A development build may push a musl Ferrum built with `pnpm run ferrum:build`.
+            // A development build may push a host-specific Ferrum built with `pnpm run ferrum:build`.
             local_build_dir: cfg!(debug_assertions).then(|| {
                 std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/binaries"))
             }),

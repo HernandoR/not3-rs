@@ -60,6 +60,16 @@ pub(super) fn write_executable(path: &Path, contents: &str) {
 }
 
 pub(super) fn alive(pid: u32) -> bool {
+    if cfg!(target_os = "macos") {
+        let output = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "state="])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&output.stdout);
+        return output.status.success()
+            && !state.trim().is_empty()
+            && !state.trim().starts_with('Z');
+    }
     let state = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     !state.is_empty()
         && !state
@@ -239,7 +249,7 @@ impl Run {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn installs_and_launches_on_the_first_run_and_reuses_the_server_on_the_second() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -269,28 +279,45 @@ fn installs_and_launches_on_the_first_run_and_reuses_the_server_on_the_second() 
 }
 
 #[test]
-fn refuses_a_machine_other_than_linux_x86_64_or_aarch64_and_names_it() {
-    let mut home = Home::new();
-    let bin = home.dir.path().join("fake-bin");
-    write_executable(
-        &bin.join("uname"),
-        "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo armv7l ;; esac\n",
-    );
-    home.path_prefix = Some(bin);
-
-    let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
-    assert!(run.success);
-    assert_eq!(
-        run.last(),
-        &Step::Unsupported {
-            os: "Linux".to_string(),
-            arch: "armv7l".to_string()
-        }
-    );
+fn probe_selects_the_host_asset_or_refuses_before_creating_the_home() {
+    for (os, arch, target) in [
+        ("Darwin", "arm64", Some("aarch64-apple-darwin")),
+        ("Darwin", "aarch64", Some("aarch64-apple-darwin")),
+        ("Darwin", "x86_64", Some("x86_64-apple-darwin")),
+        ("Linux", "x86_64", Some("x86_64-unknown-linux-musl")),
+        ("Linux", "aarch64", Some("aarch64-unknown-linux-musl")),
+        ("Linux", "armv7l", None),
+        ("Darwin", "i386", None),
+        ("FreeBSD", "x86_64", None),
+    ] {
+        let mut home = Home::new();
+        let bin = home.dir.path().join("fake-bin");
+        write_executable(
+            &bin.join("uname"),
+            &format!("#!/bin/sh\ncase $1 in -s) echo {os} ;; -m) echo {arch} ;; esac\n"),
+        );
+        home.path_prefix = Some(bin);
+        let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+        assert!(run.success, "{}", run.stderr);
+        assert_eq!(artifacts::target_for_host(os, arch), target);
+        let expected = if target.is_some() {
+            Step::NeedBinary {
+                os: os.into(),
+                arch: arch.into(),
+            }
+        } else {
+            assert!(!home.not3().exists());
+            Step::Unsupported {
+                os: os.into(),
+                arch: arch.into(),
+            }
+        };
+        assert_eq!(run.last(), &expected);
+    }
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_second_launch_waits_on_the_lock_then_reuses_the_server_the_first_started() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -311,7 +338,7 @@ fn a_second_launch_waits_on_the_lock_then_reuses_the_server_the_first_started() 
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn takes_over_a_lock_whose_owner_died() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -331,7 +358,7 @@ fn takes_over_a_lock_whose_owner_died() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn offers_a_server_it_did_not_start_for_adoption_and_leaves_it_running() {
     let home = Home::new();
     let other =
@@ -350,7 +377,7 @@ fn offers_a_server_it_did_not_start_for_adoption_and_leaves_it_running() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn reports_electrons_server_separately_and_stops_it_only_when_confirmed() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -378,7 +405,7 @@ fn reports_electrons_server_separately_and_stops_it_only_when_confirmed() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn restarts_its_own_server_with_a_new_token_when_no_session_is_stored() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -404,7 +431,7 @@ fn restarts_its_own_server_with_a_new_token_when_no_session_is_stored() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn cannot_pair_a_server_another_launcher_started_and_leaves_it_running() {
     let home = Home::new();
     home.stage_fake_ferrum(OTHER_LAUNCHER);
@@ -427,7 +454,7 @@ fn cannot_pair_a_server_another_launcher_started_and_leaves_it_running() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn backs_up_the_database_before_the_first_launch_only() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -475,7 +502,7 @@ fn backup_step(run: &Run) -> Option<String> {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -513,7 +540,7 @@ fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own(
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -546,7 +573,7 @@ fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_failed_backup_copy_leaves_no_file_under_the_final_name_and_no_partial() {
     let mut home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -578,7 +605,7 @@ fn a_failed_backup_copy_leaves_no_file_under_the_final_name_and_no_partial() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn waits_for_a_ferrum_that_is_still_migrating_instead_of_starting_a_second_one() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -619,7 +646,7 @@ fn waits_for_a_ferrum_that_is_still_migrating_instead_of_starting_a_second_one()
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn prunes_version_directories_no_process_runs_from() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -640,7 +667,7 @@ fn prunes_version_directories_no_process_runs_from() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn deletes_a_pushed_binary_whose_sha256_differs() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -674,7 +701,9 @@ fn rejects_and_deletes_a_download_whose_sha256_differs_from_the_pin() {
         std::fs::write(path, "not ferrum").map_err(|error| error.to_string())
     };
 
-    let error = artifacts.binary_for("x86_64", &download).unwrap_err();
+    let error = artifacts
+        .binary_for("Linux", "x86_64", &download)
+        .unwrap_err();
     assert!(error.contains("not the pinned"), "{error}");
     assert_eq!(
         urls.borrow().as_slice(),
@@ -709,8 +738,8 @@ fn keeps_a_verified_download_and_does_not_fetch_it_again() {
         std::fs::write(path, "ferrum").map_err(|error| error.to_string())
     };
 
-    let first = artifacts.binary_for("aarch64", &download).unwrap();
-    let second = artifacts.binary_for("aarch64", &download).unwrap();
+    let first = artifacts.binary_for("Linux", "aarch64", &download).unwrap();
+    let second = artifacts.binary_for("Linux", "aarch64", &download).unwrap();
     assert_eq!(first, second);
     assert_eq!(*downloads.borrow(), 1);
 }
@@ -809,6 +838,78 @@ impl Transport for LocalTransport<'_> {
 
     fn describe(&self) -> String {
         "build-host".to_string()
+    }
+}
+
+#[test]
+fn managed_darwin_update_pushes_the_verified_replacement_and_reuses_it() {
+    for (arch, target) in [
+        ("arm64", "aarch64-apple-darwin"),
+        ("x86_64", "x86_64-apple-darwin"),
+    ] {
+        let mut home = Home::new();
+        let bin = home.dir.path().join("bin");
+        write_executable(
+            &bin.join("uname"),
+            &format!("#!/bin/sh\ncase $1 in -s) echo Darwin ;; -m) echo {arch} ;; esac\n"),
+        );
+        home.path_prefix = Some(bin);
+        home.stage_fake_ferrum(LAUNCHER);
+        let (old, _) = home.launch(&home.request(LAUNCHER, "initial"), &[]).ready();
+        let replacement = home.dir.path().join("replacement");
+        write_executable(&replacement, &format!("{FAKE_FERRUM}\n# new build\n"));
+        let digest = artifacts::sha256_of(&replacement).unwrap();
+        let commit = "a".repeat(40);
+        let artifacts = Artifacts {
+            pin: Pin::parse(&format!(
+                r#"commit = "{commit}"
+[sha256]
+"{target}" = "{digest}"
+"#
+            )),
+            cache_dir: home.dir.path().join("cache"),
+            release_tag: "v0.1.0".into(),
+            local_build_dir: None,
+        };
+        let transport = LocalTransport {
+            home: &home,
+            staged: RefCell::new(vec![]),
+        };
+        let hooks = LaunchHooks {
+            artifacts: &artifacts,
+            download: &|url, path| {
+                assert!(url.ends_with(&format!("/v0.1.0/ferrum-{target}")));
+                std::fs::copy(&replacement, path).unwrap();
+                Ok(())
+            },
+            confirm_stop_electron: &|_| panic!("managed server"),
+        };
+        let reconnect = || {
+            install::launch(
+                &transport,
+                LaunchRequest {
+                    commit: commit.clone(),
+                    ..home.request(LAUNCHER, "unused")
+                },
+                &hooks,
+            )
+            .unwrap()
+        };
+        let updated = reconnect();
+        assert_eq!(updated.kind, "managed");
+        assert_ne!(updated.pid, old);
+        assert!(!alive(old));
+        assert_eq!(home.read("ferrum/server/launcher").trim(), LAUNCHER);
+        assert_eq!(home.read("ferrum/server/commit").trim(), commit);
+        assert_eq!(
+            artifacts::sha256_of(&home.not3().join(format!("ferrum/versions/{commit}/ferrum")))
+                .unwrap(),
+            digest
+        );
+        let reused = reconnect();
+        assert_eq!(reused.pid, updated.pid);
+        assert_eq!(reused.bootstrap_token, None);
+        assert_eq!(transport.staged.borrow().len(), 1);
     }
 }
 
@@ -919,7 +1020,7 @@ fn sfx_wrong_host_digest_falls_back_to_verified_compressed_push() {
         [format!("ferrum/staging/{COMMIT}.{LAUNCHER}.sfx")]
     );
     artifacts
-        .sfx_for("x86_64")
+        .sfx_for("Linux", "x86_64")
         .unwrap()
         .download(&|_, _| panic!("already cached"))
         .unwrap();
@@ -961,7 +1062,7 @@ fn sfx_unavailable_on_host_and_desktop_uses_verified_plain_release() {
 #[test]
 fn sfx_rejects_corrupt_download_and_checks_both_digests_on_host() {
     let (home, artifacts) = sfx_release("exit 1");
-    let mut asset = artifacts.sfx_for("x86_64").unwrap();
+    let mut asset = artifacts.sfx_for("Linux", "x86_64").unwrap();
     let error = asset
         .download(&|_, path| {
             std::fs::write(path, "corrupt").unwrap();
@@ -1014,10 +1115,18 @@ fn sfx_rejects_corrupt_download_and_checks_both_digests_on_host() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launch_pushes_the_binary_the_launcher_asks_for_and_returns_the_new_server() {
     let home = Home::new();
-    let target = artifacts::target_for_arch(std::env::consts::ARCH).unwrap();
+    let target = artifacts::target_for_host(
+        if cfg!(target_os = "macos") {
+            "Darwin"
+        } else {
+            "Linux"
+        },
+        std::env::consts::ARCH,
+    )
+    .unwrap();
     write_executable(
         &home.dir.path().join(format!("ferrum-{target}")),
         FAKE_FERRUM,
@@ -1061,7 +1170,7 @@ fn launch_pushes_the_binary_the_launcher_asks_for_and_returns_the_new_server() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn launch_refuses_without_stopping_electrons_server_when_the_user_declines() {
     let home = Home::new();
     let electron =
@@ -1304,7 +1413,7 @@ fn a_database_folder_is_quoted_under_the_host_home_or_as_an_absolute_path() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_database_folder_is_created_passed_to_ferrum_and_restarts_a_server_started_with_another() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1343,7 +1452,7 @@ fn a_database_folder_is_created_passed_to_ferrum_and_restarts_a_server_started_w
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_database_still_in_userdata_waits_as_long_as_a_migration_while_ferrum_moves_it() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1376,7 +1485,7 @@ fn a_database_still_in_userdata_waits_as_long_as_a_migration_while_ferrum_moves_
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn the_backup_before_a_migration_copies_the_database_from_the_database_folder() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1403,7 +1512,7 @@ fn the_backup_before_a_migration_copies_the_database_from_the_database_folder() 
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_relative_database_folder_is_refused_on_the_host() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);
@@ -1685,7 +1794,7 @@ fn discovery_lists_config_aliases_and_known_hosts_no_alias_reaches() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "linux"), ignore = "runs the Linux launcher locally")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn ignores_a_record_naming_a_live_process_that_is_not_ferrum() {
     let home = Home::new();
     home.stage_fake_ferrum(LAUNCHER);

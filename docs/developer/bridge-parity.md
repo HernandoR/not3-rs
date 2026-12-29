@@ -78,7 +78,7 @@ the next pending step. The display clears when the ledger is current or startup 
 
 ## SSH environments
 
-`src-tauri/src/remote/` starts Ferrum on a remote Linux host and forwards its port to
+`src-tauri/src/remote/` starts Ferrum on a Linux or macOS host and forwards its port to
 `127.0.0.1`. The commands are in `src-tauri/src/commands/ssh_environment.rs`.
 
 - The system `ssh` runs with `BatchMode=yes` first. When the host asks for a password, the
@@ -99,7 +99,11 @@ the next pending step. The display clears when the ledger is current or startup 
   was started with another folder. The client saves a change by re-registering the environment,
   which reconnects it, so the server restarts with the new folder.
 - `launcher.sh` goes to `sh -s` on stdin, so the bootstrap token never shows in a process list.
-  It runs under a lock in `~/.not3`, probes `uname`, installs the pinned static musl Ferrum in
+  It checks `uname -s` and `uname -m` before creating files. Linux x86_64 and aarch64 use musl.
+  Darwin arm64 (also reported as aarch64) and x86_64 use native Apple silicon and Intel binaries.
+  macOS needs Remote Login enabled and uses the system `shasum`, `nohup` and `ps -ww` for
+  verification, detached startup and process identification during reconnects and updates.
+  Under a lock in `~/.not3`, the launcher installs the pinned Ferrum in
   `~/.not3/ferrum/versions/<commit>/` (pushed by the app, checked by sha256), backs up
   `statev2.sqlite` once before the first start, prunes versions no process runs, and starts
   Ferrum detached on port 0. It reads the real port from `userdata/server-runtime.json`.
@@ -116,6 +120,9 @@ the next pending step. The display clears when the ledger is current or startup 
 - **Reconnect and update** is available only when the launcher identified the active SSH route as
   `managed`. The client keeps that route ID on the prepared connection or compatibility failure.
   It closes the cached forward and runs the launcher again without requesting a pairing token.
+  On a new pin the launcher stops its own old process, verifies and installs the replacement
+  in the same home, and reopens the tunnel. This preserves the environment ID and bearer
+  session without calling Ferrum's standalone `server.updateServer`.
   When a batch targets another version, the user must update this desktop first. An older
   server that advertises a usable self-updater keeps its built-in update action. Otherwise
   external servers and unconfirmed owners get instructions for the hosting app or the

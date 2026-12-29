@@ -1,4 +1,4 @@
-//! The static musl Ferrum that remote installs push. It is downloaded once per pinned commit
+//! The platform-specific Ferrum that remote installs push. It is downloaded once per pinned commit
 //! into the app cache and must match the sha256 that `ferrum.pin.toml` records for its target.
 
 use sha2::{Digest, Sha256};
@@ -56,11 +56,13 @@ impl Pin {
     }
 }
 
-/// The musl target triple for a Linux machine name, as `uname -m` prints it.
-pub fn target_for_arch(arch: &str) -> Option<&'static str> {
-    match arch {
-        "x86_64" => Some("x86_64-unknown-linux-musl"),
-        "aarch64" => Some("aarch64-unknown-linux-musl"),
+/// Match the host's uname pair, independent of the desktop downloading the asset.
+pub fn target_for_host(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("Linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("Linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
+        ("Darwin", "arm64" | "aarch64") => Some("aarch64-apple-darwin"),
+        ("Darwin", "x86_64") => Some("x86_64-apple-darwin"),
         _ => None,
     }
 }
@@ -118,8 +120,8 @@ impl SfxAsset {
 }
 
 impl Artifacts {
-    pub fn sfx_for(&self, arch: &str) -> Option<SfxAsset> {
-        let target = target_for_arch(arch)?;
+    pub fn sfx_for(&self, os: &str, arch: &str) -> Option<SfxAsset> {
+        let target = target_for_host(os, arch)?;
         let name = format!("ferrum-{target}.sfx");
         Some(SfxAsset {
             url: format!("{RELEASES_URL}/download/{}/{name}", self.release_tag),
@@ -136,11 +138,12 @@ impl Artifacts {
     /// Original asset and its executable digest, for older releases and missing self-extractors.
     pub fn binary_for(
         &self,
+        os: &str,
         arch: &str,
         download: Download<'_>,
     ) -> Result<(PathBuf, String), String> {
-        let target = target_for_arch(arch)
-            .ok_or_else(|| format!("No Ferrum build exists for the {arch} architecture."))?;
+        let target = target_for_host(os, arch)
+            .ok_or_else(|| format!("No Ferrum build exists for {os} on {arch}."))?;
         let file_name = format!("ferrum-{target}");
         let Some(expected) = self.pin.sha256(target) else {
             if let Some(local) = self

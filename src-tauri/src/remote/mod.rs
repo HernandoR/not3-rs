@@ -1,4 +1,4 @@
-//! Remote environments: the pinned Ferrum installed and started on a Linux host over SSH,
+//! Remote environments: the pinned Ferrum installed and started on a Linux or macOS host over SSH,
 //! reached through a local port forward, or inside a WSL2 distro.
 
 pub mod artifacts;
