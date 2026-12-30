@@ -2292,6 +2292,53 @@ impl Drop for PortForwardHarness {
     }
 }
 
+#[test]
+fn descriptor_registration_does_not_wait_for_an_unrelated_sign_in() {
+    let harness = PortForwardHarness::new();
+    let environments = &harness.environments;
+    let bootstrap = harness.connect_ssh(&target(), None);
+    let busy = environments.slot("unrelated");
+    std::thread::scope(|scope| {
+        // ensure_session holds this lock even while waiting for a password prompt.
+        let signing_in = busy.lock().unwrap();
+        let (done, received) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            // A late response from a closed forward must also finish promptly.
+            environments.record_environment_id("http://127.0.0.1:1/", "gone");
+            environments
+                .record_environment_id(bootstrap.http_base_url.trim_end_matches('/'), "live");
+            done.send(()).unwrap();
+        });
+        let result = received.recv_timeout(Duration::from_secs(2));
+        drop(signing_in);
+        result.expect("descriptor registration waited for another host");
+    });
+    assert!(environments
+        .forward_transport_for_environment("live", &[])
+        .is_some());
+    assert!(environments
+        .forward_transport_for_environment("gone", &[])
+        .is_none());
+}
+
+#[test]
+fn descriptor_lookup_forgets_a_disconnected_forward() {
+    let harness = PortForwardHarness::new();
+    let environments = &harness.environments;
+    let bootstrap = harness.connect_ssh(&target(), Some("live"));
+    assert!(environments
+        .disconnect_session(&target())
+        .unwrap()
+        .is_some());
+    assert!(environments.forward_keys.lock().unwrap().is_empty());
+    environments.record_environment_id(&bootstrap.http_base_url, "late");
+    for id in ["live", "late"] {
+        assert!(environments
+            .forward_transport_for_environment(id, &[])
+            .is_none());
+    }
+}
+
 fn spawn_echo_server() -> u16 {
     use std::io::{Read, Write};
     use std::net::TcpListener;

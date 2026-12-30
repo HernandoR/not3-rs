@@ -371,7 +371,7 @@ async fn forwarded(
 #[tauri::command]
 #[specta::specta]
 pub async fn fetch_ssh_environment_descriptor(
-    environments: State<'_, SshEnvironments>,
+    app: AppHandle,
     http_base_url: String,
 ) -> Result<serde_json::Value, String> {
     let descriptor = forwarded(
@@ -387,7 +387,14 @@ pub async fn fetch_ssh_environment_descriptor(
         .map(str::trim)
         .filter(|id| !id.is_empty())
     {
-        environments.record_environment_id(&http_base_url, environment_id);
+        // A reconnect to this host can still hold its session lock during sign-in.
+        let environment_id = environment_id.to_owned();
+        blocking(move || {
+            app.state::<SshEnvironments>()
+                .record_environment_id(&http_base_url, &environment_id);
+            Ok(())
+        })
+        .await?;
     }
     Ok(descriptor)
 }
