@@ -79,9 +79,11 @@
 # - HernandoR/Ferrum#45: explicit private desktop listeners with per-socket peer checks.
 # - HernandoR/Ferrum#46: native host pressure, process telemetry and history, trace diagnostics,
 #   and read-only checks for user-managed desktop Serve routes.
+# - HernandoR/Ferrum#48: keep read-only RPCs responsive during durable writes.
+# - HernandoR/Ferrum#49: discover concrete Claude models behind rolling CLI aliases.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "fc6b3d3027006171639626732b0d02af0d59f870"
+commit = "8c4972128e12cda10cd784e0aacdd2f427a3488c"
 contract = "0.1.15"
 database_migration = 133
 
