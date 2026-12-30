@@ -102,6 +102,7 @@ pub struct SshEnvironments {
     userdata: PathBuf,
     artifacts: Artifacts,
     connections: Mutex<HashMap<String, Arc<Mutex<Option<Connected>>>>>,
+    forward_keys: Mutex<HashMap<String, String>>,
     environment_keys: Mutex<HashMap<String, String>>,
     claims: Mutex<TunnelClaims>,
 }
@@ -113,6 +114,7 @@ impl SshEnvironments {
             userdata,
             artifacts,
             connections: Mutex::new(HashMap::new()),
+            forward_keys: Mutex::default(),
             environment_keys: Mutex::new(HashMap::new()),
             claims: Mutex::default(),
         }
@@ -146,15 +148,11 @@ impl SshEnvironments {
         Arc::clone(connections.entry(key.to_string()).or_default())
     }
 
-    fn all_slots(&self) -> Vec<(String, Arc<Mutex<Option<Connected>>>)> {
-        let connections = self.connections.lock().expect("ssh connections lock");
-        connections
-            .iter()
-            .map(|(key, slot)| (key.clone(), Arc::clone(slot)))
-            .collect()
-    }
-
     fn clear_environment_keys_for(&self, ssh_key: &str) {
+        self.forward_keys
+            .lock()
+            .expect("ssh forward keys lock")
+            .retain(|_, key| key != ssh_key);
         self.claims
             .lock()
             .expect("ssh claims lock")
@@ -392,6 +390,10 @@ impl SshEnvironments {
         };
         let answer = self.bootstrap_for(&mut next, &key, target, document);
         if answer.is_ok() || next.retained {
+            self.forward_keys
+                .lock()
+                .expect("ssh forward keys lock")
+                .insert(normalized_base_url(&next.bootstrap.http_base_url), key);
             *connected = Some(next);
         }
         match answer {
@@ -408,21 +410,25 @@ impl SshEnvironments {
             return;
         }
         let wanted = normalized_base_url(http_base_url);
-        if wanted.is_empty() {
+        // An unrelated session may hold its lock throughout an SSH prompt. Find the
+        // owner first, release the index lock, then recheck the URL after locking it.
+        let key = self
+            .forward_keys
+            .lock()
+            .expect("ssh forward keys lock")
+            .get(&wanted)
+            .cloned();
+        let Some(key) = key else { return };
+        let slot = self.slot(&key);
+        let mut guard = slot.lock().expect("ssh connection lock");
+        let Some(connected) = guard.as_mut() else {
             return;
-        }
-        for (key, slot) in self.all_slots() {
-            let mut guard = slot.lock().expect("ssh connection lock");
-            let Some(connected) = guard.as_mut() else {
-                continue;
-            };
-            if normalized_base_url(&connected.bootstrap.http_base_url) == wanted
-                && connected.session.is_open()
-            {
-                connected.environment_id = Some(environment_id.to_string());
-                self.set_environment_key(environment_id, &key);
-                return;
-            }
+        };
+        if normalized_base_url(&connected.bootstrap.http_base_url) == wanted
+            && connected.session.is_open()
+        {
+            connected.environment_id = Some(environment_id.to_string());
+            self.set_environment_key(environment_id, &key);
         }
     }
 
@@ -537,6 +543,10 @@ impl SshEnvironments {
             .drain()
             .map(|(_, slot)| slot)
             .collect();
+        self.forward_keys
+            .lock()
+            .expect("ssh forward keys lock")
+            .clear();
         self.environment_keys
             .lock()
             .expect("ssh environment keys lock")
