@@ -83,7 +83,7 @@
 # - HernandoR/Ferrum#49: discover concrete Claude models behind rolling CLI aliases.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "f8429e908c4f7e5c52fbac035e4bd3f2565dd2e6"
+commit = "8c4972128e12cda10cd784e0aacdd2f427a3488c"
 contract = "0.1.15"
 database_migration = 133
 
