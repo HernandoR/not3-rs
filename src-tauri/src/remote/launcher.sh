@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs, reuses or starts the pinned Ferrum on a Linux host, in the data folder NOT3_HOME.
+# Installs, reuses or starts the pinned Ferrum on a Linux or macOS host, in the data folder NOT3_HOME.
 # The app sends this script to `sh -s` with its inputs set above it:
 #   NOT3_HOME             the data folder, such as "$HOME/.not3"
 #   NOT3_COMMIT           the pinned Ferrum commit, which names its version directory
@@ -51,17 +51,17 @@ nap() {
   sleep 0.2 2>/dev/null || sleep 1
 }
 
-# 1. Probe: only Linux on x86_64 or aarch64 runs the static musl build.
+# 1. Probe before touching the home. Keep the OS with the architecture throughout installation.
 OS="$(uname -s | tr -cd 'A-Za-z0-9_.-')"
 ARCH="$(uname -m | tr -cd 'A-Za-z0-9_.-')"
 case "$OS/$ARCH" in
-  Linux/x86_64 | Linux/aarch64) ;;
+  Linux/x86_64 | Linux/aarch64 | Darwin/arm64 | Darwin/aarch64 | Darwin/x86_64) ;;
   *)
     printf '{"step":"unsupported","os":"%s","arch":"%s"}\n' "$OS" "$ARCH"
     exit 0
     ;;
 esac
-printf '{"step":"probe","arch":"%s"}\n' "$ARCH"
+printf '{"step":"probe","os":"%s","arch":"%s"}\n' "$OS" "$ARCH"
 case "$DATABASE_DIR" in
   "" | /*) ;;
   *) fail "The database folder must be an absolute path on the host, not $DATABASE_DIR." ;;
@@ -118,13 +118,25 @@ printf '{"step":"lock","waited":%s}\n' "$WAITED"
 
 # 3. Who owns the data folder: the server named by Ferrum's runtime record, if it still runs.
 runtime_field() {
-  tr -d '\n' <"$RUNTIME_FILE" 2>/dev/null | sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p"
+  tr -d '\n' 2>/dev/null <"$RUNTIME_FILE" | sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p"
 }
 running() {
-  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ "$OS" = Darwin ]; then
+    case "$(ps -p "$1" -o state= 2>/dev/null)" in
+      "" | Z*) return 1 ;;
+      *) return 0 ;;
+    esac
+  fi
   [ "$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -c1)" != "Z" ]
 }
 command_line() {
+  if [ "$OS" = Darwin ]; then
+    # Double -w keeps long paths and arguments intact even without a terminal.
+    ps -ww -p "$1" -o command= 2>/dev/null || true
+    return
+  fi
   tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || true
 }
 stop_server() {
@@ -161,6 +173,17 @@ if [ -n "$OWNER_PID" ]; then
       ;;
   esac
 fi
+# A home copied to another machine can contain a different build of this same commit.
+# Releases before platform markers only installed Linux binaries.
+PLATFORM="$OS/$ARCH"
+if [ "$PLATFORM" = Darwin/arm64 ]; then
+  PLATFORM=Darwin/aarch64
+fi
+INSTALLED_PLATFORM="$(cat "$VERSIONS_DIR/$NOT3_COMMIT/platform" 2>/dev/null || true)"
+if [ -z "$INSTALLED_PLATFORM" ] && [ "$OS" = Linux ]; then
+  INSTALLED_PLATFORM="$PLATFORM"
+fi
+
 STARTED_PID="$(cat "$STATE_DIR/pid" 2>/dev/null || true)"
 STARTED_BY="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
 STARTED_COMMIT="$(cat "$STATE_DIR/commit" 2>/dev/null || true)"
@@ -196,13 +219,19 @@ prune_versions() {
   for VERSION_DIR in "$VERSIONS_DIR"/*; do
     [ -d "$VERSION_DIR" ] || continue
     [ "${VERSION_DIR##*/}" != "$NOT3_COMMIT" ] || continue
-    IN_USE=0
-    for PROCESS in /proc/[0-9]*; do
-      case "$(command_line "${PROCESS##*/}")" in
-        *"$VERSION_DIR/"*) IN_USE=1 && break ;;
-      esac
-    done
-    [ "$IN_USE" -eq 1 ] && continue
+    if [ "$OS" = Darwin ]; then
+      # If the process list is unavailable, leave old versions alone.
+      PROCESSES="$(ps -axww -o command=)" || return 0
+      case "$PROCESSES" in *"$VERSION_DIR/"*) continue ;; esac
+    else
+      IN_USE=0
+      for PROCESS in /proc/[0-9]*; do
+        case "$(command_line "${PROCESS##*/}")" in
+          *"$VERSION_DIR/"*) IN_USE=1 && break ;;
+        esac
+      done
+      [ "$IN_USE" -eq 1 ] && continue
+    fi
     rm -rf "$VERSION_DIR"
     printf '{"step":"prune","removed":"%s"}\n' "$(json_string "${VERSION_DIR##*/}")"
   done
@@ -219,7 +248,7 @@ if [ -n "$OWNER_PID" ]; then
     if [ "${NOT3_NEEDS_PAIRING:-0}" = "1" ]; then
       # Ferrum issues no new pairing token while it runs; only a restart brings a fresh one.
       stop_server "$OWNER_PID" pairing
-    elif [ "$STARTED_COMMIT" != "$NOT3_COMMIT" ]; then
+    elif [ "$STARTED_COMMIT" != "$NOT3_COMMIT" ] || [ "$INSTALLED_PLATFORM" != "$PLATFORM" ]; then
       stop_server "$OWNER_PID" version
     elif [ "$STARTED_DATABASE_DIR" != "$DATABASE_DIR" ]; then
       # Ferrum reads --database-dir once, at start; it moves the files there itself.
@@ -255,7 +284,7 @@ fi
 # 4. Install. Never consume a staging file left over from an earlier, interrupted launch
 # until this launch has supplied the digest for the probed architecture.
 need_binary() {
-  printf '{"step":"need-binary","arch":"%s"}\n' "$ARCH"
+  printf '{"step":"need-binary","os":"%s","arch":"%s"}\n' "$OS" "$ARCH"
   exit 0
 }
 digest() {
@@ -276,7 +305,7 @@ fetch_archive() {
     return 1
   fi
 }
-if [ ! -x "$BINARY" ]; then
+if [ ! -x "$BINARY" ] || [ "$INSTALLED_PLATFORM" != "$PLATFORM" ]; then
   command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || fail "Ferrum installation needs sha256sum or shasum."
   [ -n "$NOT3_SHA256" ] || need_binary
   if [ -n "$NOT3_SFX_SHA256" ]; then
@@ -313,6 +342,7 @@ if [ ! -x "$BINARY" ]; then
   mkdir -p "$PARTIAL"
   mv "$LOCK/ferrum" "$PARTIAL/ferrum"
   chmod 755 "$PARTIAL/ferrum"
+  printf '%s\n' "$PLATFORM" >"$PARTIAL/platform"
   mv "$PARTIAL" "$VERSIONS_DIR/$NOT3_COMMIT"
   printf '{"step":"install","path":"%s"}\n' "$(json_string "$BINARY")"
 fi

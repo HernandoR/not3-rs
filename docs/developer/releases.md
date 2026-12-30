@@ -40,6 +40,7 @@ Apple's tools are required.
 | macOS arm64 dmg, macOS x64 dmg | `macos-26` (one job each; x64 cross-built) | dmg, codesign and notarization need macOS |
 | Windows NSIS | `ubuntu-latest`, `cargo-xwin` (`tauri build --runner cargo-xwin`, `ferrum:build --runner xwin`) | Linux cross build; NSIS only, experimental in Tauri |
 | Linux x64 / arm64 AppImage and deb | `ubuntu-22.04` / `ubuntu-22.04-arm` | oldest glibc, so the AppImage runs on more distributions |
+| Remote Ferrum (macOS arm64 / x64) | `macos-26` | native arm64, cross-built Intel, also used as app sidecars |
 | Remote Ferrum (musl x64 / arm64) | `ubuntu-latest` / `ubuntu-24.04-arm` | static binaries, glibc version does not matter |
 | `latest.json` feed, CI checks | `ubuntu-latest` | |
 
@@ -191,6 +192,11 @@ installation. After a failed install the updater keeps the verified package for 
 
 ### Remote Ferrum self-extractors
 
+For SSH to macOS, the desktop downloads the plain `ferrum-aarch64-apple-darwin` or
+`ferrum-x86_64-apple-darwin` release asset and verifies it before pushing it over SSH.
+The host verifies it again before installation. Both digests come from the remote build
+before app signing. A release needs both assets attached alongside the Linux files.
+
 CI publishes each Linux musl binary alongside `ferrum-<target>.sfx`. On each architecture
 `scripts/ferrum-sfx/build.sh` verifies the pinned [Zstandard release](https://github.com/facebook/zstd/releases/tag/v1.5.7),
 generates its single-file decoder (`zstddeclib.c`) and statically links it with musl and
@@ -306,7 +312,7 @@ The workflow then:
 
 1. builds Ferrum and the app for macOS (Apple silicon and Intel, one dmg each), Windows (NSIS,
    per-user install, cross-built on Linux) and Linux x64 and arm64 (AppImage and deb);
-2. first builds and uploads the static musl Ferrum binaries (`ferrum-x86_64-unknown-linux-musl`,
+2. first builds and uploads both Darwin binaries for SSH and the static musl Ferrum binaries (`ferrum-x86_64-unknown-linux-musl`,
    `ferrum-aarch64-unknown-linux-musl`) that SSH and WSL installs push to remote hosts. Every app
    build waits for them and writes their sha256 into the `[sha256]` table of `ferrum.pin.toml`
    before compiling, because the app refuses to install a remote binary whose digest it does

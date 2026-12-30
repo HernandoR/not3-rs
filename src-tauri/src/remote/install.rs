@@ -115,6 +115,7 @@ impl LaunchRequest {
 #[serde(tag = "step", rename_all = "kebab-case")]
 pub enum Step {
     Probe {
+        os: String,
         arch: String,
     },
     Unsupported {
@@ -129,6 +130,7 @@ pub enum Step {
         reason: String,
     },
     NeedBinary {
+        os: String,
         arch: String,
     },
     Install {
@@ -256,11 +258,11 @@ pub fn launch(
                     backup,
                 })
             }
-            Some(Step::NeedBinary { arch }) if !pushed => {
+            Some(Step::NeedBinary { os, arch }) if !pushed => {
                 // The probe supplies the architecture. Give a capable host one chance to fetch
                 // directly before the desktop downloads anything or starts a push.
                 if sfx_asset.is_none() {
-                    sfx_asset = hooks.artifacts.sfx_for(arch);
+                    sfx_asset = hooks.artifacts.sfx_for(os, arch);
                     if sfx_asset.is_some() {
                         continue;
                     }
@@ -276,7 +278,7 @@ pub fn launch(
                     }
                     sfx_asset = None;
                 }
-                let (binary, digest) = hooks.artifacts.binary_for(arch, hooks.download)?;
+                let (binary, digest) = hooks.artifacts.binary_for(os, arch, hooks.download)?;
                 request.sha256 = Some(digest);
                 transport.stage(&binary, &request.staged_name())?;
                 pushed = true;
@@ -293,8 +295,8 @@ pub fn launch(
             }
             Some(Step::Unsupported { os, arch }) => {
                 return Err(format!(
-                    "{host} runs {os} on {arch}. Remote servers run only on Linux x86_64 and \
-                     aarch64."
+                    "{host} runs {os} on {arch}. Remote servers support Linux (x86_64, aarch64) \
+                     and macOS (Apple silicon or Intel x86_64)."
                 ))
             }
             Some(Step::CannotPair { .. }) => {

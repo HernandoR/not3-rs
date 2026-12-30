@@ -23,7 +23,7 @@ env:
 
 jobs:
   publish-tauri:
-    # The app compiles ferrum.pin.toml in, and a remote install needs the musl binaries' digests.
+    # The app compiles ferrum.pin.toml in, and a remote install needs all host binaries' digests.
     needs: build-ferrum-remote
     permissions:
       contents: write
@@ -164,17 +164,30 @@ jobs:
 
       # Ferrum only changes when ferrum.pin.toml moves; build-ferrum.ts reuses a cached binary.
       - name: Ferrum build cache
+        if: runner.os != 'macOS'
         uses: actions/cache@v4
         with:
           path: ~/.cache/not3-ferrum/builds
           key: ferrum-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('ferrum.pin.toml', 'rust-toolchain.toml') }}
 
+      - name: Download macOS sidecar from the remote build
+        if: runner.os == 'macOS'
+        uses: actions/download-artifact@v5
+        with:
+          name: ferrum-npm-${{ matrix.target }}
+          path: src-tauri/binaries
+
+      - name: Restore executable permission
+        if: runner.os == 'macOS'
+        run: chmod 755 src-tauri/binaries/ferrum-${{ matrix.target }}
+
       - name: Build Ferrum sidecar
+        if: runner.os != 'macOS'
         run: pnpm run ferrum:build --target ${{ matrix.target }} ${{ matrix.ferrum-args }}
 
-      # publish-npm ships the macOS and Windows sidecars; Linux npm packages use the musl builds.
+      # The remote job already uploaded macOS and Linux for npm.
       - name: Upload Ferrum for npm
-        if: ${{ !contains(matrix.target, 'linux') }}
+        if: contains(matrix.target, 'windows')
         uses: actions/upload-artifact@v5
         with:
           name: ferrum-npm-${{ matrix.target }}
@@ -192,12 +205,13 @@ jobs:
       - name: Record remote Ferrum digests in the pin
         shell: bash
         run: |
-          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            for suffix in '' .sfx; do
-              digest=$(cut -d' ' -f1 "ferrum-sha256/$target$suffix.sha256")
-              [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
-              printf '"%s" = "%s"\n' "$target$suffix" "$digest" >> ferrum.pin.toml
-            done
+          for asset in {x86_64,aarch64}-unknown-linux-musl{,.sfx} {x86_64,aarch64}-apple-darwin; do
+            digest=$(cut -d' ' -f1 "ferrum-sha256/$asset.sha256")
+            if ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::Invalid SHA-256 for $asset"
+              exit 1
+            fi
+            printf '"%s" = "%s"\n' "$asset" "$digest" >> ferrum.pin.toml
           done
 
       # The updater artifacts and latest.json need both halves of the signing key pair. Without
@@ -268,6 +282,10 @@ jobs:
             target: 'x86_64-unknown-linux-musl'
           - runner: 'ubuntu-24.04-arm'
             target: 'aarch64-unknown-linux-musl'
+          - runner: 'macos-26'
+            target: 'aarch64-apple-darwin'
+          - runner: 'macos-26'
+            target: 'x86_64-apple-darwin'
 
     runs-on: ${{ matrix.runner }}
     steps:
@@ -289,6 +307,7 @@ jobs:
           rustup target add ${{ matrix.target }}
 
       - name: Install musl toolchain
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools zstd
@@ -303,7 +322,18 @@ jobs:
       - name: Build Ferrum
         run: pnpm run ferrum:build --target ${{ matrix.target }}
 
-      - name: Prepare Ferrum release asset
+      - name: Prepare macOS Ferrum release asset
+        if: runner.os == 'macOS'
+        run: |
+          target=${{ matrix.target }}
+          asset=ferrum-$target
+          cp "src-tauri/binaries/$asset" "$asset"
+          arch=${target%%-*}
+          lipo "$asset" -verify_arch "${arch/aarch64/arm64}"
+          shasum -a 256 "$asset" > "$target.sha256"
+
+      - name: Prepare Linux Ferrum release asset
+        if: runner.os == 'Linux'
         run: |
           target=${{ matrix.target }}
           asset=ferrum-$target
@@ -314,6 +344,7 @@ jobs:
           wc -c "$asset" "$asset.sfx" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload compressed Ferrum
+        if: runner.os == 'Linux'
         uses: actions/upload-artifact@v5
         with:
           name: ferrum-sfx-${{ matrix.target }}
@@ -361,6 +392,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "$TAG" ferrum-release/ferrum-{x86_64,aarch64}-unknown-linux-musl{,.sfx} \
+            ferrum-release/ferrum-{x86_64,aarch64}-apple-darwin \
             --repo "$GITHUB_REPOSITORY" --clobber
 
   # `npx @not3code/not3` runs Ferrum on any machine. scripts/assemble-npm.ts packs one
