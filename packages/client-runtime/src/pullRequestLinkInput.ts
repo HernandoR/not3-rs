@@ -45,6 +45,7 @@ export function pullRequestLinkProject(identity: RepositoryIdentity | null | und
     (identity.owner && identity.name ? `${identity.owner}/${identity.name}` : null);
   if (repository === null) return null;
   const definition = sourceControlClients.get(identity.provider ?? "unknown");
+  if (definition.repositoryOnly) return null;
   const host = sourceControlClients.changeRequestHost(identity, definition.kind);
   return {
     host,

@@ -11,6 +11,9 @@ export const commands = {
 async getBridgeSnapshot() : Promise<BridgeSnapshot> {
     return await TAURI_INVOKE("get_bridge_snapshot");
 },
+async feedbackLog() : Promise<string[]> {
+    return await TAURI_INVOKE("feedback_log");
+},
 /**
  * Measures the macOS window buttons once the page has drawn: the title bar inset is applied on
  * the window's first draw, after the initialization script took its snapshot. Synchronous, so it
@@ -40,6 +43,18 @@ async getLocalEnvironmentBearerToken() : Promise<Result<string, string>> {
 },
 async revealWindow() : Promise<void> {
     await TAURI_INVOKE("reveal_window");
+},
+/**
+ * The main application can open a thread. A detached thread can only return
+ * itself to the main window using the normal in-app thread link handler.
+ */
+async showThreadWindow(environmentId: string, threadId: string, detached: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("show_thread_window", { environmentId, threadId, detached }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 },
 async pickFolder(options: PickFolderOptions | null) : Promise<Result<string | null, string>> {
     try {
@@ -176,6 +191,12 @@ async setNotificationBadge(count: number, image: string | null) : Promise<Result
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+/**
+ * Places a temporary file on the native clipboard. No filesystem paths are accepted from JS.
+ */
+async copyFile(name: string, dataBase64: string) : Promise<FileCopyResult> {
+    return await TAURI_INVOKE("copy_file", { name, dataBase64 });
 },
 /**
  * Runs on the main thread, as a native drag must start there.
@@ -716,7 +737,7 @@ language: string | null;
 /**
  * Set once the OS credential store fails; saved credentials then last only this session.
  */
-credentialStoreUnavailable: boolean }
+credentialStoreUnavailable: boolean; threadWindows: ThreadLocation[] }
 export type ClearData = "cookies" | "cache"
 export type CliCommandState = { supported: boolean; installedPath: string | null; onPath: boolean; shadowedBy?: string | null; pathSetup?: PathSetupState | null; launcherPath: string | null }
 export type ColorScheme = "system" | "light" | "dark"
@@ -744,6 +765,7 @@ export type FailureReason = { kind: "homeOwned" } | { kind: "managedPolicy" } | 
  * Migrations it finished are kept; `backup` holds the home from before them.
  */
 { kind: "migrationFailed"; from: number; to: number; backup: string; exitCode: number | null }
+export type FileCopyResult = "copied" | "superseded" | "too-large" | "write-failed" | "clipboard-failed"
 /**
  * What a sign-in does when the host's key differs from the one in `known_hosts`
  * (`DesktopSshHostKeyPolicy`). A target saved without one is `Strict`.
@@ -836,6 +858,7 @@ export type SystemSettingsPane = "full-disk-access"
  * The tab actions that take no argument.
  */
 export type TabAction = "goBack" | "goForward" | "refresh" | "hardReload" | "stopLoading" | "zoomIn" | "zoomOut" | "resetZoom" | "stopFind" | "openDevTools" | "cancelPick"
+export type ThreadLocation = { environmentId: string; threadId: string }
 export type UpdateActionResult = { accepted: boolean; completed: boolean; state: UpdateState }
 /**
  * `latest` is Stable. `nightly` is the wire name, kept from the UI's contract, of the Beta channel:

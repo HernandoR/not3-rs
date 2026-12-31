@@ -64,6 +64,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -150,6 +151,7 @@ import {
 } from "../state/environments";
 import {
   useAnyEnvironmentHiding,
+  useThreadHasSubagents,
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
@@ -590,6 +592,10 @@ function OpenCommandPaletteDialog(props: {
   const threads = filterSearchableThreads(useVisibleThreadShells());
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
+  const activeThreadRefForSubagents = activeThread
+    ? scopeThreadRef(activeThread.environmentId, activeThread.id)
+    : null;
+  const activeThreadHasSubagents = useThreadHasSubagents(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
@@ -1562,13 +1568,25 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push({
+    kind: "action",
+    value: "action:feedback",
+    searchTerms: ["feedback", "report", "issue", "bug", "github", "log"],
+    title: gt`Feedback`,
+    description: gt`Preview issue body`,
+    icon: <BugIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/about", hash: "feedback" });
+    },
+  });
+
   if (triageEnvironmentId !== null && canTriage) {
     actionItems.push({
       kind: "action",
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
-      description: gt`An agent investigates a ${{ brand: BRAND_NAME }} problem and helps file an issue`,
+      description: gt`An agent investigates a ${{ brand: BRAND_NAME }} problem and prepares an issue draft for you`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -1699,6 +1717,25 @@ function OpenCommandPaletteDialog(props: {
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
         useRightPanelStore.getState().open(threadRef, "pull-requests");
+      },
+    });
+  }
+
+  if (activeThread != null) {
+    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    const hasSubagents =
+      activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
+      (activeThread.runningSubagentCount ?? 0) > 0 ||
+      activeThreadHasSubagents;
+    actionItems.push({
+      kind: "action",
+      value: "action:open-thread-subagents",
+      searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
+      title: gt`Show subagents`,
+      disabled: !hasSubagents,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
   }
@@ -1854,6 +1891,7 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: [
         ...new Set(
           sourceControlClients.definitions.flatMap((definition) => {
+            if (definition.repositoryOnly) return [];
             const shortLabel = definition.changeRequest.shortLabel.toLowerCase();
             return [
               definition.changeRequest.plural,
@@ -2493,13 +2531,25 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
 
+      const normalize = sourceControlClients.get(provider).normalizeRepositoryInput;
+      const repositoryInput = normalize ? normalize(rawRepository) : rawRepository;
+      if (repositoryInput === null) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Repository name incomplete`,
+            description: gt`Enter a repository path and press Enter to look it up.`,
+          }),
+        );
+        return;
+      }
       setIsRemoteProjectLookingUp(true);
       const lookupGeneration = ++cloneLookupGeneration.current;
       const lookupResult = await lookupRepository({
         environmentId: addProjectCloneFlow.environmentId,
         input: {
           provider,
-          repository: rawRepository,
+          repository: repositoryInput,
         },
       });
       if (lookupGeneration !== cloneLookupGeneration.current) return;
@@ -2527,7 +2577,7 @@ function OpenCommandPaletteDialog(props: {
         step: "confirm",
         environmentId: addProjectCloneFlow.environmentId,
         source: addProjectCloneFlow.source,
-        repositoryInput: rawRepository,
+        repositoryInput,
         repository,
         remoteUrl,
       });

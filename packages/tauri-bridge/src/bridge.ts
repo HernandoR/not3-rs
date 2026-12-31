@@ -19,6 +19,7 @@ import type {
   ExecutionEnvironmentDescriptor,
   PreviewAnnotationSubmissionResult,
   PreviewCaptureFailureEncoded,
+  ScopedThreadRef,
 } from '@t3tools/contracts'
 import { PROJECT_FAVICON_EXTENSIONS } from '@t3tools/shared/projectFavicon'
 
@@ -38,6 +39,7 @@ import { unavailableAppleSpeech, unavailableSnapShot } from './unavailable.ts'
 /** Events the shell sends to the main webview. The Rust side emits the same names. */
 export const BRIDGE_EVENTS = {
   snapshot: 'snapshot-updated',
+  clientSettings: 'client-settings-changed',
   menuAction: 'menu-action',
   notificationBadgeClear: 'notification-badge-clear',
   webLinkOpen: 'web-link-open',
@@ -81,6 +83,7 @@ export type Listen = <T>(
 ) => () => void
 
 export interface BridgeRuntime {
+  readonly threadWindow?: ScopedThreadRef | undefined
   readonly snapshot: SnapshotStore
   readonly listen: Listen
 }
@@ -331,6 +334,7 @@ export function createPreviewBridge(listen: Listen): DesktopPreviewBridge {
  * fail when the contract gains a method this object does not provide.
  */
 export function createDesktopBridge({
+  threadWindow,
   snapshot,
   listen,
 }: BridgeRuntime): Required<DesktopBridge> {
@@ -353,6 +357,14 @@ export function createDesktopBridge({
 
   return {
     // Synchronous getters, from the snapshot.
+    getThreadWindow: () => threadWindow ?? null,
+    getOpenThreadWindows: () =>
+      snapshot.current.threadWindows as ScopedThreadRef[],
+    onThreadWindowsChange: onSnapshotField(
+      current => current.threadWindows as ScopedThreadRef[]
+    ),
+    showThreadWindow: ({ environmentId, threadId }, detached) =>
+      done(commands.showThreadWindow(environmentId, threadId, detached)),
     getAppBranding: () =>
       snapshot.current.appBranding as ReturnType<
         DesktopBridge['getAppBranding']
@@ -392,7 +404,10 @@ export function createDesktopBridge({
       unwrap(commands.getLocalEnvironmentBearerToken()),
     // Chromium's separate audio process does not exist in the system webview.
     restartAudioService: () => Promise.resolve(false),
-    revealWindow: () => commands.revealWindow(),
+    // Boot and theme hooks also run in detached renderers. Only the primary
+    // renderer owns the main window and process-wide appearance and badges.
+    revealWindow: () =>
+      threadWindow ? Promise.resolve() : commands.revealWindow(),
     pickFolder: options => unwrap(commands.pickFolder(options ?? null)),
     toLocalBackendPath: (backendId, windowsPath) =>
       unwrap(commands.toLocalBackendPath(backendId, windowsPath)),
@@ -403,8 +418,10 @@ export function createDesktopBridge({
         ])
       ),
     pickThemeFiles: () => unwrap(commands.pickThemeFiles()),
-    setTheme: theme => commands.setTheme(theme),
+    setTheme: theme =>
+      threadWindow ? Promise.resolve() : commands.setTheme(theme),
     showContextMenu,
+    feedbackLog: () => commands.feedbackLog(),
     openExternal: url => commands.openExternal(url),
     readMedia: async url => {
       const read = await unwrap(commands.readMedia(url))
@@ -415,6 +432,7 @@ export function createDesktopBridge({
     probeRemoteEditors: async () =>
       (await unwrap(commands.probeRemoteEditors())) as EditorId[],
     pasteAsText: () => commands.pasteAsText(),
+    copyFile: ({ name, data }) => commands.copyFile(name, encodeBase64(data)),
     writeClipboardPng: png =>
       done(commands.writeClipboardPng(encodeBase64(png))),
     onMenuAction: listener =>
@@ -432,7 +450,9 @@ export function createDesktopBridge({
 
     // notificationBadge
     setNotificationBadge: ({ count, image }) =>
-      done(commands.setNotificationBadge(count, image)),
+      threadWindow
+        ? Promise.resolve()
+        : done(commands.setNotificationBadge(count, image)),
     onNotificationBadgeClear: onSignal(BRIDGE_EVENTS.notificationBadgeClear),
 
     // fileDrag
@@ -443,6 +463,7 @@ export function createDesktopBridge({
     // The shell writes only what this bridge saved, and the UI merges in the defaults.
     getClientSettings: () =>
       unwrap(commands.getClientSettings()) as Promise<ClientSettings | null>,
+    onClientSettingsChange: onSignal(BRIDGE_EVENTS.clientSettings),
     setClientSettings: settings =>
       done(commands.setClientSettings(settings as unknown as JsonValue)),
 

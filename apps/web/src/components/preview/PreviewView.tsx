@@ -113,7 +113,11 @@ import {
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerHandleContext } from "~/composerHandleContext";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { BRAND_NAME } from "@t3tools/shared/brand";
@@ -594,11 +598,19 @@ export function PreviewView({
     });
     if (!limit) return wrongChat;
     if ("error" in limit) return limit.error;
-    // Checked before reading so an oversized recording never crosses IPC.
-    if (artifact.sizeBytes > limit.maxBytes) {
-      return fileAttachmentTooLargeMessage(name, limit.maxBytes, m);
+    // readArtifact buffers its reply across IPC. Only an actual File can use the direct upload limit.
+    const readableBytes = Math.min(limit.maxBytes, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+    if (artifact.sizeBytes > readableBytes) {
+      return artifact.sizeBytes > limit.maxBytes
+        ? uploadTooLargeMessage(
+            { name, sizeBytes: artifact.sizeBytes },
+            limit.maxBytes,
+            limit.indirectRoute,
+            m,
+          )
+        : fileAttachmentTooLargeMessage(name, readableBytes, m);
     }
-    const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
+    const bytes = await bridge.readArtifact(artifact.id, readableBytes);
     const file = new File([bytes as Uint8Array<ArrayBuffer>], name, { type: artifact.mimeType });
     const staging = composerRef?.current?.attachFilesToThread(captureThreadRef, [file]);
     if (!staging) return wrongChat;

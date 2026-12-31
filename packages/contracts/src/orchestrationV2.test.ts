@@ -21,6 +21,7 @@ import {
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderThreadJson,
+  OrchestrationV2RestartCancelledBackgroundWork,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
@@ -416,6 +417,13 @@ describe("orchestration V2 contracts", () => {
 });
 
 describe("background work kinds from older or newer servers", () => {
+  it("keeps the original run on restart notes and accepts notes saved before it was recorded", () => {
+    const decode = Schema.decodeUnknownSync(OrchestrationV2RestartCancelledBackgroundWork);
+    const task = { kind: "shell", label: "Build", id: "cmd1" };
+    expect(decode(task)).toEqual(task);
+    expect(decode({ ...task, runId: "run:original" }).runId).toBe("run:original");
+  });
+
   const storedNotification = (source: unknown) => ({
     id: "notification",
     threadId: "parent",

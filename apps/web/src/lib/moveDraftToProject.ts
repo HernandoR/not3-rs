@@ -1,3 +1,5 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -25,10 +27,15 @@ import { seedDraftModelSelection } from "./seedDraftModelSelection";
 export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
   const store = useComposerDraftStore.getState();
   const session = store.getDraftSession(draftId);
+  const draft = store.getComposerDraft(draftId);
+  const hasKeys = hasPendingKeys(composerTargetKey(draftId));
   if (
     session === null ||
     session.promotedTo != null ||
-    (!composerDraftHasUserContent(store.getComposerDraft(draftId)) &&
+    (session.environmentId !== project.environmentId &&
+      (hasKeys || pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0)) ||
+    (!composerDraftHasUserContent(draft) &&
+      !hasKeys &&
       !hasActiveVoiceInput(composerTargetKey(draftId)))
   ) {
     return false;

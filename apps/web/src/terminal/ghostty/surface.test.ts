@@ -460,6 +460,61 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(surface.getSelectionPosition()).toBeNull();
   });
 
+  it("reuses terminal search across selections but refreshes it after output and reflow", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    const scan = vi.spyOn(GhosttyTerminalCore.prototype, "selectAll");
+    surface.write("build error\r\nerror");
+    const matches = surface.findMatches("error");
+    expect(matches).toHaveLength(2);
+    surface.revealMatch(matches[0]!, "error");
+    expect(surface.findMatches("error")).toEqual(matches);
+    expect(surface.findMatches("build error")).toEqual([{ row: 0, index: 0 }]);
+    expect(surface.getSelection()).toBe("error");
+    expect(surface.findMatches("not present")).toHaveLength(0);
+    expect(scan).toHaveBeenCalledTimes(1);
+    surface.clearFindCache();
+    expect(surface.findMatches("build")).toHaveLength(1);
+    expect(scan).toHaveBeenCalledTimes(2);
+    surface.write("\r\nerror");
+    expect(surface.findMatches("error")).toHaveLength(3);
+    surface.resetAndWrite("12345678error");
+    expect(surface.findMatches("error")).toHaveLength(1);
+    surface.setSharedGrid({ cols: 10, rows: 4 });
+    expect(surface.findMatches("error")).toHaveLength(0);
+  });
+
+  it("reveals wide characters and repeated matches in scrollback", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("  中文 测试 测试\r\n" + "output\r\n".repeat(20));
+    harness.flushFrame();
+    const matches = surface.findMatches("测试");
+    expect(matches).toEqual([
+      { row: 0, index: 0 },
+      { row: 0, index: 1 },
+    ]);
+    expect(surface.isAtBottom()).toBe(true);
+    surface.revealMatch(matches[1]!, "测试");
+    expect(surface.isAtBottom()).toBe(false);
+    expect(surface.getSelection()).toBe("测试");
+    surface.revealMatch(surface.findMatches("中文 测试")[0]!, "中文 测试");
+    expect(surface.getSelection()).toBe("中文 测试");
+  });
+
+  it("selects the actual source length when a search matches extra whitespace", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    surface.write("a    b, a b");
+    harness.flushFrame();
+    const matches = surface.findMatches("a b");
+    expect(matches).toHaveLength(2);
+    surface.revealMatch(matches[0]!, "a b");
+    expect(surface.getSelection()).toBe("a    b");
+    surface.revealMatch(matches[1]!, "a b");
+    expect(surface.getSelection()).toBe("a b");
+  });
+
   it("keeps a drag anchored to its text when output scrolls it mid-drag", async () => {
     const harness = createHarness();
     const surface = await harness.create();

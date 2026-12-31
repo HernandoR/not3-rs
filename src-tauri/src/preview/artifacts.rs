@@ -295,11 +295,13 @@ fn open_windows_relative(parent: &File, name: &OsStr, directory: bool) -> Result
         MaximumLength: length,
         Buffer: wide.as_ptr() as *mut u16,
     };
-    let mut attributes = OBJECT_ATTRIBUTES::default();
-    attributes.Length = std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32;
-    attributes.RootDirectory = parent.as_raw_handle();
-    attributes.ObjectName = &object_name;
-    attributes.Attributes = OBJ_CASE_INSENSITIVE;
+    let attributes = OBJECT_ATTRIBUTES {
+        Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+        RootDirectory: parent.as_raw_handle(),
+        ObjectName: &object_name,
+        Attributes: OBJ_CASE_INSENSITIVE,
+        ..Default::default()
+    };
 
     let access = if directory {
         FILE_GENERIC_READ | FILE_TRAVERSE

@@ -42,6 +42,18 @@ export function resolveStorage(storage: Partial<StateStorage> | null | undefined
   return isStateStorage(storage) ? storage : createMemoryStorage();
 }
 
+/** Detached windows own their panel layout and terminal selection. They may
+ * read the main window's initial layout, but cannot replace it on disk. */
+export function threadWindowStorage(): StateStorage {
+  if (typeof window === "undefined") return createMemoryStorage();
+  if (!window.desktopBridge?.getThreadWindow?.()) return resolveStorage(window.localStorage);
+  return {
+    getItem: (key) => window.sessionStorage.getItem(key) ?? window.localStorage.getItem(key),
+    setItem: (key, value) => window.sessionStorage.setItem(key, value),
+    removeItem: (key) => window.sessionStorage.removeItem(key),
+  };
+}
+
 export function createDeferredStorage<TValue>(
   baseStorage: Partial<StateStorage> | null | undefined,
   serialize: (value: TValue) => string,

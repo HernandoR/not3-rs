@@ -5,9 +5,41 @@ import {
   chooseSetupSpeechModel,
   recommendSpeechModels,
   decodeSpeechPcmRequest,
+  decodeSpeechUpload,
   encodeSpeechPcmRequest,
+  encodeSpeechWav,
+  voiceMessageDuration,
   resolveSpeechVocabulary,
 } from "./speech.ts";
+
+describe("voice messages", () => {
+  it("encodes a mono PCM16 WAV and clamps out-of-range microphone samples", () => {
+    const pcm = new Float32Array(16_000);
+    pcm.set([-2, -0.5, 0, 0.5, 2]);
+    const wav = encodeSpeechWav(pcm);
+    const view = new DataView(wav.buffer);
+    expect(new TextDecoder().decode(wav.slice(0, 4))).toBe("RIFF");
+    expect(new TextDecoder().decode(wav.slice(8, 12))).toBe("WAVE");
+    expect(view.getUint32(4, true)).toBe(wav.byteLength - 8);
+    expect(view.getUint16(22, true)).toBe(1);
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint16(34, true)).toBe(16);
+    expect(view.getUint32(40, true)).toBe(32_000);
+    expect(Array.from(new Int16Array(wav.buffer, 44, 5))).toEqual([
+      -32768, -16384, 0, 16384, 32767,
+    ]);
+    expect(encodeSpeechWav({ s16le: wav.subarray(44) })).toEqual(wav);
+    const file = {
+      name: "recording-1711111111111.wav",
+      mimeType: "audio/wav",
+      sizeBytes: wav.byteLength,
+    };
+    expect(voiceMessageDuration(file)).toBe(1);
+    expect(voiceMessageDuration({ ...file, name: "music.wav" })).toBeNull();
+    expect(voiceMessageDuration({ ...file, mimeType: "text/plain" })).toBeNull();
+    expect(voiceMessageDuration({ ...file, sizeBytes: 45 })).toBeNull();
+  });
+});
 
 describe("speech PCM request framing", () => {
   it("round-trips options and unaligned PCM without changing audio bytes", () => {
@@ -17,6 +49,27 @@ describe("speech PCM request framing", () => {
     const pool = new Uint8Array(body.length + 3);
     pool.set(body, 3);
     expect(decodeSpeechPcmRequest(pool.subarray(3))).toEqual({ pcm, options });
+  });
+
+  it("keeps compressed M4A bytes separate from PCM and rejects incompatible flags", () => {
+    const audio = new Uint8Array([0, 0, 0, 13, 102, 116, 121, 112, 77, 52, 65, 32, 255]);
+    const body = encodeSpeechPcmRequest({ m4a: audio }, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+    expect(body[3]).toBe(0x40);
+    expect(decodeSpeechUpload(body)).toEqual({
+      audio,
+      encoding: "m4a",
+      options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+    });
+    expect(() => decodeSpeechPcmRequest(body)).toThrow("Expected PCM");
+    body[3] = 0xc0;
+    expect(() => decodeSpeechUpload(body)).toThrow();
+    expect(
+      voiceMessageDuration({
+        name: "recording-1711111111111-1250ms.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: 100,
+      }),
+    ).toBe(1.25);
   });
 
   it("accepts recordings from clients that predate silence filtering", () => {

@@ -14,6 +14,7 @@ export function makeSnapshot(
     systemLocale: 'en-US',
     preferredSystemLanguages: ['en-US'],
     primaryPasteEnabled: true,
+    threadWindows: [],
     windowFullscreen: false,
     windowControls: null,
     windowZoomFactor: 1,

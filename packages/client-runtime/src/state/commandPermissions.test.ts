@@ -16,6 +16,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  DatabaseReclaimError,
   ThreadId,
   EnvironmentId,
   ScheduledTaskId,
@@ -30,9 +31,11 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentCacheStore } from "../platform/persistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
+import { createServerEnvironmentAtoms } from "./server.ts";
 
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
@@ -290,6 +293,101 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
       expect(registry.get(command.permissionAtom(env, withThread))).toBe(true);
       yield* command.authorize(registry, env, withThread);
     }),
+);
+
+it.effect("gates database repair by machine and re-reads space after online passes", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    const target = { environmentId: env, input: {} };
+    const GiB = 1024 ** 3;
+    let free = 3 * GiB;
+    const read = vi.fn(() =>
+      Stream.make({
+        databaseBytes: 8 * GiB,
+        reclaimableBytes: free,
+        incrementalVacuumEnabled: true,
+        compactCommand: "",
+        canReclaimIncremental: true,
+        reclaimMode: "online",
+      }).pipe(Stream.concat(Stream.never)),
+    );
+    const reclaim = vi.fn(() => {
+      free -= GiB;
+      return free === 2 * GiB
+        ? Effect.fail(new DatabaseReclaimError({ reason: "interrupted maintenance" }))
+        : Effect.void;
+    });
+    const client = {
+      [WS_METHODS.serverGetDatabaseStorage]: read,
+      [WS_METHODS.serverReclaimDatabaseSpace]: reclaim,
+    };
+    const supervisor = {
+      target: new BearerConnectionTarget({
+        environmentId: env,
+        label: "Test",
+        connectionId: "test",
+      }),
+      session: yield* SubscriptionRef.make(Option.some({ client } as unknown as RpcSession)),
+      state: yield* SubscriptionRef.make({
+        ...AVAILABLE_CONNECTION_STATE,
+        phase: "connected" as const,
+      }),
+    } as EnvironmentSupervisor["Service"];
+    const runtime = Atom.runtime(
+      Layer.merge(
+        Layer.succeed(EnvironmentRegistry, {
+          run: (id, effect) => {
+            expect(id).toBe(env);
+            return Effect.provideService(effect, EnvironmentSupervisor, supervisor);
+          },
+          followStream: (id, stream) => {
+            expect(id).toBe(env);
+            return Stream.provideService(stream, EnvironmentSupervisor, supervisor);
+          },
+        } as EnvironmentRegistry["Service"]),
+        Layer.succeed(EnvironmentCacheStore, {} as EnvironmentCacheStore["Service"]),
+      ),
+    );
+    const server = createServerEnvironmentAtoms(runtime, {
+      initialConfigValueAtom: () => Atom.make(null),
+    });
+    const notice = server.databaseCompactionRecommendations(JSON.stringify([env]));
+    const storage = server.databaseStorage(target);
+    const waitForSpace = (bytes: number) =>
+      AtomRegistry.toStream(registry, storage).pipe(
+        Stream.filter(
+          (result) => result._tag === "Success" && result.value?.reclaimableBytes === bytes,
+        ),
+        Stream.runHead,
+      );
+    const request = Effect.exit(server.reclaimDatabaseSpace.run(registry, target));
+    const grantMaintenance = (id: EnvironmentId) =>
+      registry.set(
+        sessions(id),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthEnvironmentMaintainScope],
+          permissions: [AuthEnvironmentMaintainScope],
+        }),
+      );
+    registry.mount(sessions(other));
+    grantMaintenance(other);
+    registry.set(sessions(env), AsyncResult.success(grant(false)));
+    registry.mount(notice);
+    yield* waitForSpace(free);
+    expect(registry.get(notice)).toMatchObject([{ environmentId: env, reclaimable: false }]);
+    expect((yield* request)._tag).toBe("Failure");
+    expect(reclaim).not.toHaveBeenCalled();
+    grantMaintenance(env);
+    expect(registry.get(notice)).toMatchObject([{ environmentId: env, reclaimable: true }]);
+    for (const remaining of [2, 1, 0]) {
+      const reads = read.mock.calls.length;
+      expect((yield* request)._tag).toBe(remaining === 2 ? "Failure" : "Success");
+      yield* waitForSpace(remaining * GiB);
+      expect(read).toHaveBeenCalledTimes(reads + 1);
+    }
+    expect(registry.get(notice)).toEqual([]);
+  }),
 );
 
 it.effect(

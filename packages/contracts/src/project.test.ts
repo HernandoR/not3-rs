@@ -3,7 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 
-import { ProjectFaviconPath, ReceivedProjectIcon } from "./project.ts";
+import {
+  ProjectFaviconPath,
+  ProjectReadFileInput,
+  ProjectWriteFileInput,
+  ReceivedProjectIcon,
+} from "./project.ts";
 
 const decodeFaviconPath = Schema.decodeUnknownEffect(ProjectFaviconPath);
 
@@ -36,5 +41,20 @@ effectIt.effect("an icon kind from a newer server shows the default icon", () =>
     assert.isNull(shell.projectIcon);
     const broken = yield* Effect.exit(decodeReceivedIcon({ kind: "emoji" }));
     assert.strictEqual(broken._tag, "Failure");
+  }),
+);
+
+effectIt.effect("project file RPCs preserve binary transfer options and accept legacy text", () =>
+  Effect.gen(function* () {
+    const read = Schema.decodeUnknownEffect(ProjectReadFileInput);
+    const write = Schema.decodeUnknownEffect(ProjectWriteFileInput);
+    const target = { cwd: "/project", relativePath: "file" };
+    const binary = { ...target, encoding: "base64" } as const;
+    const update = { ...binary, contents: "AP8=", ifRevisions: ["before"] };
+    assert.deepStrictEqual(yield* read(target), target);
+    assert.deepStrictEqual(yield* read(binary), binary);
+    assert.deepStrictEqual(yield* write(update), update);
+    assert.strictEqual((yield* Effect.exit(read({ ...target, encoding: "hex" })))._tag, "Failure");
+    assert.strictEqual((yield* Effect.exit(write({ ...update, encoding: "hex" })))._tag, "Failure");
   }),
 );

@@ -433,6 +433,9 @@ mod tests {
                     Err(error) => panic!("{error}"),
                 }
             };
+            // macOS can inherit O_NONBLOCK from the listening socket. Only
+            // accept is polled here. Read the request with a bounded wait.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();

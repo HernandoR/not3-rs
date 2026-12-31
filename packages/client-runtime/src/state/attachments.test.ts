@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type AttachmentCreateUploadUrlInput,
   type AttachmentCreateUploadUrlResult,
   type AttachmentDeleteInput,
@@ -10,7 +12,11 @@ import * as Fiber from "effect/Fiber";
 import { AtomRegistry } from "effect/reactivity";
 
 import type { AtomCommand } from "./runtime.ts";
-import { runAttachmentUploadCycle } from "./attachments.ts";
+import {
+  directFileAttachmentUploadBytes,
+  runAttachmentUploadCycle,
+  uploadTooLargeMessage,
+} from "./attachments.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const registry = {} as AtomRegistry.AtomRegistry;
@@ -107,4 +113,27 @@ describe("runAttachmentUploadCycle", () => {
       expect(removeCalls).toEqual([]);
     }),
   );
+});
+
+describe("file upload limits", () => {
+  const direct = PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES;
+  const usual = PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+
+  it("accepts the lower of the advertised limit and the current route limit", () => {
+    expect(directFileAttachmentUploadBytes(direct + 1, true)).toBe(direct);
+    expect(directFileAttachmentUploadBytes(direct, false)).toBe(usual);
+    expect(directFileAttachmentUploadBytes(usual, true)).toBe(usual);
+    expect(directFileAttachmentUploadBytes(1024, false)).toBe(1024);
+  });
+
+  it("only suggests switching routes for files a direct route can take", () => {
+    const file = { name: "bundle.zip", sizeBytes: usual + 1 };
+    expect(uploadTooLargeMessage(file, usual, "t3-connect")).toContain("T3 Connect");
+    expect(uploadTooLargeMessage(file, usual, "other")).toContain("Tailscale");
+    expect(uploadTooLargeMessage(file, 1024, "other")).not.toContain("Tailscale");
+    expect(uploadTooLargeMessage(file, usual, null)).not.toContain("Tailscale");
+    expect(uploadTooLargeMessage({ ...file, sizeBytes: direct + 1 }, usual, "other")).not.toContain(
+      "Tailscale",
+    );
+  });
 });

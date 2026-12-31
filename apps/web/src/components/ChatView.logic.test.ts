@@ -11,10 +11,18 @@ import {
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   planComposerTurn,
+  prepareRevertedMessageAttachments,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   snapshotComposerSend,
+  resolveProactiveSubagentsOfferRevision,
 } from "./ChatView.logic";
+import {
+  deriveProactiveSubagentsKey,
+  reconcileProjectedSubagent,
+} from "./chat/threadSubagentsPanel.logic";
+import { NodeId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
@@ -442,6 +450,84 @@ describe("waitForRevertedMessage", () => {
   }
 
   afterEach(() => vi.restoreAllMocks());
+
+  it("reauthorizes a large thread file on rewind and keeps it on that machine", async () => {
+    const { state, projection } = projectionAtom();
+    vi.spyOn(session, "readPreparedConnection").mockReturnValue({
+      httpBaseUrl: "http://localhost",
+    } as never);
+    const attachment = {
+      type: "file" as const,
+      id: "thread-34b44439-86e3-49f3-b2e5-bf4e2a86e45b-mp4",
+      name: "clip.mp4",
+      mimeType: "video/mp4",
+      sizeBytes: 2 * 1024 ** 3,
+    };
+    const message = {
+      id: messageId,
+      role: "user" as const,
+      runId: projection.messages[0]!.runId,
+      streaming: false,
+      createdAt: "2026-03-29T00:00:10.000Z",
+      updatedAt: "2026-03-29T00:00:10.000Z",
+      text: "Watch this",
+      attachments: [attachment],
+    };
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected fetch"));
+    await expect(
+      prepareRevertedMessageAttachments({
+        message,
+        environmentId: threadRef.environmentId,
+        httpBaseUrl: "http://localhost",
+        createAssetUrl: async () => {
+          throw new Error("denied");
+        },
+      }),
+    ).rejects.toThrow("denied");
+    const createAssetUrl = vi.fn(async () =>
+      AsyncResult.success({ relativeUrl: "/api/assets/token/clip.mp4", expiresAt: 1 }),
+    );
+    useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
+    const result = await rewindToMessage({
+      message,
+      environmentId: threadRef.environmentId,
+      routeThreadRef: threadRef,
+      threadId: threadRef.threadId,
+      turnCount: 1,
+      restoreFiles: false,
+      checkpoint: undefined,
+      draftTarget: threadRef,
+      composerHasPendingAttachments: false,
+      createAssetUrl,
+      revertThreadCheckpoint: async () => {
+        appAtomRegistry.set(state, {
+          data: Option.some({
+            ...projection,
+            providerThreads: projection.providerThreads.map((providerThread) => ({
+              ...providerThread,
+              lastRunOrdinal: 1,
+            })),
+            runs: projection.runs.map((run) =>
+              run.ordinal > 1 ? { ...run, status: "rolled_back" as const } : run,
+            ),
+          }),
+        });
+        return AsyncResult.success(undefined);
+      },
+    });
+    expect(result.error).toBeNull();
+    expect(createAssetUrl).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(useComposerDraftStore.getState().getComposerDraft(threadRef)?.files).toMatchObject([
+      {
+        file: null,
+        uploadedAttachmentId: attachment.id,
+        uploadEnvironmentId: threadRef.environmentId,
+        name: attachment.name,
+        sizeBytes: attachment.sizeBytes,
+      },
+    ]);
+  });
 
   it("restores the rewound message's thread and machine mentions beside the existing draft", async () => {
     const { state, projection } = projectionAtom();
@@ -988,5 +1074,171 @@ describe("snapshotComposerSend", () => {
     const fragment = '    if ready:\n        print("go")';
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
+  });
+});
+
+describe("resolveProactiveSubagentsOfferRevision", () => {
+  it("refreshes revision only when a new active subagent spawns while closed", () => {
+    const base = {
+      panelIsOpen: false,
+      observedUserActionRevision: 1,
+      currentUserActionRevision: 2,
+    };
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        ...base,
+        previousSubagentsKey: undefined,
+        nextSubagentsKey: "a1",
+        activeSubagentsKey: "a1",
+      }),
+    ).toBe(1);
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        ...base,
+        previousSubagentsKey: "a1,a2",
+        nextSubagentsKey: "a1,a2,thread:g1",
+        activeSubagentsKey: "a1",
+      }),
+    ).toBe(1);
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        ...base,
+        panelIsOpen: true,
+        previousSubagentsKey: "a1",
+        nextSubagentsKey: "a1,a2",
+        activeSubagentsKey: "a1,a2",
+      }),
+    ).toBe(1);
+    expect(
+      resolveProactiveSubagentsOfferRevision({
+        ...base,
+        previousSubagentsKey: "a1",
+        nextSubagentsKey: "a1,a2",
+        activeSubagentsKey: "a1,a2",
+      }),
+    ).toBe(2);
+  });
+});
+
+describe("deriveProactiveSubagentsKey", () => {
+  it("excludes workflow member threads and idle descendants while tracking active nested children", () => {
+    const workflowId = NodeId.make("wf-1");
+    const memberId = ThreadId.make("member-1");
+    expect(
+      deriveProactiveSubagentsKey({
+        subagents: [
+          {
+            id: workflowId,
+            childThreadId: null,
+            status: "running",
+            workflow: {
+              name: "Review",
+              phases: [],
+              agents: [{ index: 0, label: "Auditor", state: "running", childThreadId: memberId }],
+            },
+          },
+        ],
+        childSubagentShells: [
+          { id: memberId, status: "running", activityRunStatus: "running" },
+          { id: ThreadId.make("grandchild-idle"), status: "completed", activityRunStatus: null },
+        ],
+      }),
+    ).toEqual({ key: "wf-1", activeKey: "wf-1" });
+    expect(
+      deriveProactiveSubagentsKey({
+        subagents: [
+          { id: workflowId, childThreadId: null, status: "running", workflow: undefined },
+        ],
+        childSubagentShells: [
+          {
+            id: ThreadId.make("grandchild-active"),
+            status: "running",
+            activityRunStatus: "running",
+          },
+        ],
+      }),
+    ).toEqual({ key: "thread:grandchild-active,wf-1", activeKey: "thread:grandchild-active,wf-1" });
+  });
+
+  it("groups follow-ups with their child's spawn record so they do not look like new subagents", () => {
+    const childThreadId = ThreadId.make("child-1");
+    const remoteChild = {
+      environmentId: EnvironmentId.make("env-remote"),
+      threadId: ThreadId.make("remote-thread"),
+      label: "Remote",
+    };
+    const spawned = deriveProactiveSubagentsKey({
+      subagents: [
+        { id: NodeId.make("task-1"), childThreadId, status: "completed", workflow: undefined },
+        {
+          id: NodeId.make("remote-1"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+      ],
+      childSubagentShells: [],
+    });
+    const followedUp = deriveProactiveSubagentsKey({
+      subagents: [
+        { id: NodeId.make("task-1"), childThreadId, status: "completed", workflow: undefined },
+        { id: NodeId.make("task-2"), childThreadId, status: "running", workflow: undefined },
+        {
+          id: NodeId.make("remote-1"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+        {
+          id: NodeId.make("remote-2"),
+          childThreadId: null,
+          remoteChild,
+          status: "completed",
+          workflow: undefined,
+        },
+      ],
+      childSubagentShells: [],
+    });
+    expect(spawned.key).toBe("remote-1|remote:env-remote:remote-thread,task-1|thread:child-1");
+    expect(followedUp).toEqual({
+      key: "remote-1|remote-2|remote:env-remote:remote-thread,task-1|task-2|thread:child-1",
+      activeKey: "task-1|task-2|thread:child-1",
+    });
+  });
+});
+
+describe("reconcileProjectedSubagent", () => {
+  const settledAgent = {
+    id: "agent-1",
+    title: "Metrics Reviewer",
+    model: "gemini-4-neon",
+    status: "completed" as const,
+    progress: null,
+    result: "All metrics verified",
+    error: null,
+    startedAt: "2026-03-29T00:00:01.000Z",
+    completedAt: "2026-03-29T00:00:10.000Z",
+    updatedAt: "2026-03-29T00:00:10.000Z",
+  };
+  it("keeps same-run results and reconciles queued follow-up runs", () => {
+    expect(
+      reconcileProjectedSubagent(settledAgent, {
+        status: "completed",
+        latestRunRequestedAt: DateTime.makeUnsafe("2026-03-29T00:00:00.000Z"),
+        latestRunStartedAt: DateTime.makeUnsafe("2026-03-29T00:00:01.000Z"),
+        latestRunCompletedAt: DateTime.makeUnsafe("2026-03-29T00:00:10.500Z"),
+      }),
+    ).toBe(settledAgent);
+    const reconciled = reconcileProjectedSubagent(settledAgent, {
+      status: "completed",
+      latestRunRequestedAt: DateTime.makeUnsafe("2026-03-29T00:00:09.000Z"),
+      latestRunStartedAt: DateTime.makeUnsafe("2026-03-29T00:00:12.000Z"),
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-03-29T00:00:20.000Z"),
+    });
+    expect(reconciled?.startedAt).toBe("2026-03-29T00:00:12.000Z");
+    expect(reconciled?.completedAt).toBe("2026-03-29T00:00:20.000Z");
+    expect(reconciled?.result).toBeNull();
   });
 });

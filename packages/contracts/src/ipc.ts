@@ -12,7 +12,7 @@ import type {
 } from "./browserImport.ts";
 import { AuthAccessTokenResult, AuthSessionState } from "./auth.ts";
 import { AdvertisedEndpoint } from "./remoteAccess.ts";
-import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import { ExecutionEnvironmentDescriptor, type ScopedThreadRef } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
@@ -1187,6 +1187,11 @@ export type DesktopLocalServerState =
   | { state: "stopped" };
 
 export interface DesktopBridge {
+  /** Set by the trusted desktop bootstrap only for an independent thread window. */
+  getThreadWindow?: () => ScopedThreadRef | null;
+  getOpenThreadWindows?: () => readonly ScopedThreadRef[];
+  onThreadWindowsChange?: (listener: (windows: readonly ScopedThreadRef[]) => void) => () => void;
+  showThreadWindow?: (thread: ScopedThreadRef, detached: boolean) => Promise<void>;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   /** `null` until the desktop host has read the login shell's environment; ask again later. */
@@ -1229,6 +1234,7 @@ export interface DesktopBridge {
   getHostEnvironmentId?: () => Promise<string | null>;
   getLocalEnvironmentBearerToken: () => Promise<string>;
   getClientSettings: () => Promise<ClientSettings | null>;
+  onClientSettingsChange?: (listener: () => void) => () => void;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
@@ -1295,11 +1301,18 @@ export interface DesktopBridge {
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
+  /** Recent desktop diagnostics. Contains only times, levels and fixed event labels. */
+  feedbackLog?: () => Promise<readonly string[]>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;
+  /** A copy of an authorized asset. No host paths or download URLs cross the native bridge. */
+  copyFile?: (input: {
+    name: string;
+    data: Uint8Array;
+  }) => Promise<"copied" | "superseded" | "too-large" | "write-failed" | "clipboard-failed">;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
   probeRemoteEditors: () => Promise<readonly EditorId[]>;

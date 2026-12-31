@@ -241,12 +241,21 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     try {
       const projectId = await addProjectToMachine(
         {
-          source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
+          source: {
+            environmentId: project.environmentId,
+            cwd: project.workspaceRoot,
+            base64FileTransfer: capabilities?.base64FileTransfer === true,
+          },
           subdirectory: projectSubdirectory(
             project.repositoryIdentity?.rootPath,
             project.workspaceRoot,
           ),
-          target: { environmentId: target.environmentId, label: target.label },
+          target: {
+            environmentId: target.environmentId,
+            label: target.label,
+            base64FileTransfer:
+              targetEnvironment?.serverConfig?.environment.capabilities.base64FileTransfer === true,
+          },
           projectId: requestedId,
           title: project.title,
           remoteUrl,

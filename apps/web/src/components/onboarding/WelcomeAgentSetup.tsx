@@ -678,6 +678,7 @@ function OpenAgentSetup({
   const name = agentName(provider);
   const [marks, setMarks] = useState<AgentSetupMarks>(NO_SETUP_MARKS);
   const { steps, current } = agentSetupSteps({
+    driver: provider.driver,
     phase,
     auth,
     marks,
@@ -1122,9 +1123,13 @@ function StepBody({
         </>
       );
     }
-    case "pasteCode": {
+    case "pasteCode":
+    case "pasteUrl": {
       const host = step.host ?? gt`the sign-in page`;
-      const title = <StepTitle done={done}>{gt`Paste the code`}</StepTitle>;
+      const isUrl = step.kind === "pasteUrl";
+      const title = (
+        <StepTitle done={done}>{isUrl ? gt`Paste the full URL` : gt`Paste the code`}</StepTitle>
+      );
       if (!current || flowId === null) return title;
       const via = step.via;
       const submit = (code: string) =>
@@ -1146,7 +1151,13 @@ function StepBody({
       return (
         <>
           {title}
-          <StepText>{gt`${{ host }} shows a code when you finish. Paste it here.`}</StepText>
+          <StepText>
+            {isUrl ? (
+              <T>If the final localhost page does not load, paste its full URL here.</T>
+            ) : (
+              gt`${{ host }} shows a code when you finish. Paste it here.`
+            )}
+          </StepText>
           {via.type === "respond" && via.fields.length !== 1 ? (
             <ProviderAuthCredentialsForm
               fields={via.fields}
@@ -1167,8 +1178,9 @@ function StepBody({
               }
             />
           ) : (
-            <CodeForm
-              placeholder={gt`Code from ${{ host }}`}
+            <CallbackForm
+              isUrl={isUrl}
+              placeholder={isUrl ? gt`Paste the full URL` : gt`Code from ${{ host }}`}
               disabled={disabled || auth?.phase === "verifying"}
               onSubmit={submit}
             />
@@ -1314,12 +1326,14 @@ function CopyCodeStep({
   );
 }
 
-/** A pasted sign-in code. Sends the value and nothing else; it is never logged. */
-function CodeForm({
+/** Send the pasted code or redirect URL only to the provider auth flow. */
+function CallbackForm({
+  isUrl,
   placeholder,
   disabled,
   onSubmit,
 }: {
+  readonly isUrl: boolean;
   readonly placeholder: string;
   readonly disabled: boolean;
   readonly onSubmit: (code: string) => Promise<boolean>;
@@ -1340,7 +1354,7 @@ function CodeForm({
     >
       <Input
         size="sm"
-        type="password"
+        type={isUrl ? "url" : "password"}
         autoComplete="off"
         aria-label={placeholder}
         placeholder={placeholder}

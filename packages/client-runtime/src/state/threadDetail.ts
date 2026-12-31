@@ -5,9 +5,14 @@ import type {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { runAtomCommand } from "./runtime.ts";
+import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData } from "./sameData.ts";
 
 import {
+  canForkFromRun,
+  canForkProjectedAssistantItem,
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
   resolveActiveThreadRun,
@@ -292,6 +297,8 @@ export function sameThreadStructure(
   );
 }
 
+const NO_FORK = Atom.make(null);
+
 export function createEnvironmentThreadDetailAtoms<E>(
   threadStateAtom: (
     environmentId: ScopedThreadRef["environmentId"],
@@ -505,21 +512,33 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));
   });
 
-  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+  const subagentsSourceAtomFamily = Atom.family((key: string) => {
     let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
-    let value: ThreadTurnSubagents | null = null;
     return Atom.make((get) => {
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
       if (projection === null) {
         previous = null;
-        value = null;
       } else if (
         projection.runs !== previous?.runs ||
         projection.subagents !== previous?.subagents
       ) {
-        const { runs, subagents } = projection;
-        previous = { runs, subagents };
-        value = deriveThreadTurnSubagents(previous);
+        previous = { runs: projection.runs, subagents: projection.subagents };
+      }
+      return previous;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-subagents-source:${key}`));
+  });
+
+  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
+    let value: ThreadTurnSubagents | null = null;
+    return Atom.make((get) => {
+      const source = get(subagentsSourceAtomFamily(key));
+      if (source === null) {
+        previous = null;
+        value = null;
+      } else if (source !== previous) {
+        previous = source;
+        value = deriveThreadTurnSubagents(source);
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-turn-subagents:${key}`));
@@ -635,6 +654,54 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
 
+  const latestForkTargetAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    return Atom.make((get) => {
+      const current = get(quietThreadAtomFamily(key))?.projection;
+      const activeRun = current ? resolveActiveThreadRun(current) : null;
+      if (activeRun && !canForkFromRun(activeRun)) return null;
+      const projectedItem = get(quietVisibleTurnItemsAtomFamily(key)).findLast(
+        ({ item }) => item.type === "assistant_message" && item.status === "completed",
+      );
+      // A jump can leave an older reply on screen with newer history still missing above the seam.
+      const history = get(historyAtomFamily(key));
+      const gap = history.gaps?.at(-1);
+      if (!projectedItem || (gap && projectedItem.item.ordinal < gap.ordinal)) {
+        const cursor = gap?.cursor ?? (history.hasMoreHistory ? history.historyCursor : null);
+        return cursor
+          ? {
+              cursor,
+              environmentId,
+              input: { threadId, ...(gap ? { gapSeamItemId: gap.seamItemId } : {}) },
+            }
+          : null;
+      }
+      if (projectedItem.item.runId === null) return null;
+      // An inherited reply belongs to the original thread, including its provider session.
+      const { sourceThreadId, item } = projectedItem;
+      const source =
+        sourceThreadId === threadId
+          ? current
+          : get(quietThreadAtomFamily(threadKey({ environmentId, threadId: sourceThreadId })))
+              ?.projection;
+      const provider = source?.providerThreads.find(
+        (thread) => thread.id === item.providerThreadId,
+      );
+      const capabilities = source?.providerSessions.find(
+        (session) => session.id === provider?.providerSessionId,
+      )?.capabilities;
+      const run = source?.runs.find((candidate) => candidate.id === item.runId);
+      if (run && !canForkFromRun(run)) return null;
+      return canForkProjectedAssistantItem({ projectedItem, capabilities })
+        ? { sourceThreadId, runId: projectedItem.item.runId }
+        : null;
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-latest-fork-target:${key}`),
+    );
+  });
+
   const workspaceMutationIdAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
       deriveWorkspaceMutationId(
@@ -645,6 +712,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
   );
 
   return {
+    latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
+      ref === null ? NO_FORK : latestForkTargetAtomFamily(threadKey(ref)),
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),
     workspaceMutationIdAtom: (ref: ScopedThreadRef) =>
       workspaceMutationIdAtomFamily(threadKey(ref)),
@@ -654,6 +723,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
+    subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
@@ -672,4 +742,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
   };
+}
+
+export async function resolveLatestForkTarget(
+  registry: AtomRegistry.AtomRegistry,
+  atom: ReturnType<ReturnType<typeof createEnvironmentThreadDetailAtoms>["latestForkTargetAtom"]>,
+  loadEarlier: ReturnType<typeof createThreadEnvironmentAtoms>["loadEarlierHistory"],
+) {
+  let target = registry.get(atom);
+  while (target?.cursor !== undefined) {
+    const { cursor, environmentId, input } = target;
+    const result = await runAtomCommand(registry, loadEarlier, { environmentId, input });
+    if (result._tag !== "Success" || result.value._tag !== "loaded") return null;
+    target = registry.get(atom);
+    if (target?.cursor === cursor) return null;
+  }
+  return target;
 }

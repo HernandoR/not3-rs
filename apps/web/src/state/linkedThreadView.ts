@@ -25,6 +25,27 @@ import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
+/** Resolve source links in settings with the same rules as links in chat. */
+export function useLinkedThreadOpen(
+  viaEnvironmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
+): { readonly mode: Exclude<LinkedThreadOpen, "unavailable">; readonly label: string | undefined } {
+  const own = useEnvironment(environmentId);
+  const connected = own?.connection.phase === "connected";
+  const asks = environmentId !== null && environmentId !== viaEnvironmentId && !connected;
+  const links = useLinkedEnvironments(asks ? viaEnvironmentId : null, environmentId ?? undefined);
+  const resolved =
+    environmentId === null
+      ? "direct"
+      : resolveLinkedThreadOpen({
+          environmentId,
+          viaEnvironmentId,
+          own: own === null ? undefined : { connected },
+          linked: links.has(environmentId),
+        });
+  return { mode: resolved === "direct" ? "direct" : "linked", label: own?.label };
+}
+
 /**
  * How a click opens a thread `panelRef` says is on a linked environment: in place when this client
  * is connected there, else read-only through `panelRef`'s environment, in its right panel or on
@@ -46,20 +67,8 @@ export function useLinkedThreadOpener(
 } | null {
   const navigate = useNavigate();
   const viaEnvironmentId = panelRef.environmentId;
-  const own = useEnvironment(thread?.environmentId ?? null);
-  const connected = own?.connection.phase === "connected";
-  const links = useLinkedEnvironments(
-    thread === undefined || connected ? null : viaEnvironmentId,
-    thread?.environmentId,
-  );
+  const { mode, label } = useLinkedThreadOpen(viaEnvironmentId, thread?.environmentId ?? null);
   if (thread === undefined) return null;
-  const resolved = resolveLinkedThreadOpen({
-    environmentId: thread.environmentId,
-    viaEnvironmentId,
-    own: own === null ? undefined : { connected },
-    linked: links.has(thread.environmentId),
-  });
-  const mode = resolved === "direct" ? "direct" : "linked";
   return {
     mode,
     open: (intent) => {
@@ -70,7 +79,7 @@ export function useLinkedThreadOpener(
             viaEnvironmentId,
             environmentId: thread.environmentId,
             threadId: thread.threadId,
-            label: own?.label ?? thread.label,
+            label: label ?? thread.label,
             title,
           },
           intent,

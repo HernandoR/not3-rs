@@ -158,6 +158,7 @@ describe("searchSettings", () => {
       "source-control-writing-style",
       "mcp-url",
       "wsl-backend",
+      "simlock-hosts",
       "auto-settle-inactive-threads",
       "auto-settle-merged-threads",
       "days-before-auto-settle",
@@ -186,6 +187,7 @@ describe("searchSettings", () => {
       hasThreadAutoSettlement: true,
       hasPrimaryEnvironment: true,
       hasPeerLinkHost: true,
+      hasLegacySimlockEnvironment: true,
       hasFastWorktreeCheckoutEnvironment: true,
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
@@ -193,6 +195,7 @@ describe("searchSettings", () => {
       hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
+    expect(labsItems.some((item) => item.id === "simlock-hosts")).toBe(true);
     const blockedInAllScope = labsItems
       .filter(
         (item) =>

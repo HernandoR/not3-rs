@@ -744,6 +744,10 @@
       "types": "./src/brand.ts",
       "import": "./src/brand.ts"
     },
+    "./feedback": {
+      "types": "./src/feedback.ts",
+      "import": "./src/feedback.ts"
+    },
     "./hostRequest": {
       "types": "./src/hostRequest.ts",
       "import": "./src/hostRequest.ts"

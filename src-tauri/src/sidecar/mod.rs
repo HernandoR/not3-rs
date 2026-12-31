@@ -110,7 +110,7 @@ pub enum SidecarState {
 /// How the supervisor waits before a restart.
 pub(crate) enum Pause {
     Real,
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     Recorded(std::sync::Arc<std::sync::Mutex<Vec<Duration>>>),
 }
 
@@ -260,8 +260,10 @@ impl Supervisor {
         #[cfg(not(unix))]
         let login_shell: Option<Vec<(String, String)>> = None;
         let shell_environment_prepared = login_shell.is_some();
-        let environment =
-            bootstrap::environment(&self.config.inherited_env, &login_shell.unwrap_or_default());
+        let environment = bootstrap::environment(
+            &self.config.inherited_env,
+            login_shell.as_deref().unwrap_or_default(),
+        );
 
         let mut restarts = 0;
         loop {
@@ -326,8 +328,8 @@ impl Supervisor {
                     |Migration { from, to, backup }| FailureReason::MigrationFailed {
                         from,
                         to,
-                        // The oldest copy holds the home from before the upgrade; the one
-                        // just used may hold a part-way level an earlier attempt left.
+                        // Prefer the latest intact copy at the original level. A retry
+                        // can have started partway through the migration.
                         backup: crate::home::original_backup_before_migration(
                             &self.config.home,
                             to,
@@ -367,7 +369,7 @@ impl Supervisor {
                 self.stop_requests.recv_timeout(delay),
                 Err(RecvTimeoutError::Timeout)
             ),
-            #[cfg(test)]
+            #[cfg(all(test, unix))]
             Pause::Recorded(pauses) => {
                 pauses.lock().unwrap().push(delay);
                 !matches!(
@@ -496,6 +498,29 @@ fn serves_descriptor(port: u16) -> bool {
     status_line.split_whitespace().nth(1) == Some("200")
 }
 
+/// Classify the raw line before the desktop logger attaches its own timestamp
+/// and severity. Plain process output uses the stream's fallback level.
+pub(crate) fn ferrum_level(fallback: log::Level, message: &str) -> log::Level {
+    use log::Level;
+    let mut fields = message.split_ascii_whitespace();
+    let Some(stamp) = fields.next() else {
+        return fallback;
+    };
+    let field = if stamp.contains('T') && stamp.contains('Z') {
+        fields.next().unwrap_or_default()
+    } else {
+        stamp
+    };
+    match field {
+        "ERROR" | "\x1b[31mERROR\x1b[0m" => Level::Error,
+        "WARN" | "\x1b[33mWARN\x1b[0m" => Level::Warn,
+        "INFO" | "\x1b[32mINFO\x1b[0m" => Level::Info,
+        "DEBUG" | "\x1b[34mDEBUG\x1b[0m" => Level::Debug,
+        "TRACE" | "\x1b[35mTRACE\x1b[0m" => Level::Trace,
+        _ => fallback,
+    }
+}
+
 /// Copies each line of the sidecar's output to the log under the `ferrum` target.
 fn forward_output(stream: Option<impl Read + Send + 'static>, level: log::Level) {
     let Some(stream) = stream else { return };
@@ -504,7 +529,8 @@ fn forward_output(stream: Option<impl Read + Send + 'static>, level: log::Level)
         .spawn(move || {
             for line in BufReader::new(stream).lines() {
                 let Ok(line) = line else { break };
-                log::log!(target: "ferrum", level, "{line}");
+                let severity = ferrum_level(level, &line);
+                log::log!(target: "ferrum", severity, "{line}");
             }
         });
     if let Err(error) = spawned {

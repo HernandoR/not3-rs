@@ -1,8 +1,14 @@
 import * as Equal from "effect/Equal";
+import { hasPendingKeys } from "./pendingKeys";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { FORK_UNAVAILABLE, type ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  isClearComposerCommand,
+  isForkComposerCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
 import { readWorktreeBaseBranch } from "../../worktreeRepositoryChoiceStore";
 import { armFreshSession, disarmFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
@@ -138,9 +144,12 @@ import {
   holdComposerSend,
   watchComposerSendEdits,
 } from "./preparingComposerImages";
-import { fileAttachmentCapabilityBlockReason } from "./composerAttachmentFiles";
+import {
+  environmentFileUploadLimit,
+  fileAttachmentCapabilityBlockReason,
+} from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -164,6 +173,7 @@ import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SessionPhase } from "../../types";
 import type { DraftSessionState } from "../../composerDraftStore";
+import { draftSendGroup } from "../../lib/draftThreadGroup";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import type { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
@@ -190,10 +200,10 @@ function liveAttachmentCapabilities(
     supportsAttachmentUploads,
     fileBlockReason: fileAttachmentCapabilityBlockReason({
       files,
+      environmentId,
       attachmentUploadsCapabilityKnown: config !== null,
       supportsAttachmentUploads,
-      maxFileAttachmentBytes:
-        config?.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
+      ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
     }),
   };
 }
@@ -266,6 +276,7 @@ interface ComposerSendInput {
   readonly panelAnimationDurationMs: number;
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
+  readonly onForkLatest: ForkLatest | undefined;
   readonly freshSessionAvailable: boolean;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
@@ -365,6 +376,7 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationsActive,
     panelAnimationDurationMs,
     keepFullHistory,
+    onForkLatest,
     freshSessionAvailable,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -460,21 +472,44 @@ export function useComposerSend(input: ComposerSendInput) {
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
+    const fork =
+      !queuedRunEdit.isEditing &&
+      !activePendingUserInput &&
+      pendingApprovals.length === 0 &&
+      isForkComposerCommand(promptAtSend);
+    const hasExtras = () =>
+      draftHasNonPromptContent(composerDraftTarget) ||
+      hasPendingKeys(composerTargetKey(composerDraftTarget)) ||
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) > 0;
+    if (fork && !directAnnotation && hasExtras()) {
+      toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
+      return;
+    }
     if (
-      usageLimitsOffered &&
-      usageLimitsKey !== null &&
+      (fork ||
+        (usageLimitsOffered && usageLimitsKey !== null && isUsageLimitsCommand(promptAtSend))) &&
       !directAnnotation &&
-      !draftHasNonPromptContent(composerDraftTarget) &&
-      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
-      isUsageLimitsCommand(promptAtSend)
+      !hasExtras()
     ) {
-      if (openUsageLimits()) {
+      const clearCommand = () => {
+        if (fork && (promptRef.current !== promptAtSend || hasExtras())) return false;
         setComposerDraftPrompt(composerDraftTarget, "");
-        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        if (isCurrentRouteThread()) {
           promptRef.current = "";
           composerRef.current?.resetCursorState();
         }
+        return true;
+      };
+      if (!fork) {
+        if (openUsageLimits()) clearCommand();
+        return;
       }
+      if (!isCurrentRouteThread() || !onForkLatest) {
+        toastManager.add({ type: "info", title: m(FORK_UNAVAILABLE) });
+        return;
+      }
+      await onForkLatest(clearCommand);
       return;
     }
 
@@ -482,7 +517,6 @@ export function useComposerSend(input: ComposerSendInput) {
     let sendCtx = detachedOverride
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
-    const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
@@ -1600,6 +1634,7 @@ export function useComposerSend(input: ComposerSendInput) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
+      const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -1614,6 +1649,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
+                      ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }
                 : {

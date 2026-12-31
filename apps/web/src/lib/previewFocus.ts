@@ -1,4 +1,8 @@
+export const FILE_PREVIEW_DIALOG_ID = "file-preview-dialog";
+
 export function isPreviewFocused(): boolean {
+  // Menus over this modal are outside its DOM subtree, but their keys still belong to the dialog.
+  if (document.getElementById(FILE_PREVIEW_DIALOG_ID)) return true;
   const activeElement = document.activeElement;
   if (!(activeElement instanceof HTMLElement)) return false;
   if (!activeElement.isConnected) return false;

@@ -9,6 +9,7 @@ import {
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type ProjectId,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -25,6 +26,7 @@ import {
   type ServerSelfUpdateProgressEvent,
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
+  canReclaimDatabase,
   shouldRecommendDatabaseCompaction,
   USAGE_CONTRACT_VERSION,
   UsageSummary,
@@ -1691,6 +1693,12 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
   );
+  /** Whether the environment's Labs → Thread groups setting is on. Off until its config loads. */
+  const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
+      Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
+    ),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1795,6 +1803,16 @@ export function createServerEnvironmentAtoms<R, E>(
       };
     }).pipe(Atom.withEquality(sameData)),
   );
+  /** A project's own servers on top: an agent can add or remove one while Settings shows them. */
+  const projectMcpGatewayInputs = Atom.family((key: string) => {
+    const [environmentId, projectId] = JSON.parse(key) as [EnvironmentId, ProjectId];
+    return Atom.make((get) => ({
+      environment: get(mcpGatewayInputs(environmentId)),
+      mcpServers:
+        get(settingsValueAtom(environmentId))?.projectSettingsOverrides[projectId]?.mcpServers ??
+        null,
+    })).pipe(Atom.withEquality(sameData));
+  });
   // Only which servers sit at which addresses, and sign-ins, change an icon; other settings don't.
   const mcpServerIconInputs = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -1853,6 +1871,20 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverGetDatabaseStorage,
     idleTtlMs: 0,
   });
+  const reclaimDatabaseSpace = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:reclaim-database-space",
+    tag: WS_METHODS.serverReclaimDatabaseSpace,
+    concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    // An online pass can free only some pages. Fetch a fresh snapshot even on partial failure.
+    onSettled: (target, registry) =>
+      Effect.sync(() => {
+        const atom = databaseStorage(target);
+        const status = registry.get(atom);
+        if (status._tag === "Success" && status.value?.reclaimMode === "online") {
+          registry.refresh(atom);
+        }
+      }),
+  });
   // Keyed by a JSON array of environment ids so one notice can list every machine.
   const databaseCompactionRecommendations = Atom.family((environmentIdsKey: string) => {
     const sources = (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) => ({
@@ -1866,7 +1898,15 @@ export function createServerEnvironmentAtoms<R, E>(
           return result._tag === "Success" &&
             result.value !== null &&
             shouldRecommendDatabaseCompaction(result.value)
-            ? [{ environmentId, status: result.value }]
+            ? [
+                {
+                  environmentId,
+                  status: result.value,
+                  reclaimable:
+                    canReclaimDatabase(result.value) &&
+                    get(reclaimDatabaseSpace.permissionAtom(environmentId)),
+                },
+              ]
             : [];
         })
         .sort((left, right) => right.status.reclaimableBytes - left.status.reclaimableBytes),
@@ -1964,11 +2004,7 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     databaseStorage,
     databaseCompactionRecommendations,
-    reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:reclaim-database-space",
-      tag: WS_METHODS.serverReclaimDatabaseSpace,
-      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
-    }),
+    reclaimDatabaseSpace,
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:storage-cleanup-report",
       tag: WS_METHODS.serverGetStorageCleanupReport,
@@ -1977,6 +2013,7 @@ export function createServerEnvironmentAtoms<R, E>(
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
+    threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
@@ -1989,7 +2026,10 @@ export function createServerEnvironmentAtoms<R, E>(
     mcpGatewayServers: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:mcp-gateway-servers",
       tag: WS_METHODS.mcpGatewayServers,
-      refreshTrigger: ({ environmentId }) => mcpGatewayInputs(environmentId),
+      refreshTrigger: ({ environmentId, input }) =>
+        input.projectId === undefined
+          ? mcpGatewayInputs(environmentId)
+          : projectMcpGatewayInputs(JSON.stringify([environmentId, input.projectId])),
     }),
     /**
      * Each server's icon by name, fetched once per environment and shared by every transcript row
@@ -2185,6 +2225,12 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduledTasksLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
+    }),
+    wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:wrapped-history",
+      tag: WS_METHODS.serverGetWrappedHistory,
+      // Keep the per-thread activity timeline only while the report is open.
+      idleTtlMs: 0,
     }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
@@ -2609,6 +2655,10 @@ export function createServerEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
+    }),
+    storePastedSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:store-pasted",
+      tag: WS_METHODS.secretsStorePasted,
     }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",

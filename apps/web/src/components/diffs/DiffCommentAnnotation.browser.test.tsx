@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
-import { act, render } from "../../../test/render";
+import { act, render, tabToNextControl } from "../../../test/render";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
 
@@ -31,7 +31,7 @@ it.each(["textbox", "button"] as const)(
     const draft = page.getByRole("textbox", { name: "Comment on lines 3" });
     await act(() => (draft.element() as HTMLElement).focus());
     if (target === "button") {
-      await userEvent.tab();
+      await tabToNextControl();
       await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
     }
 

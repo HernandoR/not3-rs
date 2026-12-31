@@ -61,7 +61,6 @@ function RecordingStatus(props: {
   level: number;
   preparing: boolean;
   recordingStartedAt?: number | null | undefined;
-  recordingLimitSeconds?: number | undefined;
 }) {
   const { preparing, recordingStartedAt } = props;
   const [elapsedSeconds, setElapsedSeconds] = useState(() =>
@@ -90,9 +89,6 @@ function RecordingStatus(props: {
       />
       <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
         {formatElapsed(preparing ? 0 : elapsedSeconds)}
-        {props.recordingLimitSeconds !== undefined
-          ? ` / ${formatElapsed(props.recordingLimitSeconds)}`
-          : ""}
       </span>
       <div className="me-1.5 flex w-16 min-w-0 shrink grow">
         <VoiceWaveform level={props.level} />
@@ -121,6 +117,7 @@ function ShortcutTooltip(props: {
 
 export function ComposerSpeechButton(props: {
   state: VoiceInputState;
+  rawAudio?: boolean;
   shortcutLabel?: string | null;
   disabled?: boolean;
   /** Compact matches the `xs` buttons beside text-field editors. */
@@ -129,7 +126,7 @@ export function ComposerSpeechButton(props: {
 }) {
   const gt = useGT();
   if (props.state.phase !== "idle") return null;
-  const label = gt`Start voice input`;
+  const label = props.rawAudio ? gt`Record audio` : gt`Start voice input`;
 
   return (
     <ShortcutTooltip label={label} shortcut={props.shortcutLabel}>
@@ -153,12 +150,12 @@ export function ComposerSpeechButton(props: {
 
 export function ComposerSpeechRecordingPill(props: {
   state: VoiceInputState;
+  rawAudio?: boolean;
   progress: DownloadProgress;
   finishShortcutLabel?: string | null;
   cancelShortcutLabel?: string | null;
   level: number;
   recordingStartedAt?: number | null | undefined;
-  recordingLimitSeconds?: number | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact";
   onStart(): void;
@@ -185,7 +182,10 @@ export function ComposerSpeechRecordingPill(props: {
       />
     );
   }
-  const presentation = resolveSpeechPresentation(props.state, props.progress, m);
+  const presentation =
+    props.rawAudio && phase === "transcribing"
+      ? { status: gt`Saving…`, active: true }
+      : resolveSpeechPresentation(props.state, props.progress, m);
   if (!presentation.active) return null;
   const recording = phase === "recording";
   const starting = phase === "preparing" && props.progress === null;
@@ -223,7 +223,6 @@ export function ComposerSpeechRecordingPill(props: {
               preparing={starting}
               level={starting ? 0 : props.level}
               recordingStartedAt={props.recordingStartedAt}
-              recordingLimitSeconds={props.recordingLimitSeconds}
             />
           </>
         ) : (

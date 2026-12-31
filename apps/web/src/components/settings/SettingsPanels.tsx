@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
+import { FeedbackSettings } from "./FeedbackSettings";
 import { NotificationSettings } from "./NotificationSettings";
 import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
@@ -37,6 +38,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
+import { YearInReviewSettings } from "./YearInReviewSettings";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
 import {
   canCheckForUpdate,
@@ -554,7 +556,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.diffLayout !== DEFAULT_UNIFIED_SETTINGS.diffLayout ? [gt`Diff layout`] : []),
     ...(settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled
-      ? [gt`Open pull requests and changes panels proactively`]
+      ? [gt`Open subagents, pull requests, and changes panels proactively`]
       : []),
     ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
       ? [gt`Show skills in slash menu`]
@@ -568,6 +570,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt`Open subagents and side chats in`]
+      : []),
+    ...(settings.fileLinkOpenTarget !== DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget
+      ? [gt`Open file links in`]
       : []),
     ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
       ? [gt`Tool calls in chat`]
@@ -702,6 +707,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+      fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
       screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
@@ -838,6 +844,7 @@ export function GeneralSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      <YearInReviewSettings />
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
@@ -1379,6 +1386,53 @@ export function ChatSettingsPanel() {
         />
       </SettingsSection>
 
+      <SettingsSection id="file-links" title={gt`File links`}>
+        <SettingsRow
+          {...setting("file-link-open-target")}
+          description={gt`Where a click on a file in the chat opens it. The dialog leaves the side panel as it is.`}
+          resetAction={
+            settings.fileLinkOpenTarget !== DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset where file links open to default`}
+                onClick={() =>
+                  updateSettings({
+                    fileLinkOpenTarget: DEFAULT_UNIFIED_SETTINGS.fileLinkOpenTarget,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.fileLinkOpenTarget}
+              onValueChange={(value) => {
+                if (value === "dialog" || value === "panel") {
+                  updateSettings({ fileLinkOpenTarget: value });
+                }
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-auto min-w-0"
+                aria-label={gt`Open file links in`}
+              >
+                <SelectValue>
+                  {settings.fileLinkOpenTarget === "dialog" ? gt`Dialog` : gt`Side panel`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="dialog">
+                  <T>Dialog</T>
+                </SelectItem>
+                <SelectItem value="panel">
+                  <T>Side panel</T>
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+      </SettingsSection>
+
       <SettingsSection id="side-threads" title={gt`Subagents and side chats`}>
         <SettingsRow
           {...setting("side-thread-open-target")}
@@ -1768,7 +1822,7 @@ export function DiffsSettingsPanel() {
       <SettingsSection id="pull-requests" title={gt`Pull requests`}>
         <SettingsRow
           {...setting("proactive-panels")}
-          description={gt`Open linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.`}
+          description={gt`Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.`}
           resetAction={
             settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled ? (
               <SettingResetButton
@@ -1787,7 +1841,7 @@ export function DiffsSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ proactivePanelsEnabled: Boolean(checked) })
               }
-              aria-label={gt`Open pull requests and changes panels proactively`}
+              aria-label={gt`Open subagents, pull requests, and changes panels proactively`}
             />
           }
         />
@@ -2545,6 +2599,8 @@ export function AboutSettingsPanel() {
           />
         )}
       </SettingsSection>
+
+      <FeedbackSettings />
 
       <SettingsSection id="legal" title={gt`Legal`}>
         <SettingsRow

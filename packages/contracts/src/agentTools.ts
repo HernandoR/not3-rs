@@ -118,6 +118,8 @@ export type McpServerConfig = typeof McpServerConfig.Type;
 export const McpServerProjectOverride = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   transport: Schema.optionalKey(McpServerTransport),
+  /** An own command can override the environment's startup preference. */
+  eager: Schema.optionalKey(Schema.Boolean),
 });
 export type McpServerProjectOverride = typeof McpServerProjectOverride.Type;
 

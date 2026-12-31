@@ -47,10 +47,18 @@ export function withDecodedBom(read: {
 }
 
 export interface AddProjectToMachineInput {
-  readonly source: { readonly environmentId: EnvironmentId; readonly cwd: string };
+  readonly source: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly base64FileTransfer?: boolean;
+  };
   /** Where the source project sits below its repository root, or "". */
   readonly subdirectory: string;
-  readonly target: { readonly environmentId: EnvironmentId; readonly label: string };
+  readonly target: {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly base64FileTransfer?: boolean;
+  };
   readonly projectId: ProjectId;
   readonly title: string;
   readonly remoteUrl: string;
@@ -132,6 +140,10 @@ export async function addProjectToMachine(
   input: AddProjectToMachineInput,
   options?: { readonly waitUntilReady: true },
 ): Promise<ProjectId> {
+  // Both peers must understand the same encoding. Older peers only send text.
+  const binary =
+    input.source.base64FileTransfer === true && input.target.base64FileTransfer === true;
+  const encoding = binary ? ({ encoding: "base64" } as const) : {};
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -139,13 +151,16 @@ export async function addProjectToMachine(
         appAtomRegistry,
         projectEnvironment.readFile({
           environmentId: input.source.environmentId,
-          input: { cwd: input.source.cwd, relativePath },
+          input: { cwd: input.source.cwd, relativePath, ...encoding },
         }),
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
       if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
       if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
-      return { relativePath, contents: withDecodedBom(result.value) };
+      return {
+        relativePath,
+        contents: binary ? result.value.contents : withDecodedBom(result.value),
+      };
     }),
   );
 
@@ -207,6 +222,7 @@ export async function addProjectToMachine(
               ? `${input.subdirectory}/${read.relativePath}`
               : read.relativePath,
             contents: read.contents,
+            ...encoding,
           },
         },
         { label: "Copy file to machine", reportFailure: false },

@@ -590,12 +590,12 @@
         transform: rotate(-45deg);
       }
 
-      #boot-error details[open] summary::before {
+      #boot-error details[open] > summary::before {
         transform: rotate(45deg);
       }
 
       #boot-error summary:hover,
-      #boot-error details[open] summary {
+      #boot-error details[open] > summary {
         opacity: 1;
       }
 
@@ -616,7 +616,12 @@
         line-height: 18px;
       }
 
-      #boot-error-details {
+      #boot-error #boot-error-draft {
+        margin-top: 0;
+      }
+
+      #boot-error-details,
+      #boot-error-preview {
         max-height: 200px;
         margin: 0;
         padding: 10px 12px;
@@ -631,6 +636,7 @@
 
       #boot-error-report {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: 16px;
       }

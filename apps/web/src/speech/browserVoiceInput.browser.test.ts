@@ -5,7 +5,7 @@ import {
   EnvironmentId,
   type EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
-import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
+import { decodeSpeechPcmRequest, decodeSpeechUpload } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 
 import { stubGlobal } from "../../test/render";
@@ -101,98 +101,113 @@ const status = {
   benchmarkTier: "cpu",
 } satisfies EnvironmentSpeechStatus;
 
-it("retains all PCM until stop, retries batch audio, and captures preferences before status resolves", async () => {
-  using microphone = capture();
-  let streaming = false;
-  let options = { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "fr" };
-  const requests: Array<{ pcm: Uint8Array; options: typeof options }> = [];
-  let resolveStatus!: (response: Response) => void;
-  const pendingStatus = new Promise<Response>((resolve) => {
-    resolveStatus = resolve;
-  });
-  const fetch = globalThis.fetch;
-  using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-    const request = new Request(input, init);
-    if (request.url === `${prepared.httpBaseUrl}/api/voice/status`)
-      return (await pendingStatus).clone();
-    if (request.url === `${prepared.httpBaseUrl}/api/voice/transcribe`) {
-      expect(request.headers.get("authorization")).toBe("Bearer audio-grant");
-      requests.push(decodeSpeechPcmRequest(new Uint8Array(await request.arrayBuffer())));
-      return requests.length === 1
-        ? new Response(null, { status: 503 })
-        : Response.json({ text: "bonjour" });
+it.each([false, true])(
+  "retains all PCM until stop, retries batch audio and captures preferences (PCM16 %s)",
+  async (pcm16) => {
+    using microphone = capture();
+    let streaming = false;
+    let options = { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechLanguage: "fr" };
+    const requests: Array<{ pcm: Uint8Array; options: typeof options }> = [];
+    let resolveStatus!: (response: Response) => void;
+    const pendingStatus = new Promise<Response>((resolve) => {
+      resolveStatus = resolve;
+    });
+    const fetch = globalThis.fetch;
+    using _network = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.url === `${prepared.httpBaseUrl}/api/voice/status`)
+        return (await pendingStatus).clone();
+      if (request.url === `${prepared.httpBaseUrl}/api/voice/transcribe`) {
+        expect(request.headers.get("authorization")).toBe("Bearer audio-grant");
+        const body = new Uint8Array(await request.arrayBuffer());
+        expect(decodeSpeechUpload(body).encoding).toBe(pcm16 ? "pcm16" : "float32");
+        requests.push(decodeSpeechPcmRequest(body));
+        return requests.length === 1
+          ? new Response(null, { status: 503 })
+          : Response.json({ text: "bonjour" });
+      }
+      return fetch(input, init);
+    });
+    const onError = vi.fn();
+    const platform = createBrowserVoiceInputPlatform({
+      prepared: pcm16
+        ? {
+            ...prepared,
+            descriptor: {
+              environmentId: target.environmentId,
+              label: target.label,
+              serverVersion: "0.1.18",
+              platform: { os: "linux", arch: "x64" },
+              capabilities: { repositoryIdentity: false, voicePcm16: true },
+            },
+          }
+        : prepared,
+      hasAudioConsent: () => true,
+      getStreamingEnabled: () => streaming,
+      getTranscriptionOptions: () => options,
+      getMicrophoneId: () => "",
+      onLevel() {},
+      onText() {},
+      onError,
+    });
+    const commitDraft = vi.fn();
+    const controller = new VoiceInputController({
+      recorder: platform.recorder,
+      retryFailedRecording: true,
+      getTranscriber: () => platform.transcriber,
+      requestPermission: async () => ({ granted: true, canAskAgain: true }),
+      configureRecording: async () => {},
+      releaseRecording: async () => platform.cancelRecording(),
+      deleteRecording: platform.deleteRecording,
+      readDraft: () => ({
+        ownerKey: "draft",
+        text: "",
+        selection: { start: 0, end: 0 },
+        revision: 0,
+      }),
+      commitDraft,
+      onStateChange() {},
+    });
+    using _controller = { [Symbol.dispose]: () => controller.dispose() };
+    const start = controller.start();
+    await vi.waitFor(() => expect(_network).toHaveBeenCalled());
+    streaming = true;
+    options = { ...options, speechLanguage: "en" };
+    await start;
+    expect(controller.currentState.phase).toBe("recording");
+    microphone.feed(new Float32Array([0.1, 0.2]));
+    microphone.feed(new Float32Array([0.3]));
+    expect(requests).toHaveLength(0);
+    const stop = controller.stop();
+    await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledOnce());
+    resolveStatus(Response.json(status));
+    await stop;
+    expect(controller.currentState.phase).toBe("error");
+    expect(platform.recorder.uri).not.toBeNull();
+    await controller.start();
+    expect(controller.currentState.phase).toBe("idle");
+    expect(commitDraft).toHaveBeenCalledWith("bonjour", { start: 7, end: 7 });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect([...new Float32Array(request.pcm.slice().buffer)]).toEqual(
+        [0.1, 0.2, 0.3].map((value) =>
+          pcm16 ? Math.round(Math.fround(value) * 32767) / 32768 : Math.fround(value),
+        ),
+      );
+      expect(request.options.speechLanguage).toBe("fr");
     }
-    return fetch(input, init);
-  });
-  const onError = vi.fn();
-  const platform = createBrowserVoiceInputPlatform({
-    prepared,
-    hasAudioConsent: () => true,
-    getStreamingEnabled: () => streaming,
-    getTranscriptionOptions: () => options,
-    getMicrophoneId: () => "",
-    onLevel() {},
-    onDurationLimit() {},
-    onText() {},
-    onError,
-  });
-  const commitDraft = vi.fn();
-  const controller = new VoiceInputController({
-    recorder: platform.recorder,
-    retryFailedRecording: true,
-    getTranscriber: () => platform.transcriber,
-    requestPermission: async () => ({ granted: true, canAskAgain: true }),
-    configureRecording: async () => {},
-    releaseRecording: async () => platform.cancelRecording(),
-    deleteRecording: platform.deleteRecording,
-    readDraft: () => ({
-      ownerKey: "draft",
-      text: "",
-      selection: { start: 0, end: 0 },
-      revision: 0,
-    }),
-    commitDraft,
-    onStateChange() {},
-  });
-  using _controller = { [Symbol.dispose]: () => controller.dispose() };
-  const start = controller.start();
-  await vi.waitFor(() => expect(_network).toHaveBeenCalled());
-  streaming = true;
-  options = { ...options, speechLanguage: "en" };
-  await start;
-  expect(controller.currentState.phase).toBe("recording");
-  microphone.feed(new Float32Array([0.1, 0.2]));
-  microphone.feed(new Float32Array([0.3]));
-  expect(requests).toHaveLength(0);
-  const stop = controller.stop();
-  await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledOnce());
-  resolveStatus(Response.json(status));
-  await stop;
-  expect(controller.currentState.phase).toBe("error");
-  expect(platform.recorder.uri).not.toBeNull();
-  await controller.start();
-  expect(controller.currentState.phase).toBe("idle");
-  expect(commitDraft).toHaveBeenCalledWith("bonjour", { start: 7, end: 7 });
-  expect(requests).toHaveLength(2);
-  for (const request of requests) {
-    expect([...new Float32Array(request.pcm.slice().buffer)]).toEqual([
-      Math.fround(0.1),
-      Math.fround(0.2),
-      Math.fround(0.3),
-    ]);
-    expect(request.options.speechLanguage).toBe("fr");
-  }
-  expect(platform.recorder.uri).toBeNull();
-  expect(microphone.stopTrack).toHaveBeenCalledOnce();
-  expect(onError).not.toHaveBeenCalled();
-  streaming = false;
-  await controller.start();
-  microphone.feed(new Float32Array([0.4]));
-  controller.cancel();
-  await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledTimes(2));
-  expect(requests).toHaveLength(2);
-  expect(platform.recorder.uri).toBeNull();
-});
+    expect(platform.recorder.uri).toBeNull();
+    expect(microphone.stopTrack).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+    streaming = false;
+    await controller.start();
+    microphone.feed(new Float32Array([0.4]));
+    controller.cancel();
+    await vi.waitFor(() => expect(microphone.stopTrack).toHaveBeenCalledTimes(2));
+    expect(requests).toHaveLength(2);
+    expect(platform.recorder.uri).toBeNull();
+  },
+);
 
 it("streams the opening audio in order when the destination becomes ready during capture", async () => {
   using microphone = capture();
@@ -203,7 +218,6 @@ it("streams the opening audio in order when the destination becomes ready during
     {
       getMicrophoneId: () => "",
       onLevel() {},
-      onDurationLimit() {},
       onError() {},
     },
     async () => {
@@ -220,7 +234,7 @@ it("streams the opening audio in order when the destination becomes ready during
   };
   const transcription = await platform.transcriber.prepare({ signal: abort.signal });
   await platform.recorder.prepareToRecordAsync(abort.signal);
-  platform.recorder.record({ forDuration: 1 });
+  platform.recorder.record();
   const opening = new Float32Array([0.1]);
   const continuing = new Float32Array([0.2]);
   microphone.feed(opening);
@@ -278,7 +292,6 @@ it.each([
       }),
       getMicrophoneId: () => "",
       onLevel() {},
-      onDurationLimit() {},
       onText() {},
       onError() {},
     });
@@ -290,3 +303,44 @@ it.each([
     );
   },
 );
+
+it("captures raw audio without preparing any transcription destination and revokes its URI", async () => {
+  using microphone = capture();
+  const getTranscriptionOptions = vi.fn(() => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS);
+  const platform = createBrowserVoiceInputPlatform({
+    prepared,
+    hasAudioConsent: () => false,
+    getStreamingEnabled: () => false,
+    getTranscriptionOptions,
+    getMicrophoneId: () => "",
+    onLevel() {},
+    onText() {},
+    onError: vi.fn(),
+  });
+  const recorded: number[] = [];
+  const controller = new VoiceInputController({
+    recorder: platform.recorder,
+    getTranscriber: () => platform.transcriber,
+    getRecordingHandler:
+      () =>
+      async (uri, { signal }) => {
+        const response = await fetch(uri, { signal });
+        recorded.push(...new Float32Array(await response.arrayBuffer()));
+      },
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => platform.cancelRecording(),
+    deleteRecording: platform.deleteRecording,
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: vi.fn(),
+    onStateChange() {},
+  });
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+  await controller.start();
+  microphone.feed(new Float32Array([-0.25, 0.5]));
+  await controller.stop();
+  expect(recorded).toEqual([-0.25, 0.5]);
+  expect(getTranscriptionOptions).not.toHaveBeenCalled();
+  expect(microphone.stopTrack).toHaveBeenCalledOnce();
+  expect(platform.recorder.uri).toBeNull();
+});

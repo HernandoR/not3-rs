@@ -1,11 +1,18 @@
 import {
   type EnvironmentId,
+  type ServerConfig,
   isProviderSendTurnSupportedImageMimeType,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@t3tools/contracts";
 import {
-  clampFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
+  indirectUploadRoute,
+  type IndirectUploadRoute,
+  isDirectUploadConnection,
+  type PreparedConnection,
+} from "@t3tools/client-runtime/connection";
+import {
+  directFileAttachmentUploadBytes,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { msg } from "gt-react";
 
@@ -21,7 +28,31 @@ type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
+  /** From `environmentFileUploadLimit`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
+}
+
+interface FileUploadLimit {
+  /** The largest file this client may upload now; null when the server takes none. */
+  readonly maxFileAttachmentBytes: number | null;
+  readonly indirectRoute: IndirectUploadRoute | null;
+}
+
+export function environmentFileUploadLimit(
+  config: Pick<ServerConfig, "environment"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+): FileUploadLimit {
+  const advertised = config?.environment.capabilities.fileAttachments;
+  return {
+    maxFileAttachmentBytes:
+      advertised === undefined
+        ? null
+        : directFileAttachmentUploadBytes(
+            advertised.maxUploadBytes,
+            isDirectUploadConnection(connection, advertised.tailscalePeer),
+          ),
+    indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
+  };
 }
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
@@ -174,15 +205,18 @@ export function classifyComposerAttachmentFile(
   return isWorkspaceImagePreviewPath(file.name) ? "file" : "unsupported-image";
 }
 
+function isFileUploadedTo(
+  file: Pick<ComposerFileAttachment, "uploadedAttachmentId" | "uploadEnvironmentId">,
+  environmentId: EnvironmentId,
+): boolean {
+  return file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId;
+}
+
 export function isPreviewableComposerVideo(
   file: ComposerFileAttachment,
   environmentId: EnvironmentId,
 ): boolean {
-  return (
-    isVideoAttachment(file) &&
-    (file.file !== null ||
-      (file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId))
-  );
+  return isVideoAttachment(file) && (file.file !== null || isFileUploadedTo(file, environmentId));
 }
 
 export function composerOtherFilesForPresentation(
@@ -195,6 +229,18 @@ export function composerOtherFilesForPresentation(
   );
 }
 
+/** A file the environment already stores does not upload again, so a smaller route limit skips it. */
+export function fileFitsUploadLimit(
+  file: Pick<ComposerFileAttachment, "sizeBytes" | "uploadedAttachmentId" | "uploadEnvironmentId">,
+  maxFileAttachmentBytes: number | null,
+  environmentId: EnvironmentId,
+): boolean {
+  return (
+    maxFileAttachmentBytes !== null &&
+    (file.sizeBytes <= maxFileAttachmentBytes || isFileUploadedTo(file, environmentId))
+  );
+}
+
 export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState): number | null {
   if (!input.attachmentUploadsCapabilityKnown) {
     return PROVIDER_SEND_TURN_MAX_FILE_BYTES;
@@ -202,12 +248,19 @@ export function fileAttachmentStagingLimit(input: FileAttachmentCapabilityState)
   if (!input.supportsAttachmentUploads || input.maxFileAttachmentBytes === null) {
     return null;
   }
-  return clampFileAttachmentUploadBytes(input.maxFileAttachmentBytes);
+  return input.maxFileAttachmentBytes;
 }
 
 export function fileAttachmentCapabilityBlockReason(
   input: FileAttachmentCapabilityState & {
-    readonly files: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
+    readonly files: ReadonlyArray<
+      Pick<
+        ComposerFileAttachment,
+        "name" | "sizeBytes" | "uploadedAttachmentId" | "uploadEnvironmentId"
+      >
+    >;
+    readonly environmentId: EnvironmentId;
+    readonly indirectRoute: IndirectUploadRoute | null;
   },
   resolve: MessageResolver = m,
 ): string | null {
@@ -223,9 +276,16 @@ export function fileAttachmentCapabilityBlockReason(
       msg("This server does not accept file attachments right now. Remove the files to send."),
     );
   }
-  const oversizedFile = input.files.find((file) => file.sizeBytes > maxFileAttachmentBytes);
+  const oversizedFile = input.files.find(
+    (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
+  );
   if (oversizedFile) {
-    return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
+    return uploadTooLargeMessage(
+      oversizedFile,
+      maxFileAttachmentBytes,
+      input.indirectRoute,
+      resolve,
+    );
   }
   return null;
 }

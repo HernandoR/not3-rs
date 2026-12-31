@@ -121,10 +121,20 @@ impl Preflight {
         }
         let database = userdata.join("statev2.sqlite");
         if !database.exists() {
-            return if userdata.join("state.sqlite").exists() {
-                PreflightOutcome::V1Only
-            } else {
-                PreflightOutcome::Ready { backup: None }
+            if userdata.join("state.sqlite").exists() {
+                return PreflightOutcome::V1Only;
+            }
+            return match has_previous_database(&userdata) {
+                Ok(false) => PreflightOutcome::Ready { backup: None },
+                Ok(true) => PreflightOutcome::BackupFailed {
+                    error: format!(
+                        "The previous statev2.sqlite is missing from {}. Stop all Ferrum servers and back up both folders. Restore a consistent copy of statev2.sqlite and its matching ferrum-private.sqlite (if present) from the previous database folder here, then restart the app.",
+                        userdata.display()
+                    ),
+                },
+                Err(error) => PreflightOutcome::BackupFailed {
+                    error: format!("Could not inspect {} for a previous database: {error}", userdata.display()),
+                },
             };
         }
         let recorded = match ledger::read(&database) {
@@ -155,12 +165,14 @@ impl Preflight {
                     Err(error) => PreflightOutcome::BackupFailed { error },
                 };
             }
-            // The release named is the one that opens the home at its own level: older or newer
-            // than the pin alike.
+            // A renamed or missing migration can have the same final number
+            // as an Electron release. Never suggest opening a divergent ledger.
+            let electron_release = ledger::prefix_head(&recorded, PINNED_LEDGER)
+                .and_then(release_map::electron_release_for);
             return PreflightOutcome::MigrationMismatch {
                 found,
                 pinned: PINNED_MIGRATION,
-                electron_release: release_map::electron_release_for(found),
+                electron_release,
             };
         }
         match backup::ensure(&userdata, &database, PINNED_MIGRATION) {
@@ -199,10 +211,56 @@ impl Preflight {
     }
 }
 
-/// The copy that holds the home as it was before the upgrade to `to` began: the oldest taken,
-/// not the latest, which a failed attempt part of the way through may have made.
+/// A legacy sidecar could inherit a separate database folder. Never select it
+/// from the environment, and never silently replace an existing home with an
+/// empty database. An old server started directly on another disk left no
+/// moved copy, but did create its identity after opening the database.
+fn has_previous_database(userdata: &Path) -> std::io::Result<bool> {
+    if !userdata.try_exists()? {
+        return Ok(false);
+    }
+    for entry in std::fs::read_dir(userdata)? {
+        let name = entry?.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("statev2.sqlite.moved-")
+            || name.starts_with("ferrum-private.sqlite.moved-")
+            || matches!(
+                name.as_ref(),
+                "statev2.sqlite"
+                    | "statev2.sqlite-wal"
+                    | "statev2.sqlite-shm"
+                    | "statev2.sqlite-journal"
+                    | "ferrum-private.sqlite"
+                    | "ferrum-private.sqlite-wal"
+                    | "ferrum-private.sqlite-shm"
+                    | "ferrum-private.sqlite-journal"
+            )
+        {
+            return Ok(true);
+        }
+    }
+    let live = userdata.join("backups/live");
+    if live.try_exists()? {
+        for entry in std::fs::read_dir(live)? {
+            if matches!(
+                entry?.file_name().to_str(),
+                Some("statev2.sqlite" | "ferrum-private.sqlite" | "live.json")
+            ) {
+                return Ok(true);
+            }
+        }
+    } else if live.is_symlink() {
+        return Ok(true);
+    }
+    Ok(userdata.join("environment-id").is_file()
+        && userdata.join("server-owner.sqlite").is_file()
+        && SidecarRecord::read(userdata)
+            .is_some_and(|record| record.launcher_id == crate::brand::APP_ID))
+}
+
+/// The most recent usable copy at the original ledger level, before any partial migration.
 pub(crate) fn original_backup_before_migration(home: &Path, to: u32) -> Option<PathBuf> {
-    backup::oldest_before_migration(&home.join("userdata"), to)
+    backup::recovery_copy(&home.join("userdata"), to)
 }
 
 /// Writes through a temporary file and a rename, so readers never see a partial file.
@@ -224,4 +282,28 @@ pub(crate) fn write_atomic_with(
     let temporary = path.with_file_name(temporary);
     std::fs::write(&temporary, contents)?;
     rename(&temporary, path)
+}
+
+/// Both real-binary upgrade fixtures must preserve every migration, including its name.
+#[cfg(all(test, unix))]
+pub(crate) fn assert_migration(database: &Path, expected: u32) {
+    let db =
+        rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let check: String = db
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(check, "ok", "{}", database.display());
+    let rows = ledger::read(database).unwrap();
+    assert_eq!(rows.len(), expected as usize);
+    let entries = rows.iter().map(|(id, name)| (*id, name.as_str()));
+    assert!(
+        entries.eq(PINNED_LEDGER
+            .iter()
+            .chain(PINNED_LATER_MIGRATIONS)
+            .copied()
+            .take(expected as usize)),
+        "unexpected migration ledger in {}",
+        database.display()
+    );
 }

@@ -49,7 +49,7 @@ describe("orchestration protocol compatibility", () => {
     expect(error).not.toHaveProperty("serverNeedsUpgrade");
   });
 
-  it("blocks a server version outside the table and names both versions", () => {
+  it("blocks a server outside the table and lists every supported version", () => {
     const supported = SUPPORTED_SERVERS[0]!;
     const error = orchestrationProtocolCompatibilityError({
       ...descriptor(supported.orchestrationProtocolVersion),
@@ -58,10 +58,12 @@ describe("orchestration protocol compatibility", () => {
     expect(error).toMatchObject({
       reason: "unsupported",
       serverVersion: "0.1.14",
-      supportedServerVersion: supported.serverVersion,
+      supportedServerVersion: SUPPORTED_SERVERS.map((entry) => entry.serverVersion).join(", "),
     });
     expect(error?.message).toContain("0.1.14");
-    expect(error?.message).toContain(supported.serverVersion);
+    for (const entry of SUPPORTED_SERVERS) {
+      expect(error?.message).toContain(entry.serverVersion);
+    }
   });
 
   it("tells the user to update or stop a same-protocol server that another install started", () => {
@@ -72,8 +74,7 @@ describe("orchestration protocol compatibility", () => {
     expect(error?.message).toContain("Update that install, or stop its server on Build Mac");
   });
 
-  it("accepts the table entry exactly", () => {
-    const supported = SUPPORTED_SERVERS[0]!;
+  it.each(SUPPORTED_SERVERS)("accepts the table entry for $serverVersion", (supported) => {
     expect(
       orchestrationProtocolCompatibilityError({
         ...descriptor(supported.orchestrationProtocolVersion),

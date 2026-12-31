@@ -133,6 +133,26 @@ describe("thread relationships", () => {
     );
   });
 
+  it("shows a parked subagent as waiting and a fork before its first turn as idle", () => {
+    const parent = ThreadId.make("parent");
+    const child = ThreadId.make("child");
+    const fork = ThreadId.make("fork");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [],
+      projection: {
+        thread: { id: parent, lineage: { parentThreadId: null } },
+        subagents: [{ childThreadId: child, status: "idle", parked: true }],
+        contextTransfers: [
+          { type: "fork", sourceThreadId: parent, targetThreadId: fork, status: "pending" },
+        ],
+      } as never,
+    });
+    expect(graph.edges).toEqual([
+      { sourceThreadId: parent, targetThreadId: child, kind: "subagent", status: "waiting" },
+      { sourceThreadId: parent, targetThreadId: fork, kind: "transfer", status: "idle" },
+    ]);
+  });
+
   it("resolves merge-back only for forks and prefers the recorded fork source", () => {
     const source = ThreadId.make("thread-source");
     const fallbackParent = ThreadId.make("thread-parent");

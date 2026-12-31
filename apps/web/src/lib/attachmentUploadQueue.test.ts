@@ -1,4 +1,8 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -12,6 +16,7 @@ import {
 } from "../composerDraftStore";
 
 const mocks = vi.hoisted(() => ({
+  readVoiceRecording: vi.fn(),
   checkHttpOrigin: Symbol("check-http-origin"),
   connectionStateAtom: vi.fn(),
   createAssetUrl: vi.fn(),
@@ -78,6 +83,25 @@ vi.mock("../state/attachments", async () => {
   };
 });
 
+vi.mock("./voiceRecordingStore", () => ({
+  forgetVoiceRecording: vi.fn(),
+  readVoiceRecording: mocks.readVoiceRecording,
+}));
+
+vi.mock("../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentServerConfigsAtom: Atom.make(
+      new Map([
+        [
+          "environment-1",
+          { environment: { capabilities: { fileAttachments: { maxUploadBytes: 2 * 1024 ** 3 } } } },
+        ],
+      ]),
+    ),
+  };
+});
+
 vi.mock("../state/session", () => ({
   readEnvironmentScope: mocks.readEnvironmentScope,
   readPreparedConnection: mocks.readPreparedConnection,
@@ -135,7 +159,11 @@ class TestXmlHttpRequest {
     this.listeners.set(event, listener);
   }
 
-  send(): void {}
+  body: File | null = null;
+
+  send(file: File): void {
+    this.body = file;
+  }
 
   abort(): void {
     this.listeners.get("abort")?.();
@@ -207,6 +235,7 @@ describe("attachmentUploadQueue", () => {
     mocks.executeAtomQuery.mockReset();
     mocks.executeAtomQuery.mockResolvedValue({ _tag: "Success", value: {} });
     mocks.runAtomCommand.mockReset();
+    mocks.readVoiceRecording.mockReset().mockResolvedValue(null);
     mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
     mocks.readPreparedConnection.mockReset();
     mocks.readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://environment.test/" });
@@ -241,6 +270,49 @@ describe("attachmentUploadQueue", () => {
       releaseAttachmentUpload(imageId);
     }
     vi.unstubAllGlobals();
+  });
+
+  it("streams the File directly and extends the request timeout while bytes are moving", async () => {
+    mocks.readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "http://localhost:3773/",
+      target: { _tag: "PrimaryConnectionTarget" },
+    });
+    const image = { ...makeFile("large"), sizeBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES };
+    Object.defineProperty(image.file, "size", { value: image.sizeBytes });
+    const read = vi.spyOn(image.file!, "arrayBuffer");
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      startAttachmentUpload({ environmentId: firstEnvironment, image });
+      await Promise.resolve();
+      const request = TestXmlHttpRequest.requests[0]!;
+      expect(request.body).toBe(image.file);
+      expect(read).not.toHaveBeenCalled();
+      expect(request.timeout).toBe(300_000);
+      now.mockReturnValue(250_000);
+      request.progress(1234, image.sizeBytes);
+      expect(request.timeout).toBe(550_000);
+      request.complete();
+      await awaitAttachmentUploads([image.id]);
+      expect(readAttachmentUpload(image.id)?.status).toBe("ready");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("does not send large file bytes when a queued transfer reopens on a tunnel", async () => {
+    const image = { ...makeFile("tunneled"), sizeBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1 };
+    Object.defineProperty(image.file, "size", { value: image.sizeBytes });
+    mocks.readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "http://localhost:3773/",
+      target: { _tag: "SshConnectionTarget" },
+    });
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await awaitAttachmentUploads([image.id]);
+    expect(TestXmlHttpRequest.requests).toHaveLength(0);
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "failed",
+      reason: "This connection cannot upload attachments.",
+    });
   });
 
   it("reuploads an expired image while retaining other ready images", async () => {
@@ -430,6 +502,51 @@ describe("attachmentUploadQueue", () => {
         ([, command]) => command === mocks.removeUpload,
       );
       expect(removeCalls).toEqual([]);
+    } finally {
+      useComposerDraftStore.getState().clearComposerContent(draftId);
+    }
+  });
+
+  it("re-uploads an expired voice recording from its saved bytes after a reload", async () => {
+    const draftId = DraftId.make("draft-expired-recording");
+    const bytes = new File([new Uint8Array([1, 2, 3])], "recording-1711111111111.wav", {
+      type: "audio/wav",
+    });
+    const file: ComposerFileAttachment = {
+      type: "file",
+      id: "recording",
+      name: bytes.name,
+      mimeType: bytes.type,
+      sizeBytes: bytes.size,
+      file: null,
+      uploadedAttachmentId: "pending-expired-wav",
+      uploadEnvironmentId: firstEnvironment,
+    };
+    mocks.readVoiceRecording.mockResolvedValue(bytes);
+    mocks.executeAtomQuery.mockResolvedValueOnce({
+      _tag: "Failure",
+      error: { _tag: "AssetAttachmentNotFoundError" },
+    });
+    useComposerDraftStore.getState().addFiles(draftId, [file]);
+
+    try {
+      startAttachmentUpload({ environmentId: firstEnvironment, image: file, draftTarget: draftId });
+      await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(1));
+      const settled = awaitAttachmentUploads([file.id]);
+      TestXmlHttpRequest.requests[0]!.complete();
+      await settled;
+
+      expect(readAttachmentUpload(file.id)).toMatchObject({
+        status: "ready",
+        attachmentId: "pending-environment-1-recording-1711111111111.wav",
+      });
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.files).toMatchObject([
+        {
+          id: file.id,
+          uploadedAttachmentId: "pending-environment-1-recording-1711111111111.wav",
+          uploadEnvironmentId: firstEnvironment,
+        },
+      ]);
     } finally {
       useComposerDraftStore.getState().clearComposerContent(draftId);
     }

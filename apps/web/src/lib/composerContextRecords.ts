@@ -47,6 +47,7 @@ import {
   producerIdFromComposerContextId,
 } from "./composerContextReferences";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "~/composerDraftStore";
+import { clampContextText } from "./contextText";
 import type { AttachmentUploadState } from "./attachmentUploadState";
 import {
   clampOptionalShortString,
@@ -66,18 +67,6 @@ import { changeRequestTermKind } from "~/components/pullRequest/changeRequestTer
 
 const PREVIEW_LABEL_MAX_CHARS = 48;
 const RESPONSE_LABEL_MAX_CHARS = 64;
-
-// Truncate selections to wire bounds before persistence to avoid send-time encoding failures.
-const TRUNCATION_MARKER = "\n… truncated …";
-
-function clampContextText(value: string, max: number): string {
-  if (value.length <= max) return value;
-  let end = Math.max(0, max - TRUNCATION_MARKER.length);
-  // Never end on a lone high surrogate.
-  const last = value.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return `${value.slice(0, end)}${TRUNCATION_MARKER}`;
-}
 
 type ReviewCommentPresentation = ReviewCommentContext | ReviewCommentContextRecord;
 
@@ -128,6 +117,7 @@ export function reviewCommentContextLabel(
 
 const REVIEW_SECTION_TITLES: ReadonlyMap<string, string> = new Map([
   ["File comment", msg("File comment")],
+  ["File excerpt", msg("File excerpt")],
   ["Review guide", msg("Review guide")],
 ]);
 
@@ -458,15 +448,17 @@ export function reviewCommentContextRecord(
     contextId: reviewCommentContextId(comment.id),
     kind: "review-comment",
     label: sanitizeComposerContextLabel(reviewCommentContextLabel(comment), "review-comment"),
-    sectionId: comment.sectionId,
-    sectionTitle: comment.sectionTitle,
-    filePath: comment.filePath,
+    sectionId: truncateString(comment.sectionId, 255),
+    sectionTitle: truncateString(comment.sectionTitle, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS),
+    filePath: truncateString(comment.filePath, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS),
     startIndex: comment.startIndex,
     endIndex: comment.endIndex,
-    rangeLabel: comment.rangeLabel,
+    rangeLabel: truncateString(comment.rangeLabel, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS),
     text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
     diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
-    ...(comment.fenceLanguage !== undefined ? { fenceLanguage: comment.fenceLanguage } : {}),
+    ...(comment.fenceLanguage !== undefined
+      ? { fenceLanguage: truncateString(comment.fenceLanguage, 64) }
+      : {}),
     ...(comment.pullRequest !== undefined ? { pullRequest: comment.pullRequest } : {}),
   };
 }

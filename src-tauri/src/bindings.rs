@@ -1,6 +1,7 @@
 use tauri_specta::{collect_commands, Builder};
 
 /// Where the generated TypeScript lands, beside the bridge that calls it.
+#[cfg(any(debug_assertions, test))]
 const BINDINGS_PATH: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../packages/tauri-bridge/src/bindings.ts"
@@ -8,20 +9,23 @@ const BINDINGS_PATH: &str = concat!(
 
 pub fn generate_bindings() -> Builder<tauri::Wry> {
     use crate::commands::{
-        app_activation, bridge, cli_command, client_settings, connection_catalog, file_drag,
-        legacy_local_storage, local_environment, notification_badge, notifications, preview,
-        provider_auth, server_exposure, ssh_environment, updates, web_links, window, wsl,
+        app_activation, bridge, cli_command, client_settings, connection_catalog, feedback,
+        file_copy, file_drag, legacy_local_storage, local_environment, notification_badge,
+        notifications, preview, provider_auth, server_exposure, ssh_environment, thread_window,
+        updates, web_links, window, wsl,
     };
     use crate::menu;
     use crate::quit_shortcut;
 
     Builder::<tauri::Wry>::new().commands(collect_commands![
         bridge::get_bridge_snapshot,
+        feedback::feedback_log,
         bridge::refresh_window_controls,
         quit_shortcut::quit_key,
         notifications::send_native_notification,
         window::get_local_environment_bearer_token,
         window::reveal_window,
+        thread_window::show_thread_window,
         window::pick_folder,
         window::to_local_backend_path,
         window::pick_project_favicon,
@@ -39,6 +43,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
         local_environment::get_host_environment_id,
         local_environment::get_database_migration_progress,
         notification_badge::set_notification_badge,
+        file_copy::copy_file,
         file_drag::start_file_drag,
         cli_command::cli_command_get_state,
         cli_command::cli_command_install,
@@ -102,6 +107,7 @@ pub fn generate_bindings() -> Builder<tauri::Wry> {
     ])
 }
 
+#[cfg(any(debug_assertions, test))]
 pub fn export_ts_bindings() -> Result<(), String> {
     generate_bindings()
         .export(

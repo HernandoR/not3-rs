@@ -1,10 +1,67 @@
 import {
+  allowsMcpGateway,
+  isManagedSettingPath,
   McpServerName,
+  type ManagedPolicySummary,
+  type McpGatewaySignOutInput,
+  type ProjectId,
+  type ServerSettings,
+  type ServerSettingsPatch,
   type McpServerConfig,
   type McpServerTransport,
   type McpServerVariable,
 } from "@t3tools/contracts";
+import { mcpServerStartsEagerly } from "@t3tools/shared/agentTools";
 import * as Schema from "effect/Schema";
+
+/** Only newer servers advertise the startup list. A policy can pin it for every project. */
+export function mcpStartupChoice(
+  settings: Pick<
+    ServerSettings,
+    "eagerMcpServers" | "projectSettingsOverrides" | "mcpGatewayEnabled"
+  > | null,
+  policy: ManagedPolicySummary | undefined,
+  projectId: ProjectId | undefined,
+  name: string,
+) {
+  if (settings?.eagerMcpServers === undefined || !allowsMcpGateway(settings, policy))
+    return undefined;
+  const locked = isManagedSettingPath(policy, "eagerMcpServers");
+  return {
+    locked,
+    eager: mcpServerStartsEagerly(settings, locked ? undefined : projectId, name),
+  };
+}
+
+/** Only the server being edited is replaced. Leave untouched startup choices to the server. */
+export function mcpServerPatch(
+  name: string,
+  config: McpServerConfig | null,
+  projectId: ProjectId | undefined,
+  eager?: boolean,
+): ServerSettingsPatch {
+  const change = config?.transport.type === "stdio" && eager !== undefined;
+  if (projectId !== undefined) {
+    if (config === null) return { removeProjectMcpServer: { projectId, name } };
+    const server = change ? { ...config, eager } : config;
+    return { setProjectMcpServer: { projectId, name, server } };
+  }
+  return {
+    mcpServers: { [name]: config },
+    ...(change ? { setMcpServerEager: { name, eager } } : {}),
+  };
+}
+
+/** Removing or moving a server leaves grants shared with another scope intact. */
+export function mcpRemovalInput(
+  server: string,
+  projectId: ProjectId | undefined,
+  supportsProjects: boolean,
+): McpGatewaySignOutInput {
+  return projectId === undefined
+    ? { server, ...(supportsProjects ? { removingFrom: null } : {}) }
+    : { server, projectId, removingFrom: projectId };
+}
 
 /** An environment variable or header being edited. */
 export interface McpVariableDraft {

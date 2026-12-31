@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
+import { readAttachmentBlob } from "~/lib/attachmentBlob";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
 
@@ -47,9 +48,12 @@ function readDataUrlBlob(src: string): Blob {
   }
 }
 
-async function fetchMediaBlob(src: string): Promise<Blob> {
+async function fetchMediaBlob(src: string, attachmentName?: string): Promise<Blob> {
   const response = await fetch(src).catch(() => null);
-  if (response?.ok) return response.blob();
+  if (response?.ok)
+    return attachmentName === undefined
+      ? response.blob()
+      : readAttachmentBlob(response, attachmentName);
   // An <img> can show media that fetch() may not read (CORS, CSP, cookies); desktop reads it natively.
   const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
   const native =
@@ -71,9 +75,9 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   );
 }
 
-export async function readMediaBlob(src: string): Promise<Blob> {
+export async function readMediaBlob(src: string, attachmentName?: string): Promise<Blob> {
   if (/^data:/i.test(src)) return readDataUrlBlob(src);
-  const blob = await fetchMediaBlob(src);
+  const blob = await fetchMediaBlob(src, attachmentName);
   if (blob.type.split(";", 1)[0] === "text/html") {
     throw new Error(
       m(msg("This link returned a web page instead of media. Open the original URL.")),

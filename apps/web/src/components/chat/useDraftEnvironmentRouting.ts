@@ -1,3 +1,5 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { hasPendingKeys } from "./pendingKeys";
 import { msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -85,6 +87,16 @@ function carryFanoutSelections(
 // A send waits on this; a read stuck on a reconnecting machine falls back to no project file.
 function readDestinationWorkspace(draft: DraftSessionState, projectRef: ScopedProjectRef) {
   return retargetDraftWorkspace(draft, projectRef, AbortSignal.timeout(5_000));
+}
+
+// Recheck both stores at the write boundary. A key can arrive while a machine pick is in flight.
+function carriesSecrets(draftId: DraftId) {
+  return (
+    hasPendingKeys(draftId) ||
+    pastedSecretReferenceFiles(
+      useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "",
+    ).length > 0
+  );
 }
 
 function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) {
@@ -217,6 +229,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       !draftId ||
       !draftThread?.loadBalancedEnvironmentId ||
       draftThread.promotedTo ||
+      carriesSecrets(draftId) ||
       composerHasAttachments
     )
       return null;
@@ -242,6 +255,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       return mountedRoutingScope.current === scope &&
         current.input.draftId === draftId &&
         current.input.automaticEnvironment &&
+        !carriesSecrets(draftId) &&
         !current.input.composerHasAttachments &&
         current.input.activeProjectKey === activeProjectKey &&
         current.input.selectedProvider === selectedProvider &&
@@ -318,6 +332,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
       !needsLoadBalancing ||
       loadBalancing.pending ||
       !draftId ||
+      carriesSecrets(draftId) ||
       isEnvironmentChanging ||
       sendInFlightRef.current
     )
@@ -384,8 +399,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const pending = environmentChangeRef.current;
     return pending !== null && pending.scope === environmentChangeScopeRef.current ? pending : null;
   };
+  const warnAboutKeys = () =>
+    toastManager.add({
+      type: "warning",
+      title: gt`Remove the keys from this draft before changing machines.`,
+    });
   const onAutoEnvironment = () => {
     if (envLocked || !draftId || sendInFlightRef.current) return;
+    if (carriesSecrets(draftId)) {
+      warnAboutKeys();
+      return;
+    }
     if (composerHasAttachments) {
       toastManager.add({
         type: "warning",
@@ -427,6 +451,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     if (envLocked || !draftId || sendInFlightRef.current) return;
     const originalDraft = getDraftSession(draftId);
     if (!originalDraft || originalDraft.promotedTo) return;
+    if (originalDraft.environmentId !== nextEnvironmentId && carriesSecrets(draftId)) {
+      warnAboutKeys();
+      return;
+    }
     const target = logicalProjectEnvironments.find(
       (env) => env.environmentId === nextEnvironmentId,
     );
@@ -447,6 +475,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         sendInFlightRef.current ||
         !currentDraft ||
         currentDraft.promotedTo ||
+        (currentDraft.environmentId !== nextEnvironmentId && carriesSecrets(draftId)) ||
         currentDraft.environmentId !== originalDraft.environmentId ||
         currentDraft.projectId !== originalDraft.projectId
       )

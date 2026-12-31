@@ -13,11 +13,12 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { PairProps } from "../types";
+import { FeedbackButton } from "./FeedbackSheet";
 import { Notice, usePalette } from "./elements";
 
 // The desktop supplies both /pair links and short codes. Keep these inputs separate
 // so a pasted secret is never echoed in a visible address field.
-export function PairScreen({ onPair, busy, error }: PairProps) {
+export function PairScreen({ onPair, onFeedback, busy, error }: PairProps) {
   const p = usePalette();
   const [manual, setManual] = useState(false);
   const [host, setHost] = useState("");
@@ -47,8 +48,8 @@ export function PairScreen({ onPair, busy, error }: PairProps) {
             Pair a computer
           </Text>
           <Text style={[s.intro, { color: p.secondary }]}>
-            Keep your computer awake. Use Tailscale or a trusted LAN. HTTP connections on a LAN
-            send messages and credentials without encryption.
+            Keep your computer awake. Use Tailscale or a trusted LAN. HTTP connections on a LAN send
+            messages and credentials without encryption.
           </Text>
           <View style={[s.tabs, { backgroundColor: p.field }]}>
             {["Pairing link", "Address & code"].map((label, index) => {
@@ -136,6 +137,7 @@ export function PairScreen({ onPair, busy, error }: PairProps) {
               <Text style={[s.action, { color: p.onAccent }]}>Pair computer</Text>
             )}
           </Pressable>
+          <FeedbackButton onPress={onFeedback} />
         </View>
       </ScrollView>
     </SafeAreaView>

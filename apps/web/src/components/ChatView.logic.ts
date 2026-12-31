@@ -27,6 +27,7 @@ import {
   resolvePromptInjectedEffort,
   trimMessageText,
 } from "@t3tools/shared/model";
+import { readAttachmentBlob } from "../lib/attachmentBlob";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type {
@@ -37,6 +38,8 @@ import type {
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type AssetCreateUrlInput,
   type AssetCreateUrlResult,
   type ChatFileAttachment,
@@ -196,10 +199,42 @@ export function shouldOpenProactivePullRequest(
   return targetKey !== null && targetKey !== previousTargetKey;
 }
 
+export function shouldOpenProactiveSubagents(
+  previousSubagentsKey: string | null | undefined,
+  subagentsKey: string | null,
+): boolean {
+  return subagentsKey !== null && subagentsKey !== previousSubagentsKey;
+}
+
+export function resolveProactiveSubagentsOfferRevision(input: {
+  readonly previousSubagentsKey: string | null | undefined;
+  readonly nextSubagentsKey: string;
+  readonly activeSubagentsKey: string | null;
+  readonly panelIsOpen: boolean;
+  readonly observedUserActionRevision: number;
+  readonly currentUserActionRevision: number;
+}): number {
+  if (
+    input.previousSubagentsKey == null ||
+    input.panelIsOpen ||
+    input.activeSubagentsKey === null ||
+    input.nextSubagentsKey === input.previousSubagentsKey
+  ) {
+    return input.observedUserActionRevision;
+  }
+  const previousIds = new Set(input.previousSubagentsKey.split(",").filter((id) => id.length > 0));
+  const activeIds = new Set(input.activeSubagentsKey.split(",").filter((id) => id.length > 0));
+  const hasNewActiveId = input.nextSubagentsKey
+    .split(",")
+    .some((id) => id.length > 0 && !previousIds.has(id) && activeIds.has(id));
+  return hasNewActiveId ? input.currentUserActionRevision : input.observedUserActionRevision;
+}
+
 interface ProactivePanelObservation {
   threadKey: string;
   runningTurnId: RunId | null | undefined;
   targetKey: string | null | undefined;
+  subagentsKey: string | null | undefined;
   userActionTurnId: RunId | null;
   userActionRevision: number;
 }
@@ -215,6 +250,7 @@ export function observeProactivePanelUserChoice(
     threadKey: input.threadKey,
     runningTurnId: sameThread ? previous.runningTurnId : undefined,
     targetKey: sameThread ? previous.targetKey : undefined,
+    subagentsKey: sameThread ? previous.subagentsKey : undefined,
     userActionTurnId: input.runningTurnId ?? (sameThread ? previous.userActionTurnId : null),
     userActionRevision:
       !sameThread || newTurn ? input.userActionRevision : previous.userActionRevision,
@@ -662,6 +698,7 @@ export async function resolveFileAttachmentUrl(input: {
         attachmentId: attachment.id,
         fileName: attachment.name,
         mimeType: videoMimeType(attachment) ?? attachment.mimeType,
+        disposition: "attachment",
       },
     },
   });
@@ -676,7 +713,7 @@ export async function prepareRevertedMessageAttachments(input: {
   environmentId: EnvironmentId;
   httpBaseUrl: string;
   createAssetUrl: Parameters<typeof resolveFileAttachmentUrl>[0]["createAssetUrl"];
-}): Promise<File[]> {
+}): Promise<Array<File | { readonly stored: ChatFileAttachment }>> {
   return Promise.all(
     (input.message.attachments ?? []).map(async (attachment) => {
       if (attachment.type !== "image" && attachment.type !== "file") {
@@ -697,12 +734,29 @@ export async function prepareRevertedMessageAttachments(input: {
       const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
       if (url === null)
         throw new Error(m(msg("The environment returned an invalid attachment URL.")));
+      // A rewind keeps this thread's owned files. Reauthorize the original above and let
+      // the draft verify it again before sending, without downloading and uploading it.
+      if (attachment.type === "file" && attachment.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+        return {
+          stored: {
+            type: "file" as const,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+            ...("source" in attachment && attachment.source ? { source: attachment.source } : {}),
+          },
+        };
+      }
       const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
       if (!response.ok)
         throw new Error(m(msg`Could not restore attachment: ${{ name: attachment.name }}`));
-      const file = new File([await response.blob()], attachment.name, {
-        type: attachment.mimeType,
-      });
+      const limit =
+        attachment.type === "image"
+          ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+          : PROVIDER_SEND_TURN_MAX_FILE_BYTES;
+      const blob = await readAttachmentBlob(response, attachment.name, limit);
+      const file = new File([blob], attachment.name, { type: attachment.mimeType });
       if (attachment.type === "image") await readComposerImageBytes(file);
       return file;
     }),

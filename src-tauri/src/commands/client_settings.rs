@@ -3,7 +3,7 @@
 use crate::snapshot::{BridgeSnapshot, SnapshotState};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
 pub const CLIENT_SETTINGS_FILE: &str = "tauri-client-settings.json";
 
@@ -82,8 +82,21 @@ pub async fn set_client_settings(
 ) -> Result<(), String> {
     let updated = store.apply(&snapshot, &settings)?;
     shortcut.settings_changed(&settings);
+    #[cfg(desktop)]
+    crate::tray::configure(&app, &settings);
     if let Some(updated) = updated {
         crate::snapshot::publish(&app, updated);
+    }
+    // Desktop settings live on disk. Signal only registered thread windows to
+    // reload them, so a privacy change also applies to an already-open window.
+    if let Some(windows) = app.try_state::<super::thread_window::ThreadWindows>() {
+        for label in windows.labels() {
+            if let Err(error) =
+                app.emit_to(EventTarget::webview(label), "client-settings-changed", ())
+            {
+                log::warn!("Could not refresh settings in a thread window: {error}");
+            }
+        }
     }
     Ok(())
 }

@@ -9,7 +9,14 @@ import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { act as reactAct, createContext, use, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
-import { page, utils, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
+import {
+  page,
+  server,
+  userEvent,
+  utils,
+  type Locator,
+  type LocatorSelectors,
+} from "vite-plus/test/browser";
 
 import { DEFAULT_LOCALE } from "../src/i18n/locales";
 
@@ -125,6 +132,15 @@ export async function render(
     throw error;
   }
   return screen;
+}
+
+/** macOS WebKit requires Option+Tab to include buttons and links in keyboard navigation. */
+export async function tabToNextControl() {
+  if (server.browser === "webkit" && navigator.platform.startsWith("Mac")) {
+    await userEvent.keyboard("{Alt>}{Tab}{/Alt}");
+  } else {
+    await userEvent.tab();
+  }
 }
 
 /** Fake timers for one test: `using _timers = fakeTimers()`. */

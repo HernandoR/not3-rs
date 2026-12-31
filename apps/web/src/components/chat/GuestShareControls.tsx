@@ -133,6 +133,7 @@ function GuestShareDialog({
             <div className="flex items-center gap-2">
               <Input
                 readOnly
+                data-broadcast-field
                 aria-label={gt`Guest link`}
                 value={state.url}
                 onFocus={(event) => event.currentTarget.select()}

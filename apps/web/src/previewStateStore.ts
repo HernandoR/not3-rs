@@ -560,7 +560,9 @@ export function rememberPreviewUrl(ref: ScopedThreadRef, url: string): void {
 
 export function isPreviewSupportedInRuntime(): boolean {
   if (typeof window === "undefined") return false;
-  return Boolean(window.desktopBridge?.preview);
+  // Native preview webviews are hosted only in the main window. A detached
+  // thread can still use its environment's streamed server browser.
+  return !window.desktopBridge?.getThreadWindow?.() && Boolean(window.desktopBridge?.preview);
 }
 
 /** Releases desktop-host pages as well as local session state. */

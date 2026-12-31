@@ -70,6 +70,8 @@ const layerSpawner = (commands: Array<string>, versions: Record<string, string> 
         }
         commands.push(command.command);
         if (command.args[0] === "version") {
+          expect(command.options.env?.GODEBUG).toBe("");
+          expect(command.options.extendEnv).toBe(true);
           const version = versions[command.command] ?? RelayClient.CLOUDFLARED_VERSION;
           return makeHandle(0, `cloudflared version ${version} (built 2026-01-01-00:00 UTC)\n`);
         }

@@ -30,6 +30,22 @@ in memory, subscribes to shell changes, and refreshes the current thread periodi
 Backgrounding closes the connection. Foregrounding reads fresh state. Check the
 thread before retrying an interrupted action. Writes are never replayed automatically.
 
+## Share feedback
+
+Tap **Feedback** on the pairing screen or beside **Threads** to preview a GitHub
+issue locally. Pairing is optional. The preview includes the app version from
+`apps/mobile/app.json`, the mobile client and iOS. Turn off **Include session log**
+to remove all events. The in-memory log holds up to 32 UTC times, levels and fixed
+categories for pairing, connection changes and Keychain operations. Disconnecting
+clears the log. The client excludes error text, addresses, codes, tokens, device
+names and thread content.
+
+**Open issue draft on GitHub** sends the displayed preview to
+[`HernandoR/not3-rs/issues/new`](https://github.com/HernandoR/not3-rs/issues/new)
+in the link, which may appear in browser history. The shared draft builder drops
+the oldest complete events to keep the link within 1,900 characters. Edit the
+report and choose whether to submit it on GitHub. The app never submits an issue.
+
 ## Build and test
 
 From the workspace root, install with `pnpm install --frozen-lockfile`. Run:
@@ -57,7 +73,25 @@ node apps/mobile/scripts/ferrum-smoke.mjs src-tauri/binaries/ferrum-aarch64-appl
 
 The test creates a disposable Ferrum home, maps a fixture private address to
 loopback, pairs, creates a fixture thread, sends a message and reads it back.
-It uses Node transports and does not require a provider account.
+It uses Node transports and does not require a provider account. Both Ferrum
+0.1.15 and 0.1.18 passed this check with orchestration protocol 2. The client
+reads a fresh shell snapshot after reconnecting and never resumes an event
+cursor from a previous connection.
+
+### Feedback smoke test
+
+Use a fresh simulator with local signing so iOS supplies the Keychain entitlements.
+A build without those entitlements records a Keychain read error on first launch.
+
+1. Open **Feedback** before pairing. Check that the preview shows the app version
+   and iOS and that VoiceOver identifies **Open issue draft on GitHub** as a link.
+   Close the sheet without following the link.
+2. Enter a deliberately invalid pairing link such as `invalid-private-test-value`.
+   Submit the pairing form and reopen **Feedback**. The log should show `ERROR pairing`.
+   The input and error message must be absent.
+3. Turn **Include session log** off. The entire log section should disappear.
+   Turn it back on and check that the original event time is unchanged. Close
+   the sheet and confirm the pairing form is available again.
 
 ## Before distributing a build
 

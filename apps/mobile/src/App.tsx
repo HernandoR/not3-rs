@@ -1,15 +1,27 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { ActivityIndicator, AppState, View } from "react-native";
+import { ActivityIndicator, AppState, Keyboard, View } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { createFeedbackLog } from "./feedback";
 import { pair } from "./pairing";
 import { connect } from "./rpc";
 import { clearSession, loadSession, saveSession } from "./secureSession";
 import type { Session } from "./types";
 import { PairScreen, Workspace } from "./ui";
+import { FeedbackSheet } from "./ui/FeedbackSheet";
 import { createWorkspace } from "./workspace";
 
-function Connected({ session, disconnect }: { session: Session; disconnect: () => void }) {
-  const [store] = useState(() => createWorkspace(() => connect(session)));
+function Connected({
+  session,
+  disconnect,
+  onConnection,
+  onFeedback,
+}: {
+  session: Session;
+  disconnect: () => void;
+  onConnection: (ready: boolean) => void;
+  onFeedback: () => void;
+}) {
+  const [store] = useState(() => createWorkspace(() => connect(session), onConnection));
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
     const sync = (status: string) => {
@@ -30,6 +42,7 @@ function Connected({ session, disconnect }: { session: Session; disconnect: () =
       session={session}
       onSelect={store.select}
       onRefresh={store.refresh}
+      onFeedback={onFeedback}
       onDraft={store.setDraft}
       onSend={store.send}
       onApprove={store.approve}
@@ -46,6 +59,14 @@ export default function App() {
   const [restoring, setRestoring] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [feedback] = useState(createFeedbackLog);
+  const [preview, setPreview] = useState<string[] | null>(null);
+
+  function openFeedback() {
+    Keyboard.dismiss();
+    // Later refreshes must never change a draft the user is already reviewing.
+    setPreview(feedback.snapshot());
+  }
 
   useEffect(() => {
     let live = true;
@@ -55,8 +76,10 @@ export default function App() {
           if (live) setSession(saved);
         },
         () => {
-          if (live)
+          if (live) {
+            feedback.record("ERROR Keychain read");
             setError("Cannot access your saved connection. Unlock this device and try again.");
+          }
         },
       )
       .finally(() => {
@@ -65,7 +88,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, []);
+  }, [feedback]);
 
   async function start(host: string, code: string) {
     if (busy) return;
@@ -73,13 +96,16 @@ export default function App() {
     setError(null);
     try {
       const next = await pair(host, code);
+      feedback.record("INFO paired");
       try {
         await saveSession(next);
         setSession(next);
       } catch {
+        feedback.record("ERROR Keychain save");
         setError("Cannot save this connection in Keychain. Unlock the device and pair again.");
       }
     } catch (cause) {
+      feedback.record("ERROR pairing");
       setError(cause instanceof Error ? cause.message : "Unable to pair.");
     } finally {
       setBusy(false);
@@ -87,11 +113,14 @@ export default function App() {
   }
 
   async function disconnect() {
+    feedback.clear();
+    setPreview(null);
     setSession(null);
     setBusy(true);
     try {
       await clearSession();
     } catch {
+      feedback.record("ERROR Keychain clear");
       setError("Could not clear Keychain. Revoke this device in desktop Connections.");
     } finally {
       setBusy(false);
@@ -101,14 +130,25 @@ export default function App() {
   return (
     <SafeAreaProvider>
       {session ? (
-        <Connected session={session} disconnect={() => void disconnect()} />
+        <Connected
+          session={session}
+          disconnect={() => void disconnect()}
+          onConnection={feedback.connection}
+          onFeedback={openFeedback}
+        />
       ) : restoring ? (
         <View style={{ flex: 1, justifyContent: "center" }}>
           <ActivityIndicator size="large" />
         </View>
       ) : (
-        <PairScreen busy={busy} error={error} onPair={(host, code) => void start(host, code)} />
+        <PairScreen
+          busy={busy}
+          error={error}
+          onPair={(host, code) => void start(host, code)}
+          onFeedback={openFeedback}
+        />
       )}
+      {preview !== null && <FeedbackSheet events={preview} onClose={() => setPreview(null)} />}
     </SafeAreaProvider>
   );
 }

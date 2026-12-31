@@ -1,7 +1,15 @@
 import { hydratePartialDiff } from "@pierre/diffs";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
+import { COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS } from "@t3tools/contracts";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
+import {
+  isFileQuoteReviewComment,
+  isUserAuthoredReviewComment,
+} from "@t3tools/shared/reviewCommentFormat";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -57,6 +65,23 @@ describe("review comment context parsing", () => {
       expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
     }
   });
+  it("bounds a large file quote in the draft without splitting emoji or copying other lines", () => {
+    const max = COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS;
+    const marker = "\n… truncated …";
+    const prefix = "a".repeat(max - marker.length - 1);
+    const quote = buildFileReviewComment({
+      id: "big",
+      filePath: "log.txt",
+      startLine: 3,
+      endLine: 2,
+      text: "",
+      contents: `before\r\n${prefix}🌍\r${"b".repeat(max)}\nafter`,
+    });
+    expect(quote.diff).toBe(prefix + marker);
+    expect(reviewCommentContextRecord(quote).diff).toBe(quote.diff);
+    expect(quote.rangeLabel).toBe("L2 to L3");
+  });
+
   it("does not render a file comment on a .diff file as a patch", () => {
     const comment = buildFileReviewComment({
       id: "comment-patch-file",
@@ -378,5 +403,42 @@ describe("review comment context parsing", () => {
     ]) {
       expect(isUserAuthoredReviewComment(generated)).toBe(false);
     }
+  });
+
+  it("builds a zero-note multi-line file quote as a File excerpt with inferred language", () => {
+    const quote = buildFileReviewComment({
+      id: "quote-1",
+      filePath: "src/config.ts",
+      startLine: 2,
+      endLine: 4,
+      text: "   ",
+      contents: [
+        "import { defineConfig } from 'vite';",
+        "export default defineConfig({",
+        "  base: '/',",
+        "});",
+      ].join("\n"),
+    });
+
+    expect(quote).toMatchObject({
+      sectionId: "file:src/config.ts",
+      sectionTitle: "File excerpt",
+      rangeLabel: "L2 to L4",
+      text: "",
+      fenceLanguage: "ts",
+      diff: "export default defineConfig({\n  base: '/',\n});",
+    });
+    expect(isFileQuoteReviewComment(quote)).toBe(true);
+    expect(reviewCommentContextLabel(quote)).toBe("config.ts L2 to L4");
+    const record = reviewCommentContextRecord(quote);
+    const payload = projectComposerContextForProvider({
+      text: `Please check ${formatComposerContextReference(record)}`,
+      records: [record],
+    });
+    expect(payload).toContain("file: src/config.ts");
+    expect(payload).toContain("range: L2 to L4 (1-3)");
+    expect(payload).toContain("section: File excerpt");
+    expect(payload).not.toContain("\ncomment:");
+    expect(payload).toContain("ts:\n  export default defineConfig({");
   });
 });

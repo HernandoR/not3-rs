@@ -365,6 +365,29 @@ fn tick() {
     std::thread::sleep(Duration::from_millis(50));
 }
 
+#[test]
+fn a_0_1_15_home_migrates_with_the_default_pin_and_reuses_its_verified_copy() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(133));
+    tick();
+
+    // No migrates_from override here. Check the generated production policy.
+    let first = fixture.preflight();
+    let PreflightOutcome::Migrate {
+        from: 133,
+        to: PINNED_MIGRATION,
+        backup,
+    } = &first
+    else {
+        panic!("expected automatic migration of a 0.1.15 home: {first:?}");
+    };
+    assert_eq!(fixture.preflight(), first);
+    assert_eq!(fixture.backups(), vec![backup.clone()]);
+    assert_eq!(thread_count(backup), 25);
+    assert_eq!(thread_count(&fixture.database()), 25);
+    assert_eq!(ledger::read(backup).unwrap().last().unwrap().0, 133);
+}
+
 fn migrate_backup(fixture: &Fixture) -> PathBuf {
     let PreflightOutcome::Migrate { backup, .. } = fixture.migrating_preflight() else {
         panic!("expected a migration");
@@ -394,6 +417,28 @@ fn a_repeated_attempt_on_an_unchanged_home_reuses_the_copy_which_also_serves_the
 }
 
 #[test]
+fn a_modified_backup_with_the_right_ledger_is_replaced_on_retry() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+    tick();
+    let first = migrate_backup(&fixture);
+    Connection::open(&first)
+        .unwrap()
+        .execute("DELETE FROM projection_threads", [])
+        .unwrap();
+    assert_eq!(thread_count(&first), 0);
+    let second = migrate_backup(&fixture);
+    assert_ne!(first, second);
+    assert_eq!(thread_count(&second), 25);
+    assert_eq!(thread_count(&fixture.database()), 25);
+    assert_eq!(fixture.backups().len(), 2);
+    assert_eq!(
+        backup::recovery_copy(&fixture.userdata(), PINNED_MIGRATION),
+        Some(second)
+    );
+}
+
+#[test]
 fn a_home_changed_since_the_copy_gets_a_fresh_one() {
     let fixture = Fixture::new();
     fixture.write_database(&ledger_up_to(MIGRATES_FROM));
@@ -413,6 +458,34 @@ fn a_home_changed_since_the_copy_gets_a_fresh_one() {
     assert_ne!(first, second);
     assert_eq!(fixture.backups().len(), 2);
     assert_eq!(thread_count(&second), thread_count(&fixture.database()));
+    assert_eq!(
+        backup::recovery_copy(&fixture.userdata(), PINNED_MIGRATION),
+        Some(second)
+    );
+}
+
+#[test]
+fn recovery_orders_same_second_retries_by_numeric_counter() {
+    let fixture = Fixture::new();
+    fixture.write_database(&ledger_up_to(MIGRATES_FROM));
+    let backups = fixture.userdata().join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    let stem =
+        format!("statev2-before-migration-{MIGRATES_FROM}-to-{PINNED_MIGRATION}-20260101-120000");
+    let earlier = backups.join(format!("{stem}-9.sqlite"));
+    let later = backups.join(format!("{stem}-10.sqlite"));
+    for path in [&earlier, &later] {
+        std::fs::copy(fixture.database(), path).unwrap();
+    }
+    assert_eq!(
+        backup::recovery_copy(&fixture.userdata(), PINNED_MIGRATION),
+        Some(later.clone())
+    );
+    std::fs::write(later.with_extension("sqlite-wal"), b"stale").unwrap();
+    assert_eq!(
+        backup::recovery_copy(&fixture.userdata(), PINNED_MIGRATION),
+        Some(earlier)
+    );
 }
 
 #[test]
@@ -432,7 +505,7 @@ fn a_copy_of_another_level_is_not_reused() {
     assert_eq!(fixture.backups().len(), 2);
     // The copy of the home from before the upgrade, not the part-way one.
     assert_eq!(
-        backup::oldest_before_migration(&fixture.userdata(), PINNED_MIGRATION),
+        backup::recovery_copy(&fixture.userdata(), PINNED_MIGRATION),
         Some(first)
     );
 }
@@ -469,7 +542,7 @@ fn a_ledger_that_is_not_the_start_of_the_pinned_one_is_not_migrated() {
 
         assert!(matches!(
             fixture.migrating_preflight(),
-            PreflightOutcome::MigrationMismatch { found, .. } if found == head
+            PreflightOutcome::MigrationMismatch { found, electron_release: None, .. } if found == head
         ));
         assert!(fixture.backups().is_empty());
     }
@@ -486,7 +559,9 @@ fn a_home_is_not_migrated_when_the_pinned_ferrum_never_migrates() {
         .run();
 
     assert!(
-        matches!(outcome, PreflightOutcome::MigrationMismatch { found, .. } if found == MIGRATES_FROM),
+        matches!(outcome, PreflightOutcome::MigrationMismatch {
+            found, electron_release: Some("v0.1.0"), ..
+        } if found == MIGRATES_FROM),
         "{outcome:?}"
     );
     assert!(fixture.backups().is_empty());
@@ -530,6 +605,64 @@ fn an_empty_home_is_ready_without_a_backup() {
         PreflightOutcome::Ready { backup: None }
     );
     assert!(fixture.backups().is_empty());
+}
+
+#[test]
+fn a_missing_default_database_with_move_or_live_evidence_is_not_a_fresh_home() {
+    for name in [
+        "statev2.sqlite.moved-20261213T000000Z",
+        "ferrum-private.sqlite.moved-20261213T000000Z",
+        "ferrum-private.sqlite",
+        "statev2.sqlite-wal",
+        "statev2.sqlite-shm",
+        "statev2.sqlite-journal",
+        "ferrum-private.sqlite-wal",
+        "ferrum-private.sqlite-shm",
+        "ferrum-private.sqlite-journal",
+        "backups/live/statev2.sqlite",
+        "backups/live/ferrum-private.sqlite",
+        "backups/live/live.json",
+    ] {
+        let fixture = Fixture::new();
+        let prior = fixture.userdata().join(name);
+        std::fs::create_dir_all(prior.parent().unwrap()).unwrap();
+        std::fs::write(&prior, b"preserve").unwrap();
+        let PreflightOutcome::BackupFailed { error } = fixture.preflight() else {
+            panic!("expected missing database to block startup with {name}");
+        };
+        assert!(error.contains("previous database folder"));
+        assert!(error.contains("statev2.sqlite"));
+        assert!(!fixture.database().exists());
+        assert_eq!(std::fs::read(&prior).unwrap(), b"preserve");
+    }
+}
+
+#[test]
+fn only_a_previously_launched_home_needs_its_external_database_back() {
+    let fixture = Fixture::new();
+    let userdata = fixture.userdata();
+    std::fs::create_dir_all(userdata.join("backups/live")).unwrap();
+    std::fs::write(userdata.join("environment-id"), "preset").unwrap();
+    std::fs::write(userdata.join("server-owner.sqlite"), b"").unwrap();
+    assert_eq!(
+        fixture.preflight(),
+        PreflightOutcome::Ready { backup: None }
+    );
+
+    // A sidecar started with an external database on its first run has no
+    // moved files and may never have completed a live backup.
+    SidecarRecord::new(1234).write(&userdata).unwrap();
+    assert!(matches!(
+        fixture.preflight(),
+        PreflightOutcome::BackupFailed { .. }
+    ));
+    assert!(!fixture.database().exists());
+
+    fixture.write_database(&ledger_up_to(PINNED_MIGRATION));
+    assert!(matches!(
+        fixture.preflight(),
+        PreflightOutcome::Ready { backup: Some(_) }
+    ));
 }
 
 #[test]

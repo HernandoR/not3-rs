@@ -1,3 +1,5 @@
+import { movePendingKeys } from "./pendingKeys";
+import { composerTargetKey } from "../../composerDraftStore";
 import { resolveQueuedEditExit } from "@t3tools/client-runtime/queued-run-edit";
 import type {
   ChatAttachment,
@@ -137,6 +139,10 @@ export function recoverQueuedMessageEdit(input: {
       composerDraftHasUserContent(recoveredDraft) &&
       !composerDraftHasUserContent(store.getComposerDraft(input.threadTarget)),
   });
+  const movedKeys = movePendingKeys(
+    composerTargetKey(input.editTarget),
+    composerTargetKey(input.threadTarget),
+  );
   if (recovery === "kept") {
     if (draft && strippedPrompt !== undefined && strippedPrompt !== draft.prompt) {
       store.setPrompt(input.editTarget, strippedPrompt);
@@ -152,7 +158,7 @@ export function recoverQueuedMessageEdit(input: {
   } else {
     discardQueuedEditDraft(input.editTarget);
   }
-  return recovery;
+  return movedKeys && recovery === "clean" ? "kept" : recovery;
 }
 
 export async function prepareQueuedEditAttachments(input: {

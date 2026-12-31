@@ -197,6 +197,7 @@ describe("agentSetupSteps", () => {
     canAuthenticate = true,
   ) => {
     const result = agentSetupSteps({
+      driver: "claudeAgent",
       phase,
       auth: live,
       marks: { ...NO_SETUP_MARKS, ...marks },
@@ -204,6 +205,27 @@ describe("agentSetupSteps", () => {
     });
     return { kinds: result.steps.map((step) => step.kind), current: result.current };
   };
+
+  it("follows the server callback kind and preserves older Claude flows", () => {
+    const callbackStep = (driver: string, callbackKind?: "url" | "code") => {
+      const live = browser(true);
+      if (live.interaction?.type !== "browser") throw new Error("Browser fixture required");
+      return agentSetupSteps({
+        driver,
+        phase: "signIn",
+        auth: {
+          ...live,
+          interaction: { ...live.interaction, ...(callbackKind ? { callbackKind } : {}) },
+        },
+        marks: NO_SETUP_MARKS,
+        canAuthenticate: true,
+      }).steps[2]?.kind;
+    };
+    expect(callbackStep("claudeAgent")).toBe("pasteCode");
+    expect(callbackStep("claudeAgent", "url")).toBe("pasteUrl");
+    expect(callbackStep("codex", "code")).toBe("pasteCode");
+    expect(callbackStep("codex")).toBe("pasteUrl");
+  });
 
   it("pastes a code after opening the page when the page gives one", () => {
     // Claude from another machine.
@@ -222,8 +244,13 @@ describe("agentSetupSteps", () => {
       current: 2,
     });
     expect(
-      agentSetupSteps({ phase: "signIn", auth: form, marks: NO_SETUP_MARKS, canAuthenticate: true })
-        .steps[2],
+      agentSetupSteps({
+        driver: "antigravity",
+        phase: "signIn",
+        auth: form,
+        marks: NO_SETUP_MARKS,
+        canAuthenticate: true,
+      }).steps[2],
     ).toEqual({
       kind: "pasteCode",
       host: "accounts.google.com",

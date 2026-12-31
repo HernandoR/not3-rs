@@ -1,3 +1,4 @@
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import * as Base64 from "effect/encoding/Base64";
@@ -26,6 +27,9 @@ export async function localFileUrl(
   name: string,
 ): Promise<{ readonly url: string; readonly revoke: () => void }> {
   if (isSvgAttachment({ name, mimeType: file.type })) {
+    // A large SVG must never be copied into renderer memory to build an inline data URL.
+    if (file.size > PROVIDER_SEND_TURN_MAX_FILE_BYTES)
+      throw new RangeError("SVG preview too large");
     const bytes = new Uint8Array(await file.arrayBuffer());
     return { url: `data:image/svg+xml;base64,${Base64.encode(bytes)}`, revoke: () => undefined };
   }

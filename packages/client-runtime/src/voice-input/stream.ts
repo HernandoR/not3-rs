@@ -137,7 +137,7 @@ export function openSpeechStream(input: {
       if (closed || finishing) return;
       const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
       if (queuedBytes + inFlightBytes + bytes.byteLength > SPEECH_STREAM_MAX_QUEUED_BYTES) {
-        fail(translatableError(msg("Voice recordings are limited to five minutes.")));
+        fail(translatableError(msg("Could not send microphone audio.")));
         return;
       }
       let offset = 0;

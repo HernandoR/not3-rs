@@ -61,4 +61,16 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   );
   microphone.port.onmessage?.({ data: "stop" });
   expect(microphone.port.postMessage).toHaveBeenLastCalledWith("stopped");
+
+  // A five-minute recording used to truncate inside the worklet itself.
+  const longRecording = new Processor();
+  longRecording.port.onmessage?.({ data: "start" });
+  const second = new Float32Array(48_000);
+  for (let seconds = 0; seconds < 301; seconds++) longRecording.process([[second]]);
+  longRecording.port.onmessage?.({ data: "stop" });
+  const chunks = longRecording.port.postMessage.mock.calls
+    .map(([data]) => data)
+    .filter((data) => data instanceof Float32Array);
+  expect(chunks.reduce((size, chunk) => size + chunk.length, 0)).toBeGreaterThan(300 * 16_000);
+  expect(longRecording.port.postMessage).toHaveBeenLastCalledWith("stopped");
 });

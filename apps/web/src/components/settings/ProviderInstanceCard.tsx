@@ -1020,7 +1020,16 @@ export function ProviderInstanceCard({
         : (rest as ProviderInstanceConfig),
     );
   };
-  const environmentFields = driverOption?.environmentFields ?? [];
+  const environmentFields = (driverOption?.environmentFields ?? []).map((field) =>
+    field.name === "COPILOT_GITHUB_TOKEN"
+      ? {
+          ...field,
+          label: gt`GitHub token`,
+          description: gt`Optional. A token takes precedence over device sign-in for this provider.`,
+          placeholder: gt`Paste token`,
+        }
+      : field,
+  );
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
   const genericEnvironment = providerEnvironmentWithoutNames(
     instance.environment,

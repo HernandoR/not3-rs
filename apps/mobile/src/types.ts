@@ -13,6 +13,7 @@ export interface MobileClient {
 }
 export type PairProps = {
   onPair: (host: string, code: string) => void;
+  onFeedback: () => void;
   busy: boolean;
   error: string | null;
 };
@@ -26,6 +27,7 @@ export type WorkspaceProps = {
   error: string | null;
   onSelect: (id: string | null) => void;
   onRefresh: () => void;
+  onFeedback: () => void;
   onDisconnect: () => void;
   drafts: Map<string, string>;
   onDraft: (id: string, text: string) => void;

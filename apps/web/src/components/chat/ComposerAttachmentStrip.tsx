@@ -6,6 +6,8 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
+import { fileFitsUploadLimit } from "./composerAttachmentFiles";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
@@ -380,8 +382,7 @@ export function ComposerAttachmentMediaRow({
       {videos.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
-          maxFileAttachmentBytes !== null &&
-          file.sizeBytes <= maxFileAttachmentBytes;
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         return (
           <div
@@ -455,6 +456,31 @@ export function ComposerAttachmentMediaRow({
 }
 
 /** Non-media file attachments, listed under the media row. */
+function DraftRecording({ file }: { file: File }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the local preview URL belongs to this audio element only
+  useLayoutEffect(() => {
+    const element = audio.current;
+    if (!element) return;
+    const url = URL.createObjectURL(file);
+    element.src = url;
+    return () => {
+      element.pause();
+      element.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+  return (
+    <audio
+      ref={audio}
+      controls
+      preload="metadata"
+      aria-label={file.name}
+      className="h-8 min-w-0 max-w-72 flex-1"
+    />
+  );
+}
+
 export function ComposerAttachmentFileList({
   files,
   resolvedTheme,
@@ -487,8 +513,7 @@ export function ComposerAttachmentFileList({
       {files.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
-          maxFileAttachmentBytes !== null &&
-          file.sizeBytes <= maxFileAttachmentBytes;
+          fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId);
         const upload = fileCanUpload ? uploadsByImageId[file.id] : undefined;
         const needsReattach = composerFileNeedsReattach(file);
         const canReattachFile = fileStagingLimit !== null && file.sizeBytes <= fileStagingLimit;
@@ -497,15 +522,21 @@ export function ComposerAttachmentFileList({
             key={file.id}
             className="flex min-w-0 items-center gap-2 py-1 text-sm text-foreground"
           >
-            <PierreEntryIcon pathValue={file.name} kind="file" theme={resolvedTheme} />
-            <button
-              type="button"
-              disabled={needsReattach}
-              className="min-w-0 flex-1 truncate text-left hover:underline focus-visible:outline-2"
-              onClick={() => onPreviewFile(file.id)}
-            >
-              {file.name}
-            </button>
+            {file.file && voiceMessageDuration(file) !== null ? (
+              <DraftRecording file={file.file} />
+            ) : (
+              <>
+                <PierreEntryIcon pathValue={file.name} kind="file" theme={resolvedTheme} />
+                <button
+                  type="button"
+                  disabled={needsReattach}
+                  className="min-w-0 flex-1 truncate text-left hover:underline focus-visible:outline-2"
+                  onClick={() => onPreviewFile(file.id)}
+                >
+                  {file.name}
+                </button>
+              </>
+            )}
             <span className="shrink-0 text-xs text-secondary-label">
               {needsReattach ? (
                 canReattachFile ? (

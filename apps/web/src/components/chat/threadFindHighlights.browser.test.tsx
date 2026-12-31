@@ -23,6 +23,13 @@ describe("collectThreadFindRanges", () => {
     ]);
   });
 
+  it("highlights each match using its original spelling and spacing", () => {
+    const container = row("<code>cafe\u0301   bar, café bar</code>");
+    expect(
+      collectThreadFindRanges(container, "café bar").map((match) => match.range.toString()),
+    ).toEqual(["cafe\u0301   bar", "café bar"]);
+  });
+
   it("highlights the matched text after a CRLF line break in a text node", () => {
     const container = row('<span class="whitespace-pre-wrap"></span>');
     // React sets text directly, so the CRLF reaches the DOM as two code units.

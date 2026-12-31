@@ -37,6 +37,21 @@ afterEach(() => {
 });
 
 describe("clientPersistenceStorage", () => {
+  it("reloads detached window preferences when the primary window saves them", async () => {
+    const stop = vi.fn();
+    const subscribe = vi.fn(() => stop);
+    vi.stubGlobal("window", {
+      desktopBridge: {
+        getThreadWindow: () => ({ threadId: "thread" }),
+        onClientSettingsChange: subscribe,
+      },
+    });
+    const { subscribeBrowserClientSettingsWrites } = await import("./clientPersistenceStorage");
+    const onChange = vi.fn();
+    expect(subscribeBrowserClientSettingsWrites(onChange)).toBe(stop);
+    expect(subscribe).toHaveBeenCalledWith(onChange);
+  });
+
   it.each(['{"wordWrap":"invalid"}'])(
     "does not treat invalid saved settings as absent: %s",
     async (value) => {

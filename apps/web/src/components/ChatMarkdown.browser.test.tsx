@@ -5,7 +5,7 @@ import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, render, tabToNextControl } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -545,7 +545,7 @@ describe("ChatMarkdown details", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "First" }));
     await expect.element(screen.getByText("Hidden one")).toBeVisible();
-    await userEvent.tab();
+    await tabToNextControl();
     const second = screen.getByRole("button", { name: "Second" });
     await expect.element(second).toHaveFocus();
     await userEvent.keyboard("{Enter}");
@@ -650,7 +650,9 @@ describe("ChatMarkdown workspace file opens", () => {
       cwd: "/repo-a",
       threadRef: scratchThread,
     });
-    await act(async () => screen.container.querySelector("a")!.click());
+    const link = screen.container.querySelector("a")!;
+    await userEvent.click(link);
+    await expect.element(link).toHaveFocus();
 
     await vi.waitFor(() =>
       expect(openFile).toHaveBeenCalledExactlyOnceWith(

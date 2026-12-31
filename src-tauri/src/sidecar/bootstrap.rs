@@ -24,6 +24,11 @@ pub(super) fn new_token() -> String {
 /// Variables that would point Ferrum at another relay, auth tenant, port, home or mode than
 /// the ones the shell passes.
 fn is_scrubbed(name: &str) -> bool {
+    // Windows resolves environment variables case-insensitively.
+    #[cfg(windows)]
+    let uppercase = name.to_ascii_uppercase();
+    #[cfg(windows)]
+    let name = uppercase.as_str();
     const NAMES: &[&str] = &[
         "T3CODE_RELAY_URL",
         "T3CODE_PORT",
@@ -32,12 +37,13 @@ fn is_scrubbed(name: &str) -> bool {
         "T3CODE_NO_BROWSER",
         "T3CODE_HOME",
         "T3CODE_DATA_DIR",
+        "T3CODE_MIGRATE_DATABASE",
         "T3CODE_BOOTSTRAP_FD",
         "T3CODE_STATIC_DIR",
         "T3CODE_TAILSCALE_SERVE",
         "T3CODE_TAILSCALE_SERVE_PORT",
     ];
-    const PREFIXES: &[&str] = &["T3CODE_CLERK_", "T3CODE_DESKTOP_"];
+    const PREFIXES: &[&str] = &["T3CODE_CLERK_", "T3CODE_DESKTOP_", "T3CODE_DATABASE_"];
     NAMES.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 
@@ -60,9 +66,41 @@ pub(super) fn environment(
     environment.extend(
         login_shell
             .iter()
+            .filter(|(name, _)| !is_scrubbed(name))
             .map(|(name, value)| (name.into(), value.into())),
     );
+    // Ferrum opens terminal URLs according to this shell's preferences. The
+    // Electron shell can have different settings in the very same home.
+    environment.push(("T3CODE_DESKTOP_SHELL".into(), "tauri".into()));
     environment
+}
+
+#[test]
+fn only_the_preflight_can_choose_the_database_and_migration() {
+    let names = [
+        "T3CODE_MIGRATE_DATABASE",
+        "T3CODE_DATA_DIR",
+        "T3CODE_DATABASE_DIR",
+        "T3CODE_DATABASE_BACKUP",
+        "T3CODE_DATABASE_LIVE_BACKUP_DIR",
+        "T3CODE_DATABASE_LIVE_BACKUP_INTERVAL",
+        #[cfg(windows)]
+        "t3code_database_dir",
+    ];
+    let inherited = names.map(|name| (OsString::from(name), OsString::from("bad")));
+    let login = names.map(|name| (name.to_owned(), "bad".to_owned()));
+    let expected = vec![("T3CODE_DESKTOP_SHELL".into(), "tauri".into())];
+    assert_eq!(environment(&inherited, &[]), expected);
+    assert_eq!(environment(&[], &login), expected);
+}
+
+#[test]
+fn terminal_links_identify_this_shell_even_with_an_inherited_desktop_marker() {
+    let inherited = [("T3CODE_DESKTOP_SHELL".into(), "other".into())];
+    assert_eq!(
+        environment(&inherited, &[]),
+        [("T3CODE_DESKTOP_SHELL".into(), "tauri".into())]
+    );
 }
 
 /// The variables Ferrum itself takes from a login shell when the launcher did not.

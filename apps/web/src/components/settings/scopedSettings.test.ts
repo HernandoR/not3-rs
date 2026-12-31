@@ -103,6 +103,19 @@ const checkout = resolveSettingsScope(
 );
 
 describe("scoped settings targets", () => {
+  it("keeps broadcast masking on this device even with a remote settings scope", () => {
+    for (const scope of [all, named, project, checkout]) {
+      expect(
+        planScopedSettingsPatch(scope, environments, { broadcastMode: true }, { deviceOnly: true }),
+      ).toMatchObject({
+        clientPatch: { broadcastMode: true },
+        hasClientWrite: true,
+        serverWrites: [],
+        unavailableReason: null,
+      });
+    }
+  });
+
   it("uses the named environment even when a different primary is available", () => {
     const selected = selectScopedSettingsEnvironments(named, environments, laptop.environmentId);
     expect(selected.environments).toEqual([server]);

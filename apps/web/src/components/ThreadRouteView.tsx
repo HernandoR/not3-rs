@@ -8,6 +8,7 @@ import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-rou
 import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { showThreadWindow, useThreadDetached } from "../threadWindows";
 import ChatView from "./ChatView";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
@@ -94,6 +95,7 @@ export function ThreadRouteView({
   );
   const serverThreadRef = target.kind === "server" ? target.threadRef : null;
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
+  const detached = useThreadDetached(serverThreadRef);
   const shellStatus = useEnvironmentShellStatus(serverThreadRef?.environmentId ?? null);
   const environmentUnreachable = useAtomValue(
     environmentUnreachableAtom(serverThreadRef?.environmentId ?? null),
@@ -239,6 +241,28 @@ export function ThreadRouteView({
     } else {
       redirect = <Navigate to="/" replace />;
     }
+  } else if (detached) {
+    view = (
+      <Empty className="flex-1">
+        <EmptyHeader>
+          <EmptyTitle>
+            <T>This thread is in its own window</T>
+          </EmptyTitle>
+        </EmptyHeader>
+        <EmptyContent className="flex-row justify-center">
+          <Button size="sm" onClick={() => void showThreadWindow(target.threadRef, false)}>
+            <T>Bring back here</T>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void showThreadWindow(target.threadRef, true)}
+          >
+            <T>Show window</T>
+          </Button>
+        </EmptyContent>
+      </Empty>
+    );
   } else if (renderState === "unreachable") {
     view = <UnreachableEnvironmentState />;
   } else if (hiddenByTagFilter) {

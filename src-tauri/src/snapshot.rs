@@ -8,7 +8,7 @@ use crate::window_controls::WindowControls;
 use serde::Serialize;
 use specta::Type;
 use std::sync::Mutex;
-use tauri::{AppHandle, Emitter, EventTarget};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 
 /// The event that carries the whole new [`BridgeSnapshot`] to the main webview.
 pub const SNAPSHOT_EVENT: &str = "snapshot-updated";
@@ -74,6 +74,7 @@ pub struct BridgeSnapshot {
     pub language: Option<String>,
     /// Set once the OS credential store fails; saved credentials then last only this session.
     pub credential_store_unavailable: bool,
+    pub thread_windows: Vec<crate::commands::thread_window::ThreadLocation>,
 }
 
 pub fn client_platform() -> &'static str {
@@ -94,6 +95,7 @@ impl BridgeSnapshot {
             system_locale: sys_locale::get_locale(),
             preferred_system_languages,
             primary_paste_enabled: true,
+            thread_windows: Vec::new(),
             window_fullscreen: false,
             window_controls: None,
             window_zoom_factor: 1.0,
@@ -199,8 +201,15 @@ impl SnapshotState {
     }
 }
 
-/// Sends a changed snapshot to the main webview.
+/// Send only to registered application webviews. The snapshot contains bootstrap credentials.
 pub fn publish(app: &AppHandle, updated: BridgeSnapshot) {
+    if let Some(windows) = app.try_state::<crate::commands::thread_window::ThreadWindows>() {
+        for label in windows.labels() {
+            if let Err(error) = app.emit_to(EventTarget::webview(label), SNAPSHOT_EVENT, &updated) {
+                log::warn!("Could not refresh a thread window: {error}");
+            }
+        }
+    }
     if let Err(error) = app.emit_to(EventTarget::webview(MAIN_WEBVIEW), SNAPSHOT_EVENT, updated) {
         log::warn!("Could not send the bridge snapshot to the main webview: {error}");
     }

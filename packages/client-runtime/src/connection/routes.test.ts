@@ -10,10 +10,12 @@ import {
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
-import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget, SshConnectionTarget } from "./model.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
+  isDirectUploadConnection,
+  indirectUploadRoute,
   connectionRouteLabelText,
   credentialConnectionId,
   insertRoute,
@@ -83,6 +85,39 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
     expect(routeKeepsItsHost(RELAY)).toBe(false);
+  });
+
+  it("takes large uploads on direct loopback, LAN and Tailscale routes", () => {
+    const connection = (route: ConnectionRoute, httpBaseUrl: string) => ({
+      target: route.target,
+      httpBaseUrl,
+    });
+    const direct = (httpBaseUrl: string) => isDirectUploadConnection(connection(LAN, httpBaseUrl));
+    expect(direct("http://127.0.0.1:3773/")).toBe(true);
+    expect(direct("https://desk.tail1234.ts.net/")).toBe(true);
+    expect(direct("http://100.101.102.103:3773/")).toBe(true);
+    expect(direct("http://192.168.1.10:3773/")).toBe(true);
+    expect(direct("http://desk:3773/")).toBe(true);
+    expect(direct("https://desk.example.com/")).toBe(false);
+    expect(isDirectUploadConnection(connection(LAN, "https://desk.example.com/"), true)).toBe(true);
+    // A relay's address says nothing about the path the bytes take.
+    expect(isDirectUploadConnection(connection(RELAY, "http://127.0.0.1:3773/"), true)).toBe(false);
+    expect(direct("http://desk.LAN.:3773/")).toBe(true);
+    expect(direct("http://[fd12::42]:3773/")).toBe(true);
+    expect(direct("invalid")).toBe(false);
+    expect(isDirectUploadConnection(null)).toBe(false);
+    const ssh = {
+      target: new SshConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        connectionId: "ssh",
+      }),
+      httpBaseUrl: "http://127.0.0.1:3773/",
+    };
+    expect(indirectUploadRoute(ssh, true)).toBe("other");
+    expect(indirectUploadRoute(connection(RELAY, ssh.httpBaseUrl), true)).toBe("t3-connect");
+    expect(indirectUploadRoute(connection(LAN, ssh.httpBaseUrl))).toBeNull();
+    expect(indirectUploadRoute(null)).toBeNull();
   });
 
   it("translates the Tailscale HTTPS label", () => {

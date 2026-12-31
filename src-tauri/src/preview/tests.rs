@@ -925,7 +925,7 @@ fn on_pip_closed_and_close_tab_clean_up_pip_state() {
 }
 
 mod ipc_scope {
-    use super::super::only_main_webview;
+    use super::super::only_application_webviews;
     use tauri::ipc::{CallbackFn, InvokeBody, InvokeError, InvokeResponse};
     use tauri::test::{mock_builder, MockRuntime, INVOKE_KEY};
     use tauri::webview::{InvokeRequest, WebviewBuilder};
@@ -964,10 +964,48 @@ mod ipc_scope {
         }
     }
 
+    #[tauri::command]
+    fn get_bridge_snapshot() -> &'static str {
+        "snapshot"
+    }
+
+    #[test]
+    fn only_registered_thread_windows_receive_the_limited_commands() {
+        use crate::commands::thread_window::ThreadWindows;
+        use tauri::Manager;
+        let app = mock_builder()
+            .manage(ThreadWindows::default())
+            .invoke_handler(only_application_webviews(tauri::generate_handler![
+                ping,
+                get_bridge_snapshot
+            ]))
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let windows = app.state::<ThreadWindows>();
+        let label = windows.register_test_thread();
+        let thread = WebviewWindowBuilder::new(&app, &label, WebviewUrl::default())
+            .build()
+            .unwrap();
+        assert_eq!(invoke(thread.as_ref(), "get_bridge_snapshot"), Ok(()));
+        assert!(invoke(thread.as_ref(), "ping")
+            .unwrap_err()
+            .contains("not allowed"));
+        let fake = WebviewWindowBuilder::new(&app, "thread-window-77", WebviewUrl::default())
+            .build()
+            .unwrap();
+        assert!(invoke(fake.as_ref(), "get_bridge_snapshot")
+            .unwrap_err()
+            .contains("not allowed"));
+        windows.remove(&label);
+        assert!(invoke(thread.as_ref(), "get_bridge_snapshot")
+            .unwrap_err()
+            .contains("not allowed"));
+    }
+
     #[test]
     fn a_preview_webview_reaches_no_command() {
         let app = mock_builder()
-            .invoke_handler(only_main_webview(tauri::generate_handler![ping]))
+            .invoke_handler(only_application_webviews(tauri::generate_handler![ping]))
             .build(tauri::generate_context!(test = true))
             .unwrap();
         let main = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())

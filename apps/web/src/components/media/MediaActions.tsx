@@ -25,10 +25,12 @@ import { msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { downloadSignedAttachment } from "../../lib/attachmentBlob";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
+import { canCopyFiles, copyFileToClipboard } from "../files/useFileCopy";
 import { environmentSession, readPreparedConnection } from "../../state/session";
 import { m } from "../../i18n/messages";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -83,7 +85,7 @@ export function useMediaActions(source: MediaActionSource) {
     reportFailure: false,
     refresh: true,
   });
-  const actionUrl = async () => {
+  const actionUrl = async (download = false) => {
     assertCanReadMedia();
     if (!source.asset) {
       if (!source.src) {
@@ -94,7 +96,11 @@ export function useMediaActions(source: MediaActionSource) {
     const { environmentId, resource } = source.asset;
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("Reconnect to this environment and try again.")));
-    const result = await createAssetUrl({ environmentId, input: { resource } });
+    const requested =
+      download && resource._tag === "attachment"
+        ? { ...resource, disposition: "attachment" as const }
+        : resource;
+    const result = await createAssetUrl({ environmentId, input: { resource: requested } });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     assertCanReadMedia();
     const url = resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
@@ -102,6 +108,10 @@ export function useMediaActions(source: MediaActionSource) {
     return url;
   };
   const save = async () => {
+    if (source.asset?.resource._tag === "attachment") {
+      downloadSignedAttachment(await actionUrl(true), mediaFileName(source));
+      return;
+    }
     await downloadMedia(await actionUrl(), mediaFileName(source));
   };
   const copyImage = async () => {
@@ -124,7 +134,7 @@ export function useMediaActions(source: MediaActionSource) {
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   };
   const readAttachmentFile = async () => {
-    const blob = await readMediaBlob(await actionUrl());
+    const blob = await readMediaBlob(await actionUrl(), mediaFileName(source));
     const reportedType = blob.type.split(";", 1)[0]?.trim() ?? "";
     const sniffedType =
       source.kind === "image" && (!reportedType || GENERIC_MIME_TYPES.has(reportedType))
@@ -132,7 +142,18 @@ export function useMediaActions(source: MediaActionSource) {
         : null;
     return new File([blob], mediaFileName(source), { type: sniffedType ?? reportedType });
   };
-  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
+  const copyFile =
+    source.asset && canCopyFiles()
+      ? () => {
+          const asset = source.asset;
+          if (asset)
+            void copyFileToClipboard(asset.environmentId, async () => ({
+              name: mediaFileName(source),
+              url: await actionUrl(),
+            }));
+        }
+      : null;
+  return { save, copyImage, copyFile, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 export function MediaActions({
@@ -144,7 +165,7 @@ export function MediaActions({
   children: ReactElement;
   showTooltip?: boolean;
 }) {
-  const { save, copyImage, canReadMedia, assertCanReadMedia } = useMediaActions(source);
+  const { save, copyImage, copyFile, canReadMedia, assertCanReadMedia } = useMediaActions(source);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const menuOpen = useRef(false);
   const reference = source.reference;
@@ -171,6 +192,9 @@ export function MediaActions({
           items.push({ id: "copy-relative-path", label: m(msg("Copy relative path")) });
       } else if (reference?.kind === "url") {
         items.push({ id: "copy-url", label: m(msg("Copy URL")) });
+      }
+      if (copyFile) {
+        items.push({ id: "copy-file", label: m(msg("Copy file")), disabled: unavailable });
       }
       if (source.onOpenFile)
         items.push({
@@ -234,6 +258,8 @@ export function MediaActions({
                 failureMessage: msg("Failed to copy URL to the clipboard."),
               },
         );
+      } else if (action === "copy-file") {
+        copyFile?.();
       } else if (action === "open-file") {
         assertCanReadMedia();
         source.onOpenFile?.();

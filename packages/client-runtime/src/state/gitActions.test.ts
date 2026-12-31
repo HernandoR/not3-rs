@@ -1,6 +1,6 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind, type VcsStatusResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { resolveQuickAction } from "./gitActions.ts";
+import { buildMenuItems, resolveQuickAction } from "./gitActions.ts";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -19,6 +19,25 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
 }
 
 describe("git action copy", () => {
+  it("never chains a pull request onto a Bitbucket Data Center push", () => {
+    const pushed = status({
+      sourceControlProvider: {
+        kind: SourceControlProviderKind.make("bitbucket-data-center"),
+        name: "Bitbucket Data Center",
+        baseUrl: "https://bitbucket.example.test",
+      },
+      aheadOfDefaultCount: 1,
+    });
+    expect(buildMenuItems(pushed, false).map((item) => item.id)).toEqual(["commit", "push"]);
+    expect(resolveQuickAction(pushed, false).disabled).toBe(true);
+    expect(resolveQuickAction({ ...pushed, aheadCount: 1, hasUpstream: false }, false).action).toBe(
+      "push",
+    );
+    expect(resolveQuickAction({ ...pushed, hasWorkingTreeChanges: true }, false).action).toBe(
+      "commit_push",
+    );
+  });
+
   it("offers creating a PR after the feature branch has been fully pushed", () => {
     const pushed = status({ aheadCount: 0, behindCount: 0, aheadOfDefaultCount: 1 });
     expect(resolveQuickAction(pushed, false)).toMatchObject({

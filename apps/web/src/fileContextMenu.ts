@@ -14,6 +14,7 @@ import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
+import { useFileCopy } from "./components/files/useFileCopy";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
@@ -32,6 +33,7 @@ import { msg, useMessages } from "gt-react";
 import type { MessageResolver } from "./i18n/messages";
 
 export type FileContextMenuAction =
+  | "copy-file"
   | "reveal-in-folder"
   | "open"
   /** Submenu parent; never the activated id. */
@@ -111,6 +113,7 @@ function buildFileContextMenuItems(input: {
 }
 
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
+  const copyFile = useFileCopy(environmentId);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const resolve = useMessages();
@@ -146,6 +149,26 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const editorFailureTitle = (editor: EditorId) =>
     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
 
+  const canCopy = (target: FileContextMenuTarget) =>
+    target.isDirectory !== true &&
+    environmentId !== null &&
+    environmentId === target.environmentId &&
+    copyFile !== null;
+  const buildItems = (
+    target: FileContextMenuTarget,
+  ): readonly ContextMenuItem<FileContextMenuAction>[] => {
+    const hasAbsolutePath = resolveFileContextMenuAbsolutePath(target) !== null;
+    const items = buildFileContextMenuItems({
+      hasAbsolutePath,
+      capabilities,
+      editorIcons,
+      resolve,
+    });
+    return hasAbsolutePath && canCopy(target)
+      ? [...items, { id: "copy-file", label: resolve(msg("Copy file")) }]
+      : items;
+  };
+
   const activate = async (
     action: FileContextMenuAction,
     target: FileContextMenuTarget,
@@ -153,6 +176,10 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     if (absolutePath === null || environmentId === null) return;
 
+    if (action === "copy-file") {
+      if (canCopy(target)) copyFile?.(target.workspaceRoot ?? absolutePath, absolutePath);
+      return;
+    }
     const reveal = action === "reveal-in-folder";
     const editor =
       action === "open" || reveal
@@ -201,12 +228,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = buildItems(target);
     if (items.length === 0 || api === undefined) return;
     const clicked = await api.contextMenu.show(items, position, source);
     if (clicked === null) return;
@@ -214,13 +236,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,

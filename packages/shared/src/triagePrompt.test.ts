@@ -1,13 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { serializeComposerFileLink } from "./composerTrigger.ts";
-import { isTriagePrompt, replaceTriagePlaybookLink } from "./triagePrompt.ts";
+import { isTriagePrompt, manualTriagePrompt, replaceTriagePlaybookLink } from "./triagePrompt.ts";
 
 const appPrompt = (playbookPath: string) =>
   `Read ${serializeComposerFileLink(playbookPath)} and follow it. `;
 
 const MACHINE_A = "/Users/a/.t3/triage/1/triage-playbook.md";
 const MACHINE_B = "/home/b/.t3/triage/2/triage-playbook.md";
+
+it("keeps manual submission explicit across older remote playbooks", () => {
+  const draft = manualTriagePrompt(appPrompt(MACHINE_A));
+  expect(isTriagePrompt(draft)).toBe(true);
+  expect(draft).toContain("https://github.com/HernandoR/not3-rs/issues/new");
+  expect(draft).toContain("Omit raw logs, credentials, and private paths");
+  expect(draft).toContain("I will submit it manually");
+  expect(draft).toContain("Never post issues or comments");
+  expect(replaceTriagePlaybookLink(draft + "It is slow.", appPrompt(MACHINE_B))).toBe(
+    manualTriagePrompt(appPrompt(MACHINE_B)) + "It is slow.",
+  );
+});
 
 describe("replaceTriagePlaybookLink", () => {
   it("replaces only the playbook link and keeps the text the user typed", () => {

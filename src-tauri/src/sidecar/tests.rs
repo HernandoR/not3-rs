@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 const STUB_TEST: &str = "sidecar::tests::stub_sidecar_process";
 const STUB_MODE: &str = "NOT3_STUB_MODE";
 const STUB_DIR: &str = "NOT3_STUB_DIR";
+#[cfg(target_os = "linux")]
 const PARENT_TEST: &str = "sidecar::tests::sidecar_parent_process";
 const PARENT_DIR: &str = "NOT3_PARENT_DIR";
 
@@ -99,7 +100,11 @@ impl Harness {
     fn write_database(&self, head: u32) {
         let userdata = self.home().join("userdata");
         std::fs::create_dir_all(&userdata).unwrap();
-        let conn = rusqlite::Connection::open(userdata.join("statev2.sqlite")).unwrap();
+        Self::write_ledger(&userdata.join("statev2.sqlite"), head);
+    }
+
+    fn write_ledger(path: &Path, head: u32) {
+        let conn = rusqlite::Connection::open(path).unwrap();
         conn.execute_batch(
             "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL);",
         )
@@ -431,7 +436,17 @@ fn a_failed_migration_names_the_oldest_copy_not_the_one_this_attempt_used() {
         "statev2-before-migration-{MIGRATES_FROM}-to-{}-20200101-000000.sqlite",
         crate::home::PINNED_MIGRATION
     ));
-    std::fs::write(&original, b"the home before the upgrade").unwrap();
+    Harness::write_ledger(&original, MIGRATES_FROM);
+    // Even older filenames must not supersede a usable recovery point.
+    let invalid = backups.join(format!(
+        "statev2-before-migration-{MIGRATES_FROM}-to-{}-20191231-000000.sqlite",
+        crate::home::PINNED_MIGRATION
+    ));
+    Harness::write_ledger(&invalid, MIGRATES_FROM);
+    rusqlite::Connection::open(&invalid)
+        .unwrap()
+        .execute("UPDATE effect_sql_migrations SET name = 'unknown'", [])
+        .unwrap();
     let sidecar = harness.start_migrating("exit1");
     let failed = harness.wait_for(is_failed);
     sidecar.stop();
@@ -443,6 +458,72 @@ fn a_failed_migration_names_the_oldest_copy_not_the_one_this_attempt_used() {
         panic!("expected a migration failure: {failed:?}");
     };
     assert_eq!(backup, original);
+}
+
+/// Exercise the real bootstrap, backup and restart paths with two local binaries.
+/// See docs/developer/releases.md. Each launch uses the same private temporary home.
+#[test]
+#[ignore = "requires a 0.1.15 Ferrum binary and the new desktop binary"]
+fn automatically_upgrades_a_real_ferrum_home_once() {
+    let old = PathBuf::from(std::env::var_os("NOT3_TEST_OLD_FERRUM").expect("0.1.15 binary"));
+    let new = PathBuf::from(std::env::var_os("NOT3_TEST_NEW_FERRUM").expect("new binary"));
+    let harness = Harness::new();
+    let userdata = harness.home().join("userdata");
+    std::fs::create_dir_all(&userdata).unwrap();
+    let database = userdata.join("statev2.sqlite");
+    let launch = |binary: &Path| {
+        harness.states.lock().unwrap().clear();
+        let states = harness.states.clone();
+        let mut config = SidecarConfig::new(binary.to_owned(), harness.home());
+        config.preferred_port = free_port();
+        config.inherited_env = vec![
+            ("HOME".into(), harness.stub_dir().into_os_string()),
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("SHELL".into(), "/bin/sh".into()),
+        ];
+        let sidecar = Sidecar::start(config, move |state| {
+            states.lock().unwrap().push(state.clone());
+        });
+        let terminal = harness.wait_for(|s| {
+            is_ready(s)
+                || is_failed(s)
+                || matches!(
+                    s,
+                    SidecarState::Blocked { .. } | SidecarState::Crashed { .. }
+                )
+        });
+        sidecar.stop();
+        assert!(is_ready(&terminal), "{terminal:?}");
+        let states = harness.states.lock().unwrap();
+        states.iter().find_map(|s| match s {
+            SidecarState::Starting {
+                migration_from: Some(from),
+                backup,
+                ..
+            } => Some((*from, backup.clone().unwrap())),
+            _ => None,
+        })
+    };
+    assert_eq!(launch(&old), None);
+    crate::home::assert_migration(&database, 133);
+    let (from, backup) = launch(&new).expect("automatic migration");
+    assert_eq!(from, 133);
+    crate::home::assert_migration(&backup, 133);
+    crate::home::assert_migration(&database, crate::home::PINNED_MIGRATION);
+    assert_eq!(launch(&new), None);
+    crate::home::assert_migration(&backup, 133);
+    crate::home::assert_migration(&database, crate::home::PINNED_MIGRATION);
+    let copies = std::fs::read_dir(userdata.join("backups"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("statev2-before-migration-")
+        })
+        .count();
+    assert_eq!(copies, 1);
 }
 
 /// Helper mode: a parent that starts a sidecar and waits to be killed.

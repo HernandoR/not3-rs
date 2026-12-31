@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { render, tabToNextControl } from "../../../test/render";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { focusRequestedPermission, useComposerMenuProps } from "./composerEventScope";
@@ -37,7 +37,7 @@ function OverflowMenu() {
 it("reaches Permissions with arrow keys, previews, and picks with Enter", async () => {
   await using screen = await render(<OverflowMenu />, { router: false }); // no routes involved
   const trigger = screen.getByRole("button", { name: "More" });
-  await userEvent.tab();
+  await tabToNextControl();
   await expect.element(trigger).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}");
   const supervised = page.getByRole("menuitemradio", { name: "Supervised" });

@@ -1,12 +1,22 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
-import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
+  PullRequestContextMetadata,
+  type PullRequestReviewPosition,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import {
   type DiffExcerptLine,
   diffChangeMarker,
   formatDiffExcerpt,
 } from "@t3tools/shared/diffExcerpt";
+import {
+  FILE_COMMENT_SECTION_TITLE,
+  isFileReviewSectionId,
+  resolveReviewCommentSectionTitle,
+} from "@t3tools/shared/reviewCommentFormat";
 
+import { clampContextText } from "./lib/contextText";
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
 
 const ReviewCommentSelectionSchema = Schema.Struct({
@@ -56,6 +66,39 @@ export function formatReviewCommentFence(language: string, contents: string): st
   return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
 }
 
+export function inferReviewCommentFenceLanguage(filePath: string): string {
+  const normalizedPath = filePath.replaceAll("\\", "/");
+  const fileName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1).toLowerCase();
+  const extensionIndex = fileName.lastIndexOf(".");
+  let rawLanguage = "text";
+  if (extensionIndex > 0 && extensionIndex < fileName.length - 1) {
+    rawLanguage = fileName.slice(extensionIndex + 1);
+  } else if (fileName.startsWith(".") && fileName.length > 1) {
+    rawLanguage = fileName.slice(1);
+  }
+  if (/[\s`]/.test(rawLanguage)) {
+    return "text";
+  }
+  return rawLanguage.length <= 64 ? rawLanguage : "text";
+}
+
+// A virtualized read-only file can be many MB. Skip to the selection without
+// allocating every line, then keep at most a wire-sized excerpt in the draft.
+function fileLineExcerpt(contents: string, startLine: number, endLine: number): string {
+  const lineBreak = /\r\n?|\n/g;
+  for (let line = 1; line < startLine; line++) {
+    if (!lineBreak.test(contents)) return "";
+  }
+  const start = lineBreak.lastIndex;
+  const max = COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS;
+  // Two code units per CRLF plus one normalized character to detect truncation.
+  const excerpt = contents
+    .slice(start, start + 2 * (max + 1))
+    .split(lineBreak, endLine - startLine + 1)
+    .join("\n");
+  return clampContextText(excerpt, max);
+}
+
 export function buildFileReviewComment(input: {
   id: string;
   filePath: string;
@@ -66,35 +109,25 @@ export function buildFileReviewComment(input: {
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const trimmedText = input.text.trim();
+  const sectionId = `file:${input.filePath}`;
   return {
     id: input.id,
-    sectionId: `file:${input.filePath}`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
-    sectionTitle: "File comment",
+    sectionId,
+    sectionTitle: resolveReviewCommentSectionTitle({
+      sectionId,
+      sectionTitle: FILE_COMMENT_SECTION_TITLE,
+      text: trimmedText,
+    }),
     filePath: input.filePath,
     startIndex: startLine - 1,
     endIndex: endLine - 1,
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
-    text: input.text.trim(),
-    diff: selectedLines.join("\n"),
+    text: trimmedText,
+    diff: fileLineExcerpt(input.contents, startLine, endLine),
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
-}
-
-export function inferReviewCommentFenceLanguage(filePath: string): string {
-  const normalizedPath = filePath.replaceAll("\\", "/");
-  const fileName = normalizedPath.slice(normalizedPath.lastIndexOf("/") + 1).toLowerCase();
-  const extensionIndex = fileName.lastIndexOf(".");
-  if (extensionIndex > 0 && extensionIndex < fileName.length - 1) {
-    return fileName.slice(extensionIndex + 1);
-  }
-  if (fileName.startsWith(".") && fileName.length > 1) {
-    return fileName.slice(1);
-  }
-  return "text";
 }
 
 function stripTrailingNewline(value: string): string {
@@ -502,7 +535,7 @@ export function buildDiffReviewComment(input: {
 
 export function buildReviewCommentRenderablePatch(comment: ReviewCommentContext): string {
   // A Files panel comment quotes file lines, not hunks, even when the file is a `.diff`.
-  if ((comment.fenceLanguage ?? "diff") !== "diff" || comment.sectionId.startsWith("file:")) {
+  if ((comment.fenceLanguage ?? "diff") !== "diff" || isFileReviewSectionId(comment.sectionId)) {
     return "";
   }
   if (comment.diff.trim().length === 0) {

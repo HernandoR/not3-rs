@@ -12,6 +12,7 @@ import { mFallback, msg, type M } from "gt-i18n";
 import { sourceControlInstallHintText } from "./contractLabels.ts";
 
 export {
+  hostAccountsFor,
   isMonochromeSourceControlIcon,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
   type ChangeRequestLink,

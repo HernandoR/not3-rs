@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { render, tabToNextControl } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 
@@ -70,9 +70,11 @@ it.each([
     if (c.focus === "mouse") {
       // A press closes the tooltip; hovering again reopens it with mouse focus kept.
       await userEvent.click(trigger);
+      // macOS WebKit doesn't focus a clicked button. Keep the mouse-focused fixture identical.
+      trigger.element().focus();
       await userEvent.unhover(trigger);
     } else {
-      await userEvent.keyboard("{Tab}");
+      await tabToNextControl();
     }
     await userEvent.hover(trigger);
     await expect.element(trigger).toHaveFocus();

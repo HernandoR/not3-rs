@@ -16,6 +16,7 @@ use tauri::{AppHandle, Emitter, EventTarget, LogicalPosition, Manager, State, Wr
 
 pub const MENU_ACTION_EVENT: &str = "menu-action";
 const OPEN_SETTINGS: &str = "open-settings";
+const OPEN_FEEDBACK: &str = "open-feedback";
 const PASTE_AS_TEXT: &str = "paste-as-text";
 const RELOAD: &str = "reload";
 const FORCE_RELOAD: &str = "force-reload";
@@ -139,11 +140,15 @@ pub fn application_menu(app: &AppHandle) -> MenuResult<Menu<Wry>> {
         .minimize()
         .maximize()
         .build()?;
+    let help = SubmenuBuilder::new(app, "Help")
+        .item(&MenuItemBuilder::with_id(OPEN_FEEDBACK, "Feedback...").build(app)?)
+        .build()?;
 
     menu.item(&file.build()?)
         .item(&edit)
         .item(&view)
         .item(&window)
+        .item(&help)
         .build()
 }
 
@@ -196,7 +201,11 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     let window = main_window(app);
     match id {
         QUIT => app.exit(0),
-        OPEN_SETTINGS | PASTE_AS_TEXT => emit_menu_action(app, id),
+        #[cfg(desktop)]
+        crate::tray::OPEN => crate::commands::window::reveal_main_window(app),
+        #[cfg(desktop)]
+        crate::tray::QUIT => app.exit(0),
+        OPEN_SETTINGS | OPEN_FEEDBACK | PASTE_AS_TEXT => emit_menu_action(app, id),
         RELOAD | FORCE_RELOAD => {
             if let Some(webview) = main_webview(app) {
                 let _ = webview.reload();
@@ -397,6 +406,7 @@ fn add_context_items(
 #[specta::specta]
 pub async fn show_context_menu(
     app: AppHandle,
+    webview: tauri::Webview,
     menus: State<'_, ContextMenus>,
     snapshot: State<'_, SnapshotState>,
     items: Vec<ContextMenuItem>,
@@ -404,9 +414,7 @@ pub async fn show_context_menu(
     source: Option<ContextMenuSource>,
 ) -> Result<Option<String>, String> {
     let _ = source;
-    let Some(window) = main_window(&app) else {
-        return Ok(None);
-    };
+    let window = webview.window();
     let serial = menus.next_serial();
     let menu = Menu::new(&app).map_err(|error| error.to_string())?;
     let mut ids = Vec::new();

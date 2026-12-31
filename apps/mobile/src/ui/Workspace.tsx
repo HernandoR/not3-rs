@@ -16,6 +16,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import type { WorkspaceProps } from "../types";
 import { ConversationPane } from "./ConversationPane";
+import { FeedbackButton } from "./FeedbackSheet";
 import { Empty, IconButton, Notice, usePalette } from "./elements";
 import { filterThreads, sidebarWidth } from "./layout";
 
@@ -73,6 +74,7 @@ function Sidebar({
   selectedId,
   onSelect,
   onRefresh,
+  onFeedback,
   loading,
   busy,
   onDisconnect,
@@ -106,9 +108,12 @@ function Sidebar({
           disabled={busy}
         />
       </View>
-      <Text accessibilityRole="header" style={[s.heading, { color: p.ink }]}>
-        Threads
-      </Text>
+      <View style={s.headingRow}>
+        <Text accessibilityRole="header" style={[s.heading, { color: p.ink }]}>
+          Threads
+        </Text>
+        <FeedbackButton onPress={onFeedback} />
+      </View>
       <View style={[s.search, { backgroundColor: p.field }]}>
         <Ionicons name="search" color={p.secondary} size={18} />
         <TextInput
@@ -195,12 +200,18 @@ const s = StyleSheet.create({
     paddingTop: 4,
   },
   computer: { flex: 1, fontSize: 15, fontWeight: "500", marginStart: 8 },
+  headingRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginHorizontal: 20,
+    marginVertical: 8,
+  },
   heading: {
     fontWeight: "700",
     fontSize: 31,
     letterSpacing: -0.7,
-    marginHorizontal: 20,
-    marginVertical: 8,
   },
   search: {
     flexDirection: "row",

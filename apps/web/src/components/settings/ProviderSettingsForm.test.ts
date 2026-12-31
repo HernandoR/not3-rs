@@ -6,6 +6,7 @@ import {
   TrimmedString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import { providerClients } from "./providerDriverMeta";
 import {
@@ -16,6 +17,30 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
+  it("renders Bitbucket Data Center credentials as a secret with an optional reference", () => {
+    const host = sourceControlClients.get("bitbucket-data-center");
+    const form = { settingsSchema: host.settings!, secretScopeField: host.secretScopeField };
+    const fields = deriveProviderSettingsFields(form, {
+      serverUrl: "https://bitbucket.example.test",
+    });
+    expect(fields.map((field) => field.key)).toEqual(["serverUrl", "accessToken"]);
+    expect(fields[1]).toMatchObject({
+      control: "password",
+      secret: true,
+      acceptsSecretReference: true,
+    });
+    expect(fields[0]!.accepts?.("bitbucket.example.test:8443/stash")).toBe(true);
+    expect(fields[0]!.accepts?.("https://alice:pass@bitbucket.example.test")).toBe(false);
+    expect(
+      nextProviderConfigWithFieldValue({}, fields[0]!, "https://alice:pass@bitbucket.example.test"),
+    ).toBeUndefined();
+    for (const serverUrl of ["", "http://server.example.test", "https://bitbucket.org"]) {
+      expect(deriveProviderSettingsFields(form, { serverUrl }).map((field) => field.key)).toEqual([
+        "serverUrl",
+      ]);
+    }
+  });
+
   it("keeps every masked field as a stored secret and offers a reference only where typed so", () => {
     const settingsSchema = makeProviderSettingsSchema({
       token: TrimmedString.pipe(

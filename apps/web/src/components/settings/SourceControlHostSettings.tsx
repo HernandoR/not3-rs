@@ -29,14 +29,20 @@ export function SourceControlHostSettings({
     label: `save ${definition.label} settings`,
   });
   const [saving, setSaving] = useState(false);
-  const formDefinition = { settingsSchema: definition.settings };
+  const formDefinition = {
+    settingsSchema: definition.settings,
+    secretScopeField: definition.secretScopeField,
+  };
+  const scope = definition.secretScopeField && saved?.[definition.secretScopeField];
   const hasSaved = Object.values(saved ?? {}).some((value) => value !== "");
 
   const save = async (fields: Record<string, unknown>) => {
+    const patch = definition.settingsPatch?.(saved ?? {}, fields) ?? fields;
+    if (Object.keys(patch).length === 0) return;
     setSaving(true);
     const result = await updateSettings({
       environmentId,
-      input: { patch: { sourceControlHosts: { [definition.kind]: fields } } },
+      input: { patch: { sourceControlHosts: { [definition.kind]: patch } } },
     });
     setSaving(false);
     if (result._tag === "Success") onSaved();
@@ -46,6 +52,7 @@ export function SourceControlHostSettings({
     // Locked while saving, so an edit made mid-request is not overwritten by the saved value.
     <fieldset disabled={saving} className="contents">
       <ProviderSettingsForm
+        key={typeof scope === "string" ? scope : undefined}
         definition={formDefinition}
         value={saved ?? {}}
         idPrefix={`source-control-${definition.kind}-${environmentId}`}

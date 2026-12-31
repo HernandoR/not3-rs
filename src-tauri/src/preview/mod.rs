@@ -3,7 +3,7 @@
 //! headless Chromium.
 //!
 //! Preview pages are untrusted. No capability names a `preview-` label, app commands answer
-//! only the main webview (`only_main_webview`), the bridge's initialization script is never
+//! only registered application webviews, the bridge's initialization script is never
 //! attached, and navigation stays on http(s). The element-pick message on `not3-preview://`
 //! (`scheme`) is a page's one way back to the app.
 
@@ -1096,15 +1096,21 @@ impl<H: Host + 'static> Preview<H> {
 /// The object the preview page script defines; the shell calls it with `eval`.
 pub const PAGE_API: &str = "__not3Preview";
 
-/// App commands answer the main webview only. Tauri checks an app command against the
+/// Only application windows may call app commands. Tauri checks an app command against the
 /// capabilities only when the page is remote, and a preview page can sit on an origin it counts
 /// as local (the dev server's, or `http://<scheme>.localhost` on Windows). Plugin commands are
-/// checked against the capabilities, which name the main webview only.
-pub fn only_main_webview<R: tauri::Runtime>(
+/// checked separately. Thread windows have a small capability and command allowlist.
+pub fn only_application_webviews<R: tauri::Runtime>(
     handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
 ) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if invoke.message.webview_ref().label() != MAIN_WEBVIEW {
+        use tauri::Manager;
+        let view = invoke.message.webview_ref();
+        if view.label() != MAIN_WEBVIEW
+            && !view
+                .try_state::<crate::commands::thread_window::ThreadWindows>()
+                .is_some_and(|windows| windows.allows(view.label(), invoke.message.command()))
+        {
             let command = invoke.message.command().to_string();
             invoke.resolver.reject(format!(
                 "Command {command} is not allowed from this webview."

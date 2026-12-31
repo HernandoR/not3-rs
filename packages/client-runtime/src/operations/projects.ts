@@ -99,6 +99,7 @@ export function availableScratchWorkspaceRoot(
 export interface AddProjectRemoteSourceReadinessEntry {
   readonly ready: boolean;
   readonly hint: string | null;
+  readonly hidden?: boolean;
 }
 
 export type AddProjectRemoteSourceReadiness = (
@@ -213,8 +214,8 @@ export function sortAddProjectProviderSources(
   offered: OfferedSourceControlProviders | undefined,
 ): ReadonlyArray<SourceControlProviderKind> {
   return Arr.sort(
-    ADD_PROJECT_REMOTE_PROVIDER_SOURCES.filter((source) =>
-      isSourceControlProviderOffered(offered, source),
+    ADD_PROJECT_REMOTE_PROVIDER_SOURCES.filter(
+      (source) => isSourceControlProviderOffered(offered, source) && !readiness(source).hidden,
     ),
     Order.mapInput(
       Order.Struct({
@@ -244,11 +245,21 @@ export function buildAddProjectRemoteSourceReadiness(
   return (source) => {
     if (source === "url") return READY;
     const provider = providerByKind.get(source);
-    if (!provider) return { ready: false, hint: resolve(UNAVAILABLE_HINT) };
+    if (!provider) {
+      // Older servers can retain an enabled setting for a host they do not implement.
+      return {
+        ready: false,
+        hint: resolve(UNAVAILABLE_HINT),
+        ...(sourceControlClients.get(source).repositoryOnly ? { hidden: true } : {}),
+      };
+    }
     if (provider.status !== "available") {
       return { ready: false, hint: sourceControlInstallHintText(provider.installHint, resolve) };
     }
-    if (provider.auth.status === "unauthenticated") {
+    if (
+      provider.auth.status === "unauthenticated" ||
+      (provider.auth.status === "unknown" && sourceControlClients.get(source).repositoryOnly)
+    ) {
       return {
         ready: false,
         hint:

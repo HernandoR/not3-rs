@@ -417,6 +417,37 @@ describe("document output sanitization", () => {
     expect(html).not.toContain("https://");
   });
 });
+it("uses a fresh download URL for a large file without fetching its bytes", async () => {
+  const download = "https://example.test/api/assets/download/archive.bin";
+  refresh
+    .mockReset()
+    .mockResolvedValueOnce("https://example.test/api/assets/view/archive.bin")
+    .mockResolvedValue(download);
+  const request = vi.fn(async () => new Response("unexpected"));
+  using _fetch = stubGlobal("fetch", request);
+  const links: Array<{ href: string; name: string }> = [];
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    links.push({ href: this.href, name: this.download });
+  });
+  try {
+    await using _screen = await render(
+      <AttachmentFilePreview
+        name="archive.bin"
+        mimeType="application/octet-stream"
+        sizeBytes={2 * 1024 ** 3}
+        asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "archive" }}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Save file" }));
+    await vi.waitFor(() => expect(links).toEqual([{ href: download, name: "archive.bin" }]));
+    expect(request).not.toHaveBeenCalledWith(download);
+  } finally {
+    click.mockRestore();
+  }
+});
+
 it("keeps an attachment URL when the parent passes a fresh asset object for the same attachment", async () => {
   const url = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   refresh.mockReset().mockResolvedValue(url);

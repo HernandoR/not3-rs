@@ -140,7 +140,11 @@ export function useSnapShotShortcutRecorder({
         }
         aria-pressed={recording}
         data-keybinding-capture={recording ? "" : undefined}
-        onClick={() => void startRecording()}
+        onClick={(event) => {
+          // A click in macOS WebKit leaves the button unfocused, so it would miss Escape and the shortcut.
+          event.currentTarget.focus({ preventScroll: true });
+          void startRecording();
+        }}
         onKeyDown={recordShortcut}
         onKeyUp={(event) => heldModifierCodes.current.delete(event.code)}
         onBlur={stopRecording}

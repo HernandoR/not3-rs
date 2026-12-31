@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import {
   ProviderAuthState,
+  providerAuthCallbackKind,
   ChatGptReconnectProfile,
   ChatGptHandoffState,
 } from "./providerSetup.ts";
@@ -34,6 +35,30 @@ describe("provider auth state", () => {
       methods: [method],
     });
   });
+
+  it.each(["code", "url"] as const)(
+    "keeps an explicit %s callback for every provider",
+    (callbackKind) => {
+      const decoded = decodeState({
+        instanceId: "work",
+        phase: "waiting",
+        flowId: "flow",
+        authorizationUrl: null,
+        expiresAt: null,
+        message: null,
+        interaction: {
+          type: "browser",
+          id: "i",
+          url: "https://example.com/login",
+          requiresConsent: false,
+          acceptsCallback: true,
+          callbackKind,
+        },
+      });
+      expect(providerAuthCallbackKind("claudeAgent", decoded.interaction)).toBe(callbackKind);
+      expect(providerAuthCallbackKind("codex", decoded.interaction)).toBe(callbackKind);
+    },
+  );
 
   it("refuses sign-in URLs that are not web pages", () => {
     const state = {

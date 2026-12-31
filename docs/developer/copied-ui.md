@@ -9,7 +9,8 @@ upstream T3 Code (see "Upstream").
 - Repository: `HernandoR/not3code`
 - Commit: `a7d29e975eea70055ef1f30715e4f12065ffe3bc`
 - Only files tracked by git at that commit were copied.
-- Last upstream sync: T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b` (v0.1.15). See "Upstream".
+- The last full sync used T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b` (v0.1.15).
+  [0.1.18 compatibility](./t3-0.1.18.md) documents the subsequent hand-ported changes.
 
 ## What was copied
 
@@ -102,8 +103,9 @@ what "What was cut" lists. Notable for this repo:
 ## Upstream
 
 - This repo no longer merges upstream T3 Code. There is no sync branch or sync script.
-- The last sync is T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b` (v0.1.15). Its server
-  reports version `0.1.15`, the only one `SUPPORTED_SERVERS` accepts.
+- The last full sync is T3 Code `d6af543d8fe027daae8034d1edc6daa10ba3768b` (v0.1.15).
+  The [0.1.18 ports](./t3-0.1.18.md) keep the earlier remote server compatible.
+  `SUPPORTED_SERVERS` accepts 0.1.15 and 0.1.18 with orchestration protocol 2.
 - A wanted upstream feature is ported by hand as a new feature in this repo, with its own PR.
 - The `vendor/t3code` branch is frozen as a historical record. Do not merge it, rebase it or
   push to it.
