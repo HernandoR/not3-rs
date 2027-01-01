@@ -2,11 +2,15 @@ import { msg, type Msg, Var } from "gt-react";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,
+  managedCapabilityDenial,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 
+import { isElectron } from "../../env";
+import { isMacPlatform } from "../../lib/utils";
+import { firstManagedDenial } from "../../state/managedPolicy";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -34,6 +38,13 @@ export function LabsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt`Beta`}>
         <BoringSidebarRow />
+        <BroadcastModeRow />
+        <ThreadGroupsRow />
+        <ThreadGroupTintRow />
+        {isElectron && typeof window.desktopBridge?.showThreadWindow === "function" ? (
+          <ThreadPopoutWindowsRow />
+        ) : null}
+        {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
@@ -71,6 +82,117 @@ function BoringSidebarRow() {
         </div>
       ) : null}
     </SettingsRow>
+  );
+}
+
+function ThreadPopoutWindowsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("thread-popout-windows")}
+      devicePreference
+      description={gt`Open a thread in its own window, from its title or right-click menu.`}
+      control={
+        <Switch
+          checked={settings.threadPopoutWindowsEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ threadPopoutWindowsEnabled: Boolean(checked) })
+          }
+          aria-label={gt`Thread pop-out windows`}
+        />
+      }
+    />
+  );
+}
+
+function BroadcastModeRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("broadcast-mode")}
+      devicePreference
+      description={gt`Hide detected emails, IP addresses and API keys on screen. Some details may still be visible. Sent and copied text stays unchanged.`}
+      control={
+        <Switch
+          checked={settings.broadcastMode}
+          onCheckedChange={(broadcastMode) => updateSettings({ broadcastMode })}
+          aria-label={searchableSetting("broadcast-mode").title}
+        />
+      }
+    />
+  );
+}
+
+function KeepRunningInTrayRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("keep-running-in-tray")}
+      devicePreference
+      description={gt`Closing the window keeps agents and remote connections running. Open or quit the app from the tray icon. If no tray is available, closing the window quits the app.`}
+      control={
+        <Switch
+          checked={settings.keepRunningInTray}
+          onCheckedChange={(checked) => updateSettings({ keepRunningInTray: Boolean(checked) })}
+          aria-label={gt`Keep running in tray`}
+        />
+      }
+    />
+  );
+}
+
+function ThreadGroupsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("thread-groups")}
+      settingKeys={["threadGroupsEnabled"]}
+      description={gt`In the sidebar, choose Add to group… or Move to group… (under Organize if shown). Forks and agent-started threads join automatically. Subagents stay separate.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["threadGroupsEnabled"]}
+          checked={settings.threadGroupsEnabled}
+          onCheckedChange={(checked) => updateSettings({ threadGroupsEnabled: Boolean(checked) })}
+          aria-label={gt`Thread groups`}
+        />
+      }
+    />
+  );
+}
+
+function ThreadGroupTintRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("thread-group-tint")}
+      devicePreference
+      description={gt`Tint a thread group and its threads with the group's icon color.`}
+      control={
+        <Switch
+          checked={settings.sidebarThreadGroupTint}
+          onCheckedChange={(checked) =>
+            updateSettings({ sidebarThreadGroupTint: Boolean(checked) })
+          }
+          aria-label={gt`Group color background`}
+        />
+      }
+    />
   );
 }
 
@@ -234,6 +356,14 @@ function PromptSuggestionsRow() {
 }
 
 function McpGatewayRow() {
+  const { connectedEnvironments } = useSettingsScope();
+  const denial = firstManagedDenial(
+    connectedEnvironments.map(({ serverConfig }) => serverConfig?.managedPolicy),
+    (policy) => managedCapabilityDenial(policy, "mcpGateway"),
+  );
+  const supportsStartup = connectedEnvironments.some(
+    ({ serverConfig }) => serverConfig?.settings.eagerMcpServers !== undefined,
+  );
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
@@ -242,12 +372,23 @@ function McpGatewayRow() {
     <SettingsRow
       serverScoped
       {...searchableSetting("mcp-gateway-beta")}
+      managed={denial}
       settingKeys={["mcpGatewayEnabled"]}
-      description={gt`Agents reach HTTP MCP servers through ${{ brand: BRAND_NAME }}, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+      description={
+        <>
+          {gt`Agents reach HTTP MCP servers through ${{ brand: BRAND_NAME }}, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+          {supportsStartup ? (
+            <>
+              {" "}
+              <T>After discovery, supported agents start command servers on first use.</T>
+            </>
+          ) : null}
+        </>
+      }
       control={
         <ScopedSwitch
           settingKeys={["mcpGatewayEnabled"]}
-          checked={settings.mcpGatewayEnabled}
+          checked={denial === undefined && settings.mcpGatewayEnabled === true}
           onCheckedChange={(checked) => updateSettings({ mcpGatewayEnabled: Boolean(checked) })}
           aria-label={gt`MCP gateway`}
         />
@@ -257,10 +398,19 @@ function McpGatewayRow() {
 }
 
 function SimlockHostsRow() {
+  const { connectedEnvironments } = useSettingsScope();
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
+  // A scoped switch writes to every selected server. New servers retired this setting.
+  if (
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      ({ serverConfig }) => serverConfig?.settings.simlockDeviceHostsEnabled === undefined,
+    )
+  )
+    return null;
   return (
     <SettingsRow
       serverScoped
@@ -287,7 +437,7 @@ function SimlockHostsRow() {
       control={
         <ScopedSwitch
           settingKeys={["simlockDeviceHostsEnabled"]}
-          checked={settings.simlockDeviceHostsEnabled}
+          checked={settings.simlockDeviceHostsEnabled === true}
           onCheckedChange={(checked) =>
             updateSettings({ simlockDeviceHostsEnabled: Boolean(checked) })
           }

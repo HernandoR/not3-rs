@@ -27,9 +27,9 @@ export function orchestrationProtocolCompatibilityError(
     return null;
   }
   const supportedVersion = SUPPORTED_SERVERS.map((supported) => supported.serverVersion).join(", ");
-  const supportedProtocol = SUPPORTED_SERVERS.map(
-    (supported) => supported.orchestrationProtocolVersion,
-  ).join(", ");
+  const supportedProtocol = [
+    ...new Set(SUPPORTED_SERVERS.map((supported) => supported.orchestrationProtocolVersion)),
+  ].join(", ");
   const versions = msg`Server version ${{ serverVersion: descriptor.serverVersion }} (orchestration protocol ${{ serverProtocol: serverProtocolVersion }}) is not supported. This client supports version ${{ supportedVersion }} (orchestration protocol ${{ supportedProtocol }}).`;
   const versionFields = {
     serverVersion: descriptor.serverVersion,

@@ -49,11 +49,17 @@ pub(super) fn migratable_head(
     oldest: Option<u32>,
 ) -> Option<u32> {
     let oldest = oldest?;
+    prefix_head(recorded, pinned).filter(|head| *head >= oldest)
+}
+
+/// A known earlier release must match every recorded id and name, even if
+/// this build does not offer automatic migration from that release.
+pub(super) fn prefix_head(recorded: &[(u32, String)], pinned: &[(u32, &str)]) -> Option<u32> {
     let head = recorded.last()?.0;
     let prefix = recorded.len() < pinned.len()
         && recorded
             .iter()
             .zip(pinned)
             .all(|((id, name), (pinned_id, pinned_name))| id == pinned_id && name == pinned_name);
-    (prefix && head >= oldest).then_some(head)
+    prefix.then_some(head)
 }

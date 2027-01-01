@@ -3,7 +3,7 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { ORCHESTRATION_V2_WS_METHODS, OrchestrationV2ThreadHandoff } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
@@ -68,6 +68,27 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("retains No project handoff options and supports peers without them", () => {
+    const options = WsRpcGroup.requests.get(WS_METHODS.threadHandoffOptions);
+    if (options === undefined) throw new Error("threadHandoff.options is not registered");
+    const decode = Schema.decodeUnknownSync(options.successSchema);
+    const legacy = { options: [] };
+    expect(decode(legacy)).toEqual(legacy);
+    expect(decode({ ...legacy, scratch: true })).toEqual({ ...legacy, scratch: true });
+    const decodeHandoff = Schema.decodeUnknownSync(OrchestrationV2ThreadHandoff);
+    const moving = {
+      state: "departing",
+      environmentId: "env-remote",
+      handoffId: "move",
+      label: "Work laptop",
+      confirmingImport: true,
+    };
+    expect(decodeHandoff(moving)).toEqual(moving);
+    const uploaded = { ...moving, sentScratch: "pending-archive-tar" };
+    expect(decodeHandoff(uploaded)).toEqual(uploaded);
+    expect(() => decodeHandoff({ ...moving, sentScratch: "x".repeat(257) })).toThrow();
   });
 
   it("lets the server pick a new worktree's folder", () => {

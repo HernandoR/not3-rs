@@ -13,6 +13,8 @@ import {
   resolveTextGenerationSelectionEnabled,
   textGeneratorForSelection,
   isProviderTextGenerationCapable,
+  type McpServerName,
+  type McpServerProjectOverride,
   type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
@@ -384,6 +386,40 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+/**
+ * `settings` with one server in a project's overrides set, or removed with `null`; the rest is kept.
+ * A server saved without a startup choice keeps its stored one, which a policy lock hides from callers.
+ */
+export function setProjectMcpServer(
+  settings: ServerSettings,
+  projectId: ProjectId,
+  name: McpServerName,
+  server: McpServerProjectOverride | null,
+): ServerSettings {
+  const entry = settings.projectSettingsOverrides[projectId];
+  if (server === null && !Object.hasOwn(entry?.mcpServers ?? {}, name)) return settings;
+  const { [name]: replaced, ...others } = entry?.mcpServers ?? {};
+  const kept =
+    server?.transport && server.eager === undefined && replaced?.eager !== undefined
+      ? { ...server, eager: replaced.eager }
+      : server;
+  return {
+    ...settings,
+    projectSettingsOverrides: {
+      ...settings.projectSettingsOverrides,
+      [projectId]: {
+        ...entry,
+        mcpServers: kept === null ? others : { ...others, [name]: kept },
+      },
+    },
+  };
+}
+
+function setMembership(names: readonly string[], name: string, include: boolean) {
+  if (names.includes(name) === include) return names;
+  return include ? [...names, name] : names.filter((entry) => entry !== name);
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -409,6 +445,9 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    setProjectMcpServer: projectMcpServer,
+    removeProjectMcpServer,
+    setMcpServerEager,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -649,6 +688,15 @@ export function applyServerSettingsPatch(
     ...(mcpServersPatch !== undefined
       ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
       : {}),
+    ...(setMcpServerEager !== undefined
+      ? {
+          eagerMcpServers: setMembership(
+            next.eagerMcpServers ?? [],
+            setMcpServerEager.name,
+            setMcpServerEager.eager,
+          ),
+        }
+      : {}),
     ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
@@ -665,7 +713,7 @@ export function applyServerSettingsPatch(
   const resolvedBackgroundActivity = resolveBackgroundActivitySettings(
     normalizedBackgroundActivity,
   );
-  const nextWithReplacements = {
+  const updated = {
     ...withIdleCompaction(nextWithReplacementsBase, patchedIdleCompaction(current, patch)),
     ...deriveLegacyProjectOverrides(nextWithReplacementsBase),
     backgroundActivity: normalizedBackgroundActivity,
@@ -673,6 +721,16 @@ export function applyServerSettingsPatch(
     providerHealthRefreshInterval: resolvedBackgroundActivity.providerHealthRefreshInterval,
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
+  const projectServer =
+    projectMcpServer ?? (removeProjectMcpServer && { ...removeProjectMcpServer, server: null });
+  const nextWithReplacements = projectServer
+    ? setProjectMcpServer(
+        updated,
+        projectServer.projectId,
+        projectServer.name,
+        projectServer.server,
+      )
+    : updated;
   if (!selectionPatch) {
     return nextWithReplacements;
   }

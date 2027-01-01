@@ -1,3 +1,4 @@
+import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -15,10 +16,13 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { APP_DISPLAY_NAME, APP_VERSION } from "../branding";
+import { observeFeedbackEvents } from "../lib/feedback";
+import { isThreadWindow } from "../threadWindows";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
+import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
@@ -138,6 +142,9 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  useBroadcastMode(window);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- register and remove the session-only browser error listeners
+  useEffect(observeFeedbackEvents, []);
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (
@@ -182,6 +189,25 @@ function RootRouteBranch() {
     return <Outlet />;
   }
 
+  // OS activations, first-run setup and global coordinators remain in the main window.
+  if (isThreadWindow()) {
+    return (
+      <>
+        <ConfirmDialogHost />
+        <WorktreeLayoutApprovalDialogHost />
+        <CustomSnoozeDialogHost />
+        <ThreadGroupDialogHost />
+        <GuestShareDialogHost />
+        <ThreadHandoffDialogHost />
+        <ThreadWorkspaceDialogHost />
+        <CommandPalette>
+          <AppSidebarLayout showSidebar={false}>
+            <Outlet />
+          </AppSidebarLayout>
+        </CommandPalette>
+      </>
+    );
+  }
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
   // first-run gate and the event router, whose first navigation would leave the page.
   const appHosts = (
@@ -200,6 +226,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
+      <ThreadGroupDialogHost />
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />
@@ -244,6 +271,7 @@ function RootRouteBranch() {
 }
 
 function RootRouteErrorView({ error }: ErrorComponentProps) {
+  useBroadcastMode(window);
   const router = useRouter();
   const gt = useGT();
   const message = errorMessage(error) ?? gt`An unexpected router error occurred.`;

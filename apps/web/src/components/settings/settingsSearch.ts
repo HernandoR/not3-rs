@@ -62,6 +62,7 @@ export interface SettingsSearchItem {
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
   readonly macOnly?: boolean;
+  readonly nonMacOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
   readonly secretProvidersOnly?: boolean;
@@ -72,6 +73,7 @@ export interface SettingsSearchItem {
   readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
   readonly peerLinksOnly?: boolean;
+  readonly legacySimlockOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
@@ -89,6 +91,7 @@ export interface SettingsSearchAvailability {
   readonly isWslSettingsRowVisible: boolean;
   readonly hasThreadAutoSettlement: boolean;
   readonly hasPeerLinkHost?: boolean;
+  readonly hasLegacySimlockEnvironment?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
@@ -257,7 +260,7 @@ function sourceControlHostSearchItems(
         to: "/settings/source-control" as const,
         searchTerms: [
           credentials
-            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential`
+            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential${credentials.accountRules ? " owner organization org work company per repository" : ""}`
             : `${names} ${Object.keys(definition.settings.fields).join(" ")} token credentials sign in`,
         ],
         environmentOnly: true,
@@ -557,6 +560,46 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "broadcast-mode",
+    title: msg("Broadcast mode"),
+    to: "/settings/labs",
+    searchTerms: [msg("streaming screen sharing privacy secrets")],
+  },
+  {
+    id: "keep-running-in-tray",
+    title: msg("Keep running in tray"),
+    to: "/settings/labs",
+    searchTerms: [
+      msg("beta system tray background close window minimize hide server agents remote"),
+    ],
+    desktopOnly: true,
+    nonMacOnly: true,
+  },
+  {
+    id: "thread-popout-windows",
+    title: msg("Thread pop-out windows"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
+    desktopOnly: true,
+  },
+  {
+    id: "thread-groups",
+    title: msg("Thread groups"),
+    to: "/settings/labs",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg(
+        "beta group related threads sidebar machines add to group move to group organize by topic projects forks subagents",
+      ),
+    ],
+  },
+  {
+    id: "thread-group-tint",
+    title: msg("Group color background"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta thread group tint colour background highlight sidebar")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
@@ -634,6 +677,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "simlock-hosts",
+    legacySimlockOnly: true,
     title: msg("Simlock device hosts (alpha)"),
     to: "/settings/labs",
     scope: "environment-defaults",
@@ -648,6 +692,14 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment",
     fastWorktreeCheckoutOnly: true,
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
+  },
+  {
+    id: "voice-raw-audio",
+    title: msg("Raw audio"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("Attach a recording instead of transcribing it when the model supports audio."),
+    ],
   },
   {
     id: "voice-transcription-destination",
@@ -816,6 +868,12 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "year-in-review",
+    title: msg("2026 in review"),
+    to: "/settings/general",
+    searchTerms: [msg("year recap wrapped annual report activity usage")],
+  },
+  {
     id: "thread-notifications",
     title: msg("Thread notifications"),
     to: "/settings/general",
@@ -870,10 +928,12 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "proactive-panels",
-    title: msg("Open pull requests and changes panels proactively"),
+    title: msg("Open subagents, pull requests, and changes panels proactively"),
     to: "/settings/diffs",
     searchTerms: [
-      msg("proactive automatically open diff pull request pr right panel agent completion"),
+      msg(
+        "proactive automatically open subagents agents diff pull request pr right panel agent completion",
+      ),
     ],
   },
   {
@@ -909,6 +969,12 @@ const SETTINGS_SEARCH_ITEMS = [
         "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
       ),
     ],
+  },
+  {
+    id: "file-link-open-target",
+    title: msg("Open file links in"),
+    to: "/settings/chat",
+    searchTerms: [msg("click file path chip preview dialog popup modal right panel side panel")],
   },
   {
     id: "provider-update-checks",
@@ -1027,6 +1093,15 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "project-defaults",
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
+  },
+  {
+    id: "feedback",
+    title: msg("Feedback"),
+    to: "/settings/about",
+    searchTerms: [
+      msg("Open issue draft on GitHub"),
+      msg("Include session log (times, levels and categories only)"),
+    ],
   },
   {
     id: "app-version",
@@ -1730,6 +1805,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
+      (!item.legacySimlockOnly || availability.hasLegacySimlockEnvironment === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
@@ -1749,6 +1825,7 @@ export function settingsForThisPlatform(
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
+      (!item.nonMacOnly || !isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),
   );
 }

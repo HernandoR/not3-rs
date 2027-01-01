@@ -1,17 +1,77 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  type SourceControlDiscoveryResult,
+  type SourceControlProviderAuthStatus,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
 
 import {
+  buildAddProjectRemoteSourceReadiness,
   findExistingAddProject,
   getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
+  getDefaultCloneUrl,
+  getNewProjectPublishTargets,
   normalizePastedCloneUrl,
   resolveAddProjectEnvironment,
+  sortAddProjectProviderSources,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
+
+describe("adding a Bitbucket Data Center project", () => {
+  const kind = SourceControlProviderKind.make("bitbucket-data-center");
+  const offered = { github: false, [kind]: true };
+  const discovery = (status: SourceControlProviderAuthStatus): SourceControlDiscoveryResult => ({
+    versionControlSystems: [],
+    sourceControlProviders: [
+      {
+        kind,
+        label: "Bitbucket Data Center",
+        status: "available",
+        installHint: "Configure your server",
+        detail: Option.none(),
+        version: Option.none(),
+        auth: { status, host: Option.none(), account: Option.none(), detail: Option.none() },
+      },
+    ],
+  });
+
+  it("does not offer a stale provider on an older server or publish to it", () => {
+    const oldServer = buildAddProjectRemoteSourceReadiness({
+      versionControlSystems: [],
+      sourceControlProviders: [],
+    });
+    expect(sortAddProjectProviderSources(oldServer, offered)).not.toContain(kind);
+    for (const status of ["unauthenticated", "unknown"] as const) {
+      expect(buildAddProjectRemoteSourceReadiness(discovery(status))(kind).ready).toBe(false);
+    }
+    const found = discovery("authenticated");
+    const ready = buildAddProjectRemoteSourceReadiness(found);
+    expect(ready(kind).ready).toBe(true);
+    expect(sortAddProjectProviderSources(ready, offered)).toContain(kind);
+    expect(getNewProjectPublishTargets(found, offered)).toEqual([]);
+  });
+
+  it("keeps API credentials out of a pasted web remote and defaults to SSH for a lookup", () => {
+    const url = "https://bitbucket.acme.test:8443/stash/scm/WEB/shop.git";
+    const sshUrl = "ssh://git@bitbucket.acme.test:7999/WEB/shop.git";
+    expect(
+      normalizePastedCloneUrl(
+        "https://alice:pass@bitbucket.acme.test:8443/stash/projects/WEB/repos/shop/browse?token=example",
+      ),
+    ).toBe(url);
+    expect(normalizePastedCloneUrl("https://git.acme.test/users/mo/repos/shop/browse")).toBe(
+      "https://git.acme.test/scm/~mo/shop.git",
+    );
+    expect(getDefaultCloneUrl({ provider: kind, url, sshUrl })).toBe(sshUrl);
+  });
+});
 
 describe("add project shared logic", () => {
   it("routes owner/repository shorthand to GitHub over HTTPS", () => {

@@ -56,14 +56,21 @@ const firstClassAgents = (allowed: ReadonlyArray<ServerProvider>) =>
     return pick === undefined ? [] : [pick];
   });
 
-/**
- * Whether the Welcome page guides this instance's setup. It guides only the first-class rows, so
- * a second account of the same agent, such as `codex-work`, is set up in Settings instead.
- */
+/** Copilot's CLI has to be installed separately before the device sign-in is available. */
+export const welcomeGuidesSignIn = (provider: ServerProvider) =>
+  provider.driver === "githubCopilot" &&
+  provider.installed &&
+  provider.auth.status === "unauthenticated" &&
+  provider.setup?.canAuthenticate === true;
+
+/** Additional accounts of first-class agents are managed in Settings. */
 export const welcomeGuidesInstance = (
   allowed: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
-) => firstClassAgents(allowed).some((provider) => provider.instanceId === instanceId);
+) =>
+  [...firstClassAgents(allowed), ...allowed.filter(welcomeGuidesSignIn)].some(
+    (provider) => provider.instanceId === instanceId,
+  );
 
 /**
  * Splits allowed providers into first-class agents (each driver's default instance, else its

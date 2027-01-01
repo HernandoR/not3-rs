@@ -1,4 +1,4 @@
-//! `launcher.sh` runs here against a temporary home with a fake Ferrum: a shell script that
+//! Most tests run `launcher.sh` against a temporary home with a fake Ferrum, a shell script that
 //! records its arguments, reads the bootstrap JSON to its end, publishes a runtime record as
 //! Ferrum does, and runs until it is stopped.
 
@@ -26,6 +26,9 @@ for argument in "$@"; do
   previous="$argument"
 done
 printf '%s\n' "$@" >"$home/arguments"
+if env | grep -Eq '^T3CODE_(HOME=|DATA_DIR=|DATABASE_|MIGRATE_DATABASE=)'; then
+  : >"$home/inherited-database-settings"
+fi
 [ -f "$home/userdata/tauri-backup-119.done" ] && : >"$home/backup-existed-at-start"
 cat >"$home/bootstrap.json"
 sleep "${FAKE_FERRUM_DELAY:-0}"
@@ -279,6 +282,23 @@ fn installs_and_launches_on_the_first_run_and_reuses_the_server_on_the_second() 
 }
 
 #[test]
+fn a_truncated_launch_cannot_create_a_home_or_return_a_successful_probe() {
+    let home = Home::new();
+    let script = home.request(LAUNCHER, "token").script(None, false);
+    let interrupted = script.strip_suffix("}\n").unwrap();
+    let input = home.dir.path().join("interrupted.sh");
+    std::fs::write(&input, interrupted).unwrap();
+    let output = home
+        .command(&[])
+        .stdin(std::fs::File::open(input).unwrap())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!home.not3().exists());
+}
+
+#[test]
 fn probe_selects_the_host_asset_or_refuses_before_creating_the_home() {
     for (os, arch, target) in [
         ("Darwin", "arm64", Some("aarch64-apple-darwin")),
@@ -501,6 +521,206 @@ fn backup_step(run: &Run) -> Option<String> {
     })
 }
 
+/// Run the same script we send over SSH or WSL against two real binaries on this host.
+/// Include the stop, version switch, backup and reuse paths in one temporary home.
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[ignore = "requires a 0.1.15 Ferrum binary and the new desktop binary"]
+fn managed_launcher_upgrades_a_real_ferrum_home_once() {
+    let home = Home::new();
+    let stage = |name: &str, commit: String, migration, migrate| {
+        let mut request = home.request(LAUNCHER, "launcher-migration-fixture-token-1234567890");
+        request.commit = commit;
+        request.migration = migration;
+        request.migrate = migrate;
+        let binary = PathBuf::from(std::env::var_os(name).expect("path to Ferrum"));
+        let staged = home.not3().join(request.staged_name());
+        std::fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        std::fs::copy(&binary, &staged).unwrap();
+        request.sha256 = Some(artifacts::sha256_of(&binary).unwrap());
+        request
+    };
+    let launch = |request| {
+        home.launch(
+            request,
+            &[
+                ("PATH", "/usr/bin:/bin:/usr/sbin:/sbin"),
+                ("SHELL", "/bin/sh"),
+                ("NOT3_READY_WAIT_TICKS", "150"),
+                ("NOT3_MIGRATE_WAIT_TICKS", "150"),
+            ],
+        )
+    };
+
+    let database = home.not3().join("userdata/statev2.sqlite");
+    let old = stage("NOT3_TEST_OLD_FERRUM", COMMIT.to_owned(), 133, false);
+    let (old_pid, reused) = launch(&old).ready();
+    assert!(!reused);
+    crate::home::assert_migration(&database, 133);
+
+    let current = crate::home::PINNED_MIGRATION;
+    let new = stage("NOT3_TEST_NEW_FERRUM", Pin::bundled().commit, current, true);
+    let upgraded = launch(&new);
+    let (pid, reused) = upgraded.ready();
+    assert!(!reused);
+    assert_ne!(pid, old_pid);
+    assert!(!alive(old_pid));
+    home.pids.lock().unwrap().retain(|&id| id != old_pid);
+    let backup = PathBuf::from(backup_step(&upgraded).expect("pre-upgrade backup"));
+    crate::home::assert_migration(&backup, 133);
+    crate::home::assert_migration(&database, current);
+    let again = launch(&new);
+    assert_eq!(again.ready(), (pid, true));
+    assert!(backup_step(&again).is_none());
+    crate::home::assert_migration(&backup, 133);
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_host_environment_cannot_redirect_the_managed_database() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let run = home.launch(
+        &home.request(LAUNCHER, "token"),
+        &[
+            ("T3CODE_HOME", "/wrong"),
+            ("T3CODE_DATA_DIR", "/wrong"),
+            ("T3CODE_DATABASE_DIR", "/wrong"),
+            ("T3CODE_MIGRATE_DATABASE", "true"),
+            ("T3CODE_DATABASE_BACKUP", "/wrong.sqlite"),
+            ("T3CODE_DATABASE_LIVE_BACKUP_DIR", "/wrong"),
+            ("T3CODE_DATABASE_LIVE_BACKUP_INTERVAL", "1"),
+        ],
+    );
+    run.ready();
+    assert!(!home.not3().join("inherited-database-settings").exists());
+    assert!(!home
+        .arguments()
+        .iter()
+        .any(|arg| arg == "--migrate-database"));
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn the_launcher_refuses_to_replace_a_moved_or_live_database_with_an_empty_one() {
+    for name in [
+        "statev2.sqlite.moved-20261213T000000Z",
+        "ferrum-private.sqlite.moved-20261213T000000Z",
+        "ferrum-private.sqlite",
+        "statev2.sqlite-wal",
+        "statev2.sqlite-shm",
+        "statev2.sqlite-journal",
+        "ferrum-private.sqlite-wal",
+        "ferrum-private.sqlite-shm",
+        "ferrum-private.sqlite-journal",
+        "backups/live/statev2.sqlite",
+        "backups/live/ferrum-private.sqlite",
+        "backups/live/live.json",
+    ] {
+        let home = Home::new();
+        home.stage_fake_ferrum(LAUNCHER);
+        let userdata = home.not3().join("userdata");
+        let prior = userdata.join(name);
+        std::fs::create_dir_all(prior.parent().unwrap()).unwrap();
+        std::fs::write(&prior, b"preserve").unwrap();
+        let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+        assert!(!run.success, "{name}");
+        assert!(run.stderr.contains("Set Database folder"), "{}", run.stderr);
+        assert!(!home.not3().join("arguments").exists());
+        assert!(!userdata.join("statev2.sqlite").exists());
+        assert_eq!(std::fs::read(&prior).unwrap(), b"preserve");
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_preset_identity_and_an_unrelated_database_variable_do_not_block_first_launch() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    std::fs::create_dir_all(userdata.join("backups/live")).unwrap();
+    std::fs::write(userdata.join("environment-id"), "preset").unwrap();
+    std::fs::write(userdata.join("server-owner.sqlite"), b"").unwrap();
+    let unrelated = home.dir.path().join("unrelated");
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(unrelated.join("statev2.sqlite"), b"other").unwrap();
+    home.launch(
+        &home.request(LAUNCHER, "token"),
+        &[("T3CODE_DATABASE_DIR", unrelated.to_str().unwrap())],
+    )
+    .ready();
+    assert!(!home.not3().join("inherited-database-settings").exists());
+    assert!(!home.arguments().iter().any(|arg| arg == "--database-dir"));
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_previous_external_deployment_without_moved_files_needs_an_explicit_folder() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    let state = home.not3().join("ferrum/server");
+    std::fs::create_dir_all(&userdata).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(userdata.join("environment-id"), "old").unwrap();
+    std::fs::write(userdata.join("server-owner.sqlite"), b"").unwrap();
+    std::fs::write(state.join("launcher"), LAUNCHER).unwrap();
+    std::fs::write(state.join("commit"), "old").unwrap();
+    // The old launcher saved an empty setting even when Ferrum used
+    // T3CODE_DATABASE_DIR. The variable itself can be gone by the upgrade.
+    std::fs::write(state.join("database-dir"), b"\n").unwrap();
+    let default = home.request(LAUNCHER, "token");
+    let refused = home.launch(&default, &[]);
+    assert!(!refused.success);
+    assert!(refused.stderr.contains("Set Database folder"));
+    assert_eq!(home.read("ferrum/server/commit"), "old");
+
+    let typo = home.dir.path().join("missing database");
+    let wrong = home.request_with_database_dir(&typo);
+    let refused = home.launch(&wrong, &[]);
+    assert!(!refused.success);
+    assert!(refused.stderr.contains(typo.to_str().unwrap()));
+    assert!(!typo.exists());
+    std::fs::write(&typo, b"file").unwrap();
+    let refused = home.launch(&wrong, &[]);
+    assert!(!refused.success);
+    assert!(refused.stderr.contains("not a directory"));
+    assert_eq!(std::fs::read(&typo).unwrap(), b"file");
+
+    let local = home.dir.path().join("original database");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("statev2.sqlite"), b"kept").unwrap();
+    let explicit = home.request_with_database_dir(&local);
+    let (pid, _) = home.launch(&explicit, &[]).ready();
+    let refused = home.launch(&default, &[]);
+    assert!(!refused.success);
+    assert!(!refused.has(|step| matches!(step, Step::Stop { .. })));
+    assert!(alive(pid));
+    assert_eq!(home.launch(&explicit, &[]).ready(), (pid, true));
+    assert!(!userdata.join("statev2.sqlite").exists());
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn an_explicit_empty_database_folder_can_still_restore_a_live_backup() {
+    let home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let live = home.not3().join("userdata/backups/live");
+    std::fs::create_dir_all(&live).unwrap();
+    std::fs::write(live.join("statev2.sqlite"), b"snapshot").unwrap();
+    let target = home.dir.path().join("replacement disk");
+    home.launch(&home.request_with_database_dir(&target), &[])
+        .ready();
+    assert!(home
+        .arguments()
+        .windows(2)
+        .any(|args| args == ["--database-dir", target.to_str().unwrap()]));
+    assert_eq!(
+        std::fs::read(live.join("statev2.sqlite")).unwrap(),
+        b"snapshot"
+    );
+}
+
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_pin_that_migrates_hands_ferrum_the_copy_just_taken_or_lets_it_take_its_own() {
@@ -570,6 +790,40 @@ fn a_pin_that_migrates_waits_longer_until_its_server_has_answered_once() {
         "{}",
         second.stderr
     );
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn a_remote_backup_avoids_old_journals_and_dangling_partial_links() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let mut home = Home::new();
+    home.stage_fake_ferrum(LAUNCHER);
+    let userdata = home.not3().join("userdata");
+    let backups = userdata.join("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    std::fs::write(userdata.join("statev2.sqlite"), "db").unwrap();
+    std::fs::write(userdata.join("statev2.sqlite-wal"), "wal").unwrap();
+    let stem = "statev2-20260101-000000";
+    let journal = backups.join(format!("{stem}.sqlite-journal"));
+    std::fs::write(&journal, "old journal").unwrap();
+    let missing = backups.join("unrelated");
+    let link = backups.join(format!("{stem}-1.sqlite-wal.partial"));
+    symlink(&missing, &link).unwrap();
+    let shims = home.dir.path().join("shims");
+    write_executable(&shims.join("date"), "#!/bin/sh\necho 20260101-000000\n");
+    home.path_prefix = Some(shims);
+
+    let run = home.launch(&home.request(LAUNCHER, "token"), &[]);
+    run.ready();
+    let backup = PathBuf::from(backup_step(&run).unwrap());
+    assert_eq!(backup, backups.join(format!("{stem}-2.sqlite")));
+    assert_eq!(std::fs::read_to_string(journal).unwrap(), "old journal");
+    assert_eq!(std::fs::read_link(link).unwrap(), missing);
+    assert!(!missing.exists());
+    for copy in [backup.clone(), backup.with_extension("sqlite-wal")] {
+        assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o077, 0);
+    }
 }
 
 #[test]
@@ -2376,60 +2630,28 @@ fn shares_loopback_recognizes_host_wsl_catalog_and_connected_ssh() {
         )
         .unwrap();
 
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback("host-env", harness.context(Some("host-env"), &bootstraps),)
-            .unwrap(),
-        true
-    );
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback("primary", harness.context(Some("host-env"), &bootstraps),)
-            .unwrap(),
-        true
-    );
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback(
-                "wsl:default",
-                harness.context(Some("host-env"), &bootstraps),
-            )
-            .unwrap(),
-        true
-    );
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback(
-                "wsl-env-uuid",
-                harness.context(Some("host-env"), &bootstraps),
-            )
-            .unwrap(),
-        true
-    );
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback(
-                "saved-loopback",
-                harness.context(Some("host-env"), &bootstraps),
-            )
-            .unwrap(),
-        true
-    );
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback(
-                "saved-remote",
-                harness.context(Some("host-env"), &bootstraps),
-            )
-            .unwrap(),
-        false
-    );
+    for id in [
+        "host-env",
+        "primary",
+        "wsl:default",
+        "wsl-env-uuid",
+        "saved-loopback",
+    ] {
+        assert!(
+            harness
+                .forwards
+                .shares_loopback(id, harness.context(Some("host-env"), &bootstraps))
+                .unwrap(),
+            "expected {id} to share loopback"
+        );
+    }
+    assert!(!harness
+        .forwards
+        .shares_loopback(
+            "saved-remote",
+            harness.context(Some("host-env"), &bootstraps)
+        )
+        .unwrap());
 
     let unknown_error = harness
         .forwards
@@ -2444,13 +2666,10 @@ fn shares_loopback_recognizes_host_wsl_catalog_and_connected_ssh() {
     );
 
     harness.connect_ssh(&target(), Some("ssh-env-1"));
-    assert_eq!(
-        harness
-            .forwards
-            .shares_loopback("ssh-env-1", harness.context(Some("host-env"), &bootstraps),)
-            .unwrap(),
-        false
-    );
+    assert!(!harness
+        .forwards
+        .shares_loopback("ssh-env-1", harness.context(Some("host-env"), &bootstraps))
+        .unwrap());
 
     assert!(harness
         .environments
@@ -2972,7 +3191,7 @@ fn provisional_ssh_reload_invalidates_old_claims_but_keeps_saved_sessions() {
         .unwrap()
         .tunnel_claim
         .unwrap();
-    assert_eq!(env.reload_document(), [claim.clone()]);
+    assert_eq!(env.reload_document(), std::slice::from_ref(&claim));
     assert!(env.release_claim(&claim).is_some());
     assert!(claim_tunnel(&harness, document).is_err());
     let saved_bootstrap = claim_tunnel(&harness, env.document()).unwrap();

@@ -2,6 +2,7 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { Editor } from "@tiptap/core";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -13,7 +14,14 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
-import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
+import { COMPOSER_MENTION_DRAG_TYPE } from "./chat/composerMentionDrag";
+import appCss from "~/index.css?inline";
+import {
+  DraftId,
+  queuedRunEditDraftId,
+  readComposerDraftPrompt,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -66,6 +74,21 @@ function acceptAttachmentUploads(): Disposable {
 
 // One input event, where typing a key at a time takes seconds on a loaded CI runner.
 const insertText = (text: string) => cdp().send("Input.insertText", { text });
+
+async function dropOnComposer(editor: Editor, dataTransfer: DataTransfer, pos = 1) {
+  const { left, top } = editor.view.coordsAtPos(pos);
+  const event = new DragEvent("drop", {
+    dataTransfer,
+    clientX: left,
+    clientY: top + 1,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    editor.view.dom.dispatchEvent(event);
+  });
+  expect(event.defaultPrevented).toBe(true);
+}
 
 /** Holds every call to `method` until `release`, then ends it with `end`, until disposed. */
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
@@ -513,6 +536,298 @@ it.skipIf(server.browser !== "chromium")(
         .flatMap((structure, round) => (structure.deref() ? [round] : []));
       expect(kept).toEqual([]);
     });
+  },
+);
+
+it.skipIf(server.browser !== "chromium")(
+  "/fork from the command menu leaves a draft with an image alone, as sending /fork does",
+  async () => {
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory("fork-attachments", 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+
+    using _uploads = acceptAttachmentUploads();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+    const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+    await userEvent.click(editor);
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+    await insertText("/fork");
+    await userEvent.click(page.getByText("/fork", { exact: true }).last());
+
+    await expect
+      .poll(() => dispatchedCommands().filter((command) => command.type === "thread.fork"), {
+        timeout: 1_000,
+      })
+      .toHaveLength(0);
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  },
+);
+
+it
+  .skipIf(server.browser !== "chromium")
+  .each(["paste", "dialog", "unsupported", "drop", "queued-drop"] as const)(
+  "protects secret values in the composer, draft and sent message via %s",
+  async (method) => {
+    await page.viewport(1400, 900);
+    const queued = method === "queued-drop";
+    const base = threadWithHistory("secrets-" + method, queued ? 3 : 2);
+    const thread = queued
+      ? {
+          ...base,
+          runs: [
+            ...base.runs.slice(0, -1),
+            { ...base.runs.at(-1)!, status: "queued" as const, startedAt: null, completedAt: null },
+          ],
+          items: base.items.slice(0, -2),
+        }
+      : base;
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      pastedSecretFiles: method !== "unsupported",
+    });
+    const save = vi.fn((_input: unknown) =>
+      Effect.succeed({
+        file: "/tmp/test/secrets/files/" + "a".repeat(32),
+      }),
+    );
+    using _store = answerRpc(WS_METHODS.secretsStorePasted, save);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect.element(page.getByText(`Answer 1 for ${thread.id}.`)).toBeVisible();
+    const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const editDraft = queuedRunEditDraftId(threadRef, thread.runs.at(-1)!.id);
+    if (queued) {
+      await userEvent.click(page.getByRole("button", { name: "Edit queued message" }));
+      await expect
+        .element(page.getByRole("button", { name: "Cancel editing queued message" }))
+        .toBeVisible();
+    }
+    const draft = () =>
+      queued
+        ? useComposerDraftStore.getState().getComposerDraft(editDraft)?.prompt
+        : readComposerDraftPrompt(threadRef);
+    const commandType = queued ? "queued-run.edit" : "message.dispatch";
+    const key = "sk-or-v1-" + "0123456789abcdef".repeat(4);
+    const snapshots: string[] = [];
+    using _trackDraft = {
+      [Symbol.dispose]: useComposerDraftStore.subscribe(() => snapshots.push(draft() ?? "")),
+    };
+    await userEvent.click(editor);
+    if (method === "dialog") {
+      // The masking assertion needs the app stylesheet only while the dialog is open.
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await insertText("/secret");
+      await userEvent.click(page.getByText("/secret", { exact: true }).last());
+      const secretInput = page.getByPlaceholder("Paste the secret");
+      await userEvent.fill(secretInput, "MY_KEY=" + key);
+      await expect.element(secretInput).toHaveAttribute("autocomplete", "off");
+      expect(
+        getComputedStyle(secretInput.element()).getPropertyValue("-webkit-text-security"),
+      ).toBe("disc");
+      expect(draft()).not.toContain(key);
+      await userEvent.click(page.getByRole("button", { name: "Add to message" }));
+    } else {
+      const original = draft() ?? "";
+      if (queued) expect(original).not.toBe("");
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "MY_KEY=" + key + "\nordinary line");
+      if (method === "drop" || queued) {
+        const tiptap = (editor.element() as HTMLElement & { editor: Editor }).editor;
+        clipboardData.setData("text/html", `<p>ordinary line</p><p>${key}</p>`);
+        await dropOnComposer(tiptap, clipboardData);
+        expect(draft()).toBe("ordinary line" + original);
+        await act(async () => {
+          tiptap.commands.undo();
+        });
+        expect(draft() ?? "").toBe(original);
+        await act(async () => {
+          tiptap.commands.redo();
+        });
+        if (queued) expect(readComposerDraftPrompt(threadRef) ?? "").toBe("");
+      } else {
+        editor
+          .element()
+          .dispatchEvent(
+            new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+          );
+      }
+      const secure = page.getByRole("button", { name: "Secure key" });
+      await expect.element(secure).toBeVisible();
+      await expect.element(editor).toHaveTextContent("ordinary line" + original);
+      await userEvent.keyboard("{Enter}");
+      expect(draft()).toBe("ordinary line" + original);
+      expect(editor.element().textContent).not.toContain(key);
+      expect(document.body.innerText).not.toContain(key);
+      expect(
+        dispatchedCommands().some(
+          (c) => c.type === "message.dispatch" || c.type === "queued-run.edit",
+        ),
+      ).toBe(false);
+      expect(save).not.toHaveBeenCalled();
+      if (method === "unsupported") {
+        await expect.element(secure).toBeDisabled();
+        await expect
+          .element(page.getByText(/This connection cannot store keys securely/))
+          .toBeVisible();
+        return;
+      }
+      await userEvent.click(secure);
+    }
+    await vi.waitFor(() => expect(draft()).toContain("MY_KEY (saved in"));
+    expect(save).toHaveBeenCalledExactlyOnceWith({ threadId: thread.id, value: key });
+    expect(draft()).not.toContain(key);
+    expect(document.body.innerText).not.toContain(key);
+    await userEvent.click(editor);
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().some((c) => c.type === commandType)).toBe(true),
+    );
+    expect(JSON.stringify(dispatchedCommands())).toContain("MY_KEY (saved in");
+    expect(JSON.stringify(dispatchedCommands())).not.toContain(key);
+    expect(snapshots.some((value) => value.includes(key))).toBe(false);
+  },
+);
+
+it.skipIf(server.browser !== "chromium")(
+  "routes internal moves, mentions and files separately from external secret drops",
+  async () => {
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory("drop-targets", 2);
+    using _environment = installFakeEnvironment([thread], { pastedSecretFiles: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await expect.element(page.getByText(`Answer 1 for ${thread.id}.`)).toBeVisible();
+    const input = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+    await userEvent.click(input);
+    const editor = (input.element() as HTMLElement & { editor: Editor }).editor;
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const draft = () => readComposerDraftPrompt(threadRef) ?? "";
+    const key = "sk-or-v1-" + "0123456789abcdef".repeat(4);
+    const secure = page.getByRole("button", { name: "Secure key" });
+
+    await insertText("ABC");
+    await act(async () => {
+      editor.commands.setTextSelection({ from: 1, to: 2 });
+    });
+    editor.view.dragging = { slice: editor.state.selection.content(), move: true };
+    const move = new DataTransfer();
+    move.setData("text/plain", key);
+    await dropOnComposer(editor, move, 4);
+    expect(draft()).toBe("BCA");
+    expect(secure.query()).toBeNull();
+
+    const mention = new DataTransfer();
+    mention.setData(COMPOSER_MENTION_DRAG_TYPE, "[index.md](docs/index.md)");
+    mention.setData("text/plain", key);
+    await dropOnComposer(editor, mention);
+    expect(draft()).toContain("docs/index.md");
+    expect(draft()).not.toContain(key);
+    expect(secure.query()).toBeNull();
+
+    const files = new DataTransfer();
+    files.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+    await dropOnComposer(editor, files);
+    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+    // The preview can appear before compression inserts the inline reference.
+    await vi.waitFor(() => expect(draft()).toContain("![shot.png]"));
+    expect(secure.query()).toBeNull();
+
+    const original = draft();
+    const onlyKey = new DataTransfer();
+    onlyKey.setData("text/plain", key);
+    onlyKey.setData("text/html", `<p>${key}</p>`);
+    await dropOnComposer(editor, onlyKey);
+    await expect.element(secure).toBeVisible();
+    expect(draft()).toBe(original);
+    expect(document.body.innerText).not.toContain(key);
+
+    const withFile = new DataTransfer();
+    withFile.items.add(new File([PNG], "other.png", { type: "image/png" }));
+    withFile.setData("text/plain", "SECOND_KEY=" + key);
+    await dropOnComposer(editor, withFile);
+    await expect.element(page.getByRole("img", { name: "other.png" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "SECOND_KEY" })).toBeVisible();
+    expect(draft()).not.toContain(key);
+    expect(document.body.innerText).not.toContain(key);
+  },
+);
+
+it.skipIf(server.browser !== "chromium").each(["menu", "send"] as const)(
+  "/fork uses the last completed assistant response via %s",
+  async (method) => {
+    await page.viewport(1400, 900);
+    const thread = threadWithHistory("fork-last-" + method, 2);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+
+    await expect.element(page.getByText(`Answer 1 for ${thread.id}.`)).toBeVisible();
+    await userEvent.click(
+      page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }),
+    );
+    await insertText("/fork");
+    if (method === "menu") await userEvent.click(page.getByText("/fork", { exact: true }).last());
+    else {
+      await userEvent.keyboard("{Escape}");
+      await userEvent.keyboard("{Enter}");
+    }
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().filter((c) => c.type === "thread.fork")).toEqual([
+        expect.objectContaining({
+          sourceThreadId: thread.id,
+          sourcePoint: { type: "run", runId: thread.runs.at(-1)!.id },
+        }),
+      ]),
+    );
+    expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
   },
 );
 

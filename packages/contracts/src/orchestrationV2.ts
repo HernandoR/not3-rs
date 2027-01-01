@@ -90,7 +90,7 @@ import {
 } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
-import { PROJECT_TRACKED_FOLDERS_MAX } from "./project.ts";
+import { PROJECT_TRACKED_FOLDERS_MAX, ProjectIconOverride } from "./project.ts";
 import {
   TurnTokenUsage,
   ToolActivitySurface,
@@ -142,6 +142,14 @@ export const linkOriginIsFenced = (origin: OrchestrationV2LinkOrigin) =>
 
 /** Whether a thread arrived here through a move from a linked environment. */
 export const isMovedThreadId = (threadId: string) => threadId.startsWith("thread:import:");
+
+/** The original thread, optionally on another environment. Its saved title is a fallback. */
+export const OrchestrationV2ThreadReference = Schema.Struct({
+  threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
+  title: Schema.optional(Schema.String),
+});
+export type OrchestrationV2ThreadReference = typeof OrchestrationV2ThreadReference.Type;
 
 /**
  * The thread in a linked environment that delegated this one, when it did:
@@ -201,6 +209,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+    sentScratch: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(256))),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -562,6 +571,26 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
+// A group is joined across environments by id. A name alone can collide on unrelated machines.
+export const ThreadGroup = Schema.Struct({
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  icon: Schema.optional(ProjectIconOverride),
+});
+export type ThreadGroup = typeof ThreadGroup.Type;
+
+const iconKey = (icon: ProjectIconOverride | undefined) =>
+  icon === undefined
+    ? ""
+    : icon.kind === "emoji"
+      ? `emoji:${icon.emoji}`
+      : `${icon.kind}:${icon.kind === "lucide" ? icon.name : icon.text}:${icon.color}`;
+
+export const sameThreadGroup = (
+  a: ThreadGroup | null | undefined,
+  b: ThreadGroup | null | undefined,
+) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -618,6 +647,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
@@ -846,6 +876,8 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** The run that started this work, which can be earlier than the run this note is recorded on. */
+  runId: Schema.optional(RunId),
 });
 export type OrchestrationV2RestartCancelledBackgroundWork =
   typeof OrchestrationV2RestartCancelledBackgroundWork.Type;
@@ -1142,6 +1174,12 @@ export const OrchestrationV2Subagent = Schema.Struct({
     "cancelled",
     "interrupted",
   ]),
+  /**
+   * An `idle` provider-native child that is still alive and waits to be woken, such as an
+   * Antigravity swarm worker on `swarm_wait`. It stays `idle` so it holds neither its run nor its
+   * thread open; clients show it as waiting.
+   */
+  parked: Schema.optional(Schema.Literal(true)),
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
@@ -1153,6 +1191,13 @@ export const OrchestrationV2Subagent = Schema.Struct({
   resultOmitted: DedupedBodyMarker,
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
+
+/** The status to show for a subagent: a parked child reads as waiting, not as finished. */
+export function orchestrationV2SubagentDisplayStatus(
+  subagent: Pick<OrchestrationV2Subagent, "status" | "parked">,
+): OrchestrationV2Subagent["status"] {
+  return subagent.status === "idle" && subagent.parked === true ? "waiting" : subagent.status;
+}
 
 export function isOrchestrationV2WorkActive(
   status: OrchestrationV2ExecutionNode["status"],
@@ -2661,6 +2706,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   activeOrderAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
+  group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   lastVisitedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2749,6 +2795,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderKey: OrchestrationV2ThreadShell.fields.activeOrderKey,
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
+  group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
@@ -2832,8 +2879,13 @@ export const OrchestrationV2ThreadShellSnapshot = Schema.Struct({
 });
 export type OrchestrationV2ThreadShellSnapshot = typeof OrchestrationV2ThreadShellSnapshot.Type;
 
+// An optional history marker makes a cursor safe across database restores.
+// Servers predating this field keep using sequence-only cursors.
+const EventLogId = Schema.optionalKey(Schema.String);
+
 export const OrchestrationV2ShellSnapshot = Schema.Struct({
   ...OrchestrationV2ThreadShellSnapshot.fields,
+  eventLogId: EventLogId,
   projects: Schema.Array(OrchestrationProjectShell),
   olderSettled: Schema.optionalKey(OrchestrationV2OlderSettledThreads),
 });
@@ -2874,6 +2926,7 @@ export type OrchestrationV2ShellResumable = typeof OrchestrationV2ShellResumable
 export const OrchestrationV2ShellStreamItemBase = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("synchronized"),
+    eventLogId: EventLogId,
     /** Verified replay high-water sequence caught up through before live events. */
     throughSequence: Schema.optionalKey(NonNegativeInt),
   }),
@@ -3662,6 +3715,8 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
+    /** The group the new thread starts in. Ignored while Thread groups is off. */
+    group: Schema.optional(ThreadGroup),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3782,6 +3837,14 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     tag: ThreadTag,
     tagged: Schema.Boolean,
+  }),
+  Schema.Struct({
+    /** Joins a group (object) or leaves it (null). Rejected when the thread is not in `expectedGroup`. */
+    type: Schema.Literal("thread.group.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    group: Schema.NullOr(ThreadGroup),
+    expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
@@ -4601,6 +4664,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
+  group: Schema.optional(ThreadGroup),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),
@@ -4659,6 +4724,7 @@ export type OrchestrationV2GetThreadProjectionInput =
 
 export const OrchestrationV2SubscribeShellInput = Schema.Struct({
   afterSequence: Schema.optionalKey(NonNegativeInt),
+  eventLogId: EventLogId,
   /**
    * With `afterSequence`, a gap the server cannot replay answers `snapshot-required` instead of
    * a socket snapshot, which clients without transport compression download over gzip HTTP.
@@ -4809,6 +4875,7 @@ export type OrchestrationV2WorktreeThreadIds = typeof OrchestrationV2WorktreeThr
 export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   threadId: ThreadId,
   afterSequence: Schema.optionalKey(NonNegativeInt),
+  eventLogId: EventLogId,
   requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
   acceptBoundedSnapshot: Schema.optionalKey(Schema.Boolean),
   acceptDeferredWork: Schema.optionalKey(Schema.Boolean),
@@ -4828,6 +4895,7 @@ export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2Subscrib
 
 export const OrchestrationV2ThreadDetailSnapshot = Schema.Struct({
   snapshotSequence: NonNegativeInt,
+  eventLogId: EventLogId,
   projection: OrchestrationV2ThreadProjection,
   /** With hasMoreHistory/cursor, this projection is a bounded window, not a complete timeline. */
   historyCursor: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
@@ -4840,6 +4908,7 @@ export type OrchestrationV2ThreadDetailSnapshot = typeof OrchestrationV2ThreadDe
 export const OrchestrationV2ThreadBoundedSnapshot = withRecordIdTable(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
+    eventLogId: EventLogId,
     projection: OrchestrationV2ThreadProjection,
     historyCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
@@ -4971,6 +5040,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
     Schema.Struct({
       kind: Schema.Literal("synchronized"),
+      eventLogId: EventLogId,
     }),
     Schema.Struct({
       kind: Schema.Literal("snapshot"),

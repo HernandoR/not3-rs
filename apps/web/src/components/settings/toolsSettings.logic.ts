@@ -1,12 +1,54 @@
 import {
+  isManagedSettingPath,
   suggestMcpServerName,
   type AgentMcpServer,
   type AgentMcpServerSource,
   type McpGatewayServer,
   type McpServerConfig,
   type McpServerTransport,
+  type ManagedPolicySummary,
+  type McpGatewayServers,
+  type ProjectId,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
+
+/** Project switches inherited from an environment are not project-owned servers. */
+export function projectMcpServerConfigs(
+  settings: Pick<ServerSettings, "projectSettingsOverrides"> | null,
+  projectId: ProjectId,
+): Readonly<Record<string, McpServerConfig>> {
+  return Object.fromEntries(
+    Object.entries(settings?.projectSettingsOverrides[projectId]?.mcpServers ?? {}).flatMap(
+      ([name, { transport, enabled }]) =>
+        transport === undefined ? [] : [[name, { enabled, transport }]],
+    ),
+  );
+}
+
+/** Older servers can ignore projectId and send global rows. Never act on those rows. */
+export function supportsProjectMcpServers(
+  supportsEdits: boolean | undefined,
+  projectId: ProjectId,
+  answer: McpGatewayServers | null,
+): boolean {
+  return supportsEdits === true && answer?.projectId === projectId;
+}
+
+/** A project cannot shadow a server pinned by its environment's policy. */
+export function isMcpServerLocked(
+  policy: ManagedPolicySummary | undefined,
+  projectId: ProjectId | undefined,
+  name?: string,
+): boolean {
+  const paths = ["mcpServers"];
+  if (projectId !== undefined) paths.push(`projectSettingsOverrides.${projectId}.mcpServers`);
+  return paths.some((path) =>
+    name === undefined
+      ? policy?.lockedSettings.some((locked) => path === locked || path.startsWith(`${locked}.`))
+      : isManagedSettingPath(policy, `${path}.${name}`),
+  );
+}
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];

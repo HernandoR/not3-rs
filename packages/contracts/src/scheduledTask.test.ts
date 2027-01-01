@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
-import { ScheduledTaskUpsertSchedule } from "./scheduledTask.ts";
+import {
+  ScheduledTask,
+  ScheduledTaskListResult,
+  ScheduledTaskSchedule,
+  ScheduledTaskUpsertInput,
+  ScheduledTaskUpsertSchedule,
+  reportedScheduledRunStatus,
+  scheduledTaskEffectiveSendMode,
+} from "./scheduledTask.ts";
+const decodeTask = Schema.decodeUnknownSync(ScheduledTask);
+const decodeInput = Schema.decodeUnknownSync(ScheduledTaskUpsertInput);
+const decodeList = Schema.decodeUnknownSync(ScheduledTaskListResult);
+const decodeSchedule = Schema.decodeUnknownSync(ScheduledTaskSchedule);
 const decodeUpsertSchedule = Schema.decodeUnknownSync(ScheduledTaskUpsertSchedule);
 
 describe("ScheduledTaskSchedule", () => {
@@ -31,3 +43,95 @@ it.each(["literal", "{{body.bad", "{{unknown.field}}"])(
     ).toThrow();
   },
 );
+
+describe("WebhookFilterPath", () => {
+  it.each(["body", "headers.x-event", "body.items[].name", "body.[].id"])(
+    "accepts valid filter path %s",
+    (path) => {
+      expect(decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] })).toEqual({
+        type: "webhook",
+        filters: [{ path, op: "exists" }],
+      });
+    },
+  );
+
+  it.each(["body.", "body..action", "body.action.", "query.", "body.a. .b", "unknown.action"])(
+    "rejects invalid filter path %s on save",
+    (path) => {
+      expect(() =>
+        decodeUpsertSchedule({ type: "webhook", filters: [{ path, op: "exists" }] }),
+      ).toThrow();
+    },
+  );
+
+  it.each(["body..action", "body.action."])("keeps legacy filter path %s readable", (path) => {
+    expect(
+      decodeSchedule({ type: "webhook", signature: null, filters: [{ path, op: "exists" }] }),
+    ).toEqual({
+      type: "webhook",
+      signature: null,
+      filters: [{ path, op: "exists" }],
+    });
+  });
+});
+
+describe("scheduled task compatibility", () => {
+  const legacy = {
+    id: "task",
+    title: "Test",
+    prompt: "Review",
+    enabled: true,
+    projectId: "project",
+    schedule: { type: "interval", everyMs: 60000 },
+    threadId: "existing",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: "codex", model: "fixture" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "agent",
+    creationSource: "mcp",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+  };
+
+  it("retains old rows, defaults delivery to queue and decodes the new metadata", () => {
+    const source = { threadId: "origin", environmentId: "linked", title: "Planner" };
+    const current = {
+      ...legacy,
+      id: "new",
+      sendMode: "auto",
+      gateScript: "git diff --quiet",
+      createdFrom: source,
+      lastRunStatus: "succeeded",
+      lastRunQueued: true,
+      lastRunInProgress: true,
+    };
+    const { tasks } = decodeList({
+      tasks: [legacy, current],
+    });
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]).toMatchObject({ ...legacy, sendMode: "queue" });
+    expect(tasks[1]).toMatchObject(current);
+    expect(scheduledTaskEffectiveSendMode(tasks[1]!)).toBe("auto");
+    expect(scheduledTaskEffectiveSendMode({ ...tasks[1]!, threadMode: "fresh_session" })).toBe(
+      "queue",
+    );
+    expect(scheduledTaskEffectiveSendMode({ ...tasks[1]!, threadId: null })).toBe("queue");
+    expect(reportedScheduledRunStatus(tasks[1]!)).toBe("queued");
+    expect(reportedScheduledRunStatus({ ...tasks[1]!, lastRunQueued: false })).toBe("running");
+    expect(reportedScheduledRunStatus({ ...tasks[1]!, lastRunStatus: "failed" })).toBe("failed");
+  });
+
+  it("distinguishes preserving a gate from clearing it and validates edited fields", () => {
+    expect(decodeInput(legacy)).not.toHaveProperty("gateScript");
+    expect(decodeInput({ ...legacy, gateScript: null })).toHaveProperty("gateScript", null);
+    expect(() => decodeInput({ ...legacy, gateScript: " " })).toThrow();
+    expect(() => decodeInput({ ...legacy, sendMode: "interrupt" })).toThrow();
+    expect(() => decodeTask({ ...legacy, createdFrom: {} })).toThrow();
+  });
+});

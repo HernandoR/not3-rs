@@ -82,7 +82,7 @@ export function buildMenuItems(
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canOpenPr = !isBusy && hasOpenPr;
 
-  return [
+  const items: GitActionMenuItem[] = [
     {
       id: "commit",
       label: resolve(msg({ context: "verb, git action" })`Commit`),
@@ -99,6 +99,9 @@ export function buildMenuItems(
       kind: "open_dialog",
       dialogAction: "push",
     },
+  ];
+  if (sourceControlClients.get(gitStatus.sourceControlProvider?.kind).repositoryOnly) return items;
+  items.push(
     hasOpenPr
       ? {
           id: "pr",
@@ -115,7 +118,8 @@ export function buildMenuItems(
           kind: "open_dialog",
           dialogAction: "create_pr",
         },
-  ];
+  );
+  return items;
 }
 
 export function resolveQuickAction(
@@ -146,6 +150,9 @@ export function resolveQuickAction(
   const hasBranch = gitStatus.refName !== null;
   const hasChanges = gitStatus.hasWorkingTreeChanges;
   const hasOpenPr = gitStatus.pr?.state === "open";
+  const repositoryOnly = sourceControlClients.get(
+    gitStatus.sourceControlProvider?.kind,
+  ).repositoryOnly;
   const isAhead = gitStatus.aheadCount > 0;
   const hasDefaultBranchDelta = (gitStatus.aheadOfDefaultCount ?? gitStatus.aheadCount) > 0;
   const isBehind = gitStatus.behindCount > 0;
@@ -180,7 +187,7 @@ export function resolveQuickAction(
         action: "commit",
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || repositoryOnly) {
       return {
         label: resolve(msg("Commit & push")),
         disabled: false,
@@ -237,7 +244,7 @@ export function resolveQuickAction(
         hint: resolve(msg("No local commits to push.")),
       };
     }
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || repositoryOnly) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: false,
@@ -271,7 +278,7 @@ export function resolveQuickAction(
   }
 
   if (isAhead) {
-    if (hasOpenPr || isDefaultBranch) {
+    if (hasOpenPr || isDefaultBranch || repositoryOnly) {
       return {
         label: resolve(msg({ context: "verb, git action" })`Push`),
         disabled: false,
@@ -287,7 +294,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasOpenPr && gitStatus.hasUpstream) {
+  if (hasOpenPr && gitStatus.hasUpstream && !repositoryOnly) {
     return {
       label: resolve(msg`View ${{ shortLabel: terminology.shortLabel }}`),
       disabled: false,
@@ -295,7 +302,7 @@ export function resolveQuickAction(
     };
   }
 
-  if (hasDefaultBranchDelta && !isDefaultBranch) {
+  if (hasDefaultBranchDelta && !isDefaultBranch && !repositoryOnly) {
     return {
       label: resolve(msg`Create ${{ shortLabel: terminology.shortLabel }}`),
       disabled: false,

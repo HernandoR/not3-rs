@@ -2678,13 +2678,15 @@ dependencies = [
 
 [[package]]
 name = "not3code"
-version = "0.2.4-beta.2"
+version = "0.2.4-beta.4"
 dependencies = [
+ "arboard",
  "base64 0.22.1",
  "block2",
  "chrono",
  "drag",
  "getrandom 0.3.4",
+ "gio",
  "if-addrs",
  "keyring",
  "libc",
@@ -2721,6 +2723,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",
+ "xattr",
 ]
 
 [[package]]

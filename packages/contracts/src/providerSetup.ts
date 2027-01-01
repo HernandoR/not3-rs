@@ -38,6 +38,7 @@ export const ProviderAuthInteraction = Schema.Union([
     url: SignInUrl,
     requiresConsent: Schema.Boolean,
     acceptsCallback: Schema.optionalKey(Schema.Boolean),
+    callbackKind: Schema.optionalKey(Schema.Literals(["url", "code"])),
   }),
   Schema.Struct({
     type: Schema.Literal("deviceCode"),
@@ -64,6 +65,15 @@ export const ProviderAuthInteraction = Schema.Union([
   }),
 ]);
 export type ProviderAuthInteraction = typeof ProviderAuthInteraction.Type;
+
+/** Older Claude servers expect the code shown on claude.ai. Other legacy flows use a redirect URL. */
+export function providerAuthCallbackKind(
+  driver: string,
+  interaction: ProviderAuthInteraction | null | undefined,
+): "url" | "code" {
+  const explicit = interaction?.type === "browser" ? interaction.callbackKind : undefined;
+  return explicit ?? (driver === "claudeAgent" ? "code" : "url");
+}
 
 export const ProviderAuthResponse = Schema.Union([
   Schema.Struct({

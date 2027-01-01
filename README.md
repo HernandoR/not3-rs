@@ -16,6 +16,18 @@ Get the latest release of Not3 Code for your system:
 
 All releases are on the [Releases page](https://github.com/HernandoR/not3-rs/releases). Installed apps update themselves.
 
+## Scheduled tasks
+
+Open **Settings → Scheduled tasks**, choose a machine and a project, then schedule a prompt once, at a fixed local time or on an interval. Keep Ferrum running on that machine. Fixed times follow the server’s time zone.
+
+For a busy thread, **Queue** waits for the current turn to finish. **Steer or start** sends the prompt to the running turn if it can accept input and queues it otherwise. See the [0.1.18 compatibility notes](docs/developer/t3-0.1.18.md) for the client changes and upgrade behavior.
+
+## Feedback
+
+Open **Help → Feedback** or **Settings → About → Feedback** in Not3 Code to preview a report with your app version, OS and recent diagnostic events. On iPhone or iPad, tap **Feedback** on the pairing screen or beside **Threads**. You can exclude the log before opening GitHub. Only you can submit the report.
+
+If you cannot open the app, [open a prefilled GitHub issue draft](https://github.com/HernandoR/not3-rs/issues/new?body=%23%23%20What%20happened%3F%0A%0A%23%23%20Steps%20to%20reproduce%0A1.%20%0A%0A%23%23%20What%20did%20you%20expect%3F%0A%0A%23%23%20Environment%0A-%20Not3%20Code%20version%0A-%20OS%0A%0A%23%23%20Session%20log%20%28optional%29%0AOnly%20include%20diagnostic%20information%20you%20are%20comfortable%20sharing%20publicly.). This link includes the template only. Review the public report and submit it yourself on GitHub.
+
 ## Why This Template?
 
 Most Tauri starters give you a blank canvas. This template gives you a **working application** with patterns already established:

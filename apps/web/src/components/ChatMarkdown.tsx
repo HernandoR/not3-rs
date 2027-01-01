@@ -110,6 +110,8 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
+import { FileLinkOpenerContext } from "./files/fileLinkOpener";
+import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
@@ -681,6 +683,8 @@ function useChatMarkdownState(
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const downloadFile = useFileDownload(environmentId);
+  const openFileLink = use(FileLinkOpenerContext);
+  const copyFile = useFileCopy(environmentId);
   const canUseShellActions =
     canOperateHost &&
     canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
@@ -991,7 +995,11 @@ function useChatMarkdownState(
     }
     return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
   };
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+  const openFileInPanel = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+    isDirectory: boolean,
+  ) => {
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
@@ -1001,16 +1009,15 @@ function useChatMarkdownState(
       projects.find(
         (project) => project.environmentId === environmentId && project.id === shell?.projectId,
       )?.workspaceRoot;
-    const openAt = (path: string) =>
-      useRightPanelStore
-        .getState()
-        .openFile(
-          threadRef,
-          cwd && panelRoot !== undefined && cwd !== panelRoot
-            ? resolveWorkspaceFilePath(path, cwd)
-            : path,
-          fileLinkMeta.line,
-        );
+    const resolvePath = (path: string) =>
+      cwd && panelRoot !== undefined && cwd !== panelRoot
+        ? resolveWorkspaceFilePath(path, cwd)
+        : path;
+    if (isDirectory) {
+      useRightPanelStore.getState().openFile(threadRef, resolvePath(panelPath));
+      return;
+    }
+    const openAt = (path: string) => openFileLink(threadRef, resolvePath(path), fileLinkMeta.line);
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1076,7 +1083,6 @@ function useChatMarkdownState(
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
-        line={fileLinkMeta.line}
         label={fileLinkLabel(
           {
             path: fileLinkMeta.filePath,
@@ -1110,7 +1116,7 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
@@ -1127,6 +1133,15 @@ function useChatMarkdownState(
           downloadFile && cwd && !isAppBundle
             ? () =>
                 downloadFile(
+                  cwd,
+                  resolveHostPath().then(({ absolutePath }) => absolutePath),
+                )
+            : undefined
+        }
+        onCopyFile={
+          copyFile && cwd && !isAppBundle
+            ? () =>
+                copyFile(
                   cwd,
                   resolveHostPath().then(({ absolutePath }) => absolutePath),
                 )

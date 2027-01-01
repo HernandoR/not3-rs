@@ -547,6 +547,41 @@ export function createModelSelection(
   return selections.length > 0 ? { ...base, options: selections } : base;
 }
 
+export function normalizeSelectionOptions(
+  selection: ModelSelection,
+  driver: string | undefined,
+  capabilities: ModelCapabilities | null | undefined,
+): ModelSelection {
+  if (!capabilities || !selection.options?.length || driver === "antigravity") return selection;
+  let selections = selection.options;
+  if (driver === "codex") {
+    const saved = getModelSelectionStringOptionValue(selection, "serviceTier");
+    const tier = capabilities.optionDescriptors?.find(({ id }) => id === "serviceTier");
+    const wantsFast =
+      saved === "fast" ||
+      saved === "priority" ||
+      (saved === undefined && getModelSelectionBooleanOptionValue(selection, "fastMode"));
+    if (wantsFast && tier?.type === "select" && !tier.options.some(({ id }) => id === saved)) {
+      const fast =
+        tier.options.find(({ id }) => id === "fast" || id === "priority") ??
+        tier.options.find(({ label }) => label === "Fast");
+      if (fast) {
+        selections = [
+          ...selections.filter(({ id }) => id !== "serviceTier"),
+          { id: "serviceTier", value: fast.id },
+        ];
+      }
+    }
+  }
+  const options = buildExplicitProviderOptionSelectionsFromDescriptors(
+    getProviderOptionDescriptors({ caps: capabilities, selections }),
+    selections,
+  );
+  return options
+    ? { ...selection, options }
+    : { instanceId: selection.instanceId, model: selection.model };
+}
+
 /** A model picker's pick: re-picking the current model keeps its options, another model starts without any. */
 export function pickModelSelection(
   current: ModelSelection | null | undefined,

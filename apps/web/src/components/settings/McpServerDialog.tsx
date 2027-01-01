@@ -1,12 +1,15 @@
 import { BRAND_NAME } from "@t3tools/shared/brand";
-import type { AgentMcpServer, EnvironmentId, McpServerConfig } from "@t3tools/contracts";
+import type { AgentMcpServer, EnvironmentId, McpServerConfig, ProjectId } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ManagedControl } from "../ManagedPolicy";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import {
@@ -20,6 +23,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { toastManager } from "../ui/toast";
@@ -28,21 +32,27 @@ import {
   draftOf,
   draftProblem,
   keepsSavedValue,
+  mcpRemovalInput,
+  mcpServerPatch,
+  mcpStartupChoice,
   newVariableDraft,
   type McpServerDraft,
   type McpServerDraftProblem,
   type McpVariableDraft,
 } from "./mcpServerForm.logic";
 
+import { isMcpServerLocked } from "./toolsSettings.logic";
+
 type Mode =
   | { readonly kind: "add" }
   | { readonly kind: "edit"; readonly name: string; readonly config: McpServerConfig }
   | { readonly kind: "import"; readonly name: string; readonly server: AgentMcpServer };
 
-/** Adding, editing and importing an environment's MCP servers, which every agent there gets. */
+/** Add or edit servers in the selected scope, or import from an agent. */
 export function useMcpServerDialog(options: {
   readonly environmentId: EnvironmentId;
-  /** The environment's server names. */
+  readonly projectId: ProjectId | undefined;
+  /** The selected scope’s server names. */
   readonly names: ReadonlySet<string>;
   /** After a server is added, by hand or from an agent's config. */
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
@@ -64,6 +74,7 @@ export function useMcpServerDialog(options: {
             key={session.id}
             mode={session.mode}
             environmentId={options.environmentId}
+            projectId={options.projectId}
             names={options.names}
             {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
             // A save that finishes after this dialog was replaced leaves the new one open.
@@ -95,12 +106,14 @@ function initialDraft(mode: Mode): McpServerDraft {
 function McpServerForm({
   mode,
   environmentId,
+  projectId,
   names,
   onAdded,
   onClose,
 }: {
   readonly mode: Mode;
   readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | undefined;
   readonly names: ReadonlySet<string>;
   readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
@@ -111,6 +124,13 @@ function McpServerForm({
   const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [draft, setDraft] = useState(() => initialDraft(mode));
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const policy = useManagedPolicy(environmentId);
+  const managed = policy && gt`Managed by ${{ organization: policy.organization }}.`;
+  const locked = isMcpServerLocked(policy, projectId, draft.name.trim());
+  const startup = mcpStartupChoice(settings, policy, projectId, draft.name.trim());
+  const startupLabel = gt`Start with every session`;
+  const [eagerChoice, setEagerChoice] = useState<boolean | undefined>(undefined);
   const [attempted, setAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -128,7 +148,7 @@ function McpServerForm({
 
   const submit = async () => {
     setAttempted(true);
-    if (draftProblem(draft, taken) !== undefined) return;
+    if (locked || draftProblem(draft, taken) !== undefined) return;
     const name = draft.name.trim();
     const config = configOf(draft, mode.kind === "edit" ? mode.config : undefined);
     setSaving(true);
@@ -139,13 +159,19 @@ function McpServerForm({
     const moved =
       previous?.type === "http" &&
       (config.transport.type !== "http" || config.transport.url !== previous.url);
-    const signedOut = moved ? await signOut({ environmentId, input: { server: name } }) : undefined;
+    const signedOut = moved
+      ? await signOut({
+          environmentId,
+          input: mcpRemovalInput(name, projectId, settings?.eagerMcpServers !== undefined),
+        })
+      : undefined;
+    const eager = startup && !startup.locked ? eagerChoice : undefined;
     const result =
       signedOut?._tag === "Failure"
         ? signedOut
         : await save({
             environmentId,
-            input: { patch: { mcpServers: { [name]: config } } },
+            input: { patch: mcpServerPatch(name, config, projectId, eager) },
           });
     setSaving(false);
     if (result._tag === "Failure") {
@@ -172,7 +198,9 @@ function McpServerForm({
               : gt`Add ${{ server: mode.name }} to ${{ brand: BRAND_NAME }}`}
         </DialogTitle>
         <DialogDescription>
-          {mode.kind === "import" ? (
+          {projectId !== undefined ? (
+            <T>Only agents working in this project get it.</T>
+          ) : mode.kind === "import" ? (
             <T>
               Every agent gets it from <Var>{BRAND_NAME}</Var>. The agent's own config stays as it
               is.
@@ -199,7 +227,10 @@ function McpServerForm({
               autoComplete="off"
               spellCheck={false}
               aria-invalid={problem?.field === "name"}
-              onChange={(event) => update({ name: event.target.value })}
+              onChange={(event) => {
+                setEagerChoice(undefined);
+                update({ name: event.target.value });
+              }}
             />
           </Field>
           {mode.kind === "add" ? (
@@ -397,6 +428,30 @@ function McpServerForm({
               ) : null}
             </div>
           ) : null}
+          {!http && startup !== undefined ? (
+            <ManagedControl reason={startup.locked ? managed : undefined}>
+              <label className="flex items-start justify-between gap-6 text-sm">
+                <span className="grid gap-0.5">
+                  <span className="font-medium">{startupLabel}</span>
+                  <span className="text-xs text-muted-foreground">
+                    <T>
+                      Agents otherwise start it when they first use one of its tools. Turn this on
+                      for a server that watches files or opens a port.
+                    </T>
+                  </span>
+                </span>
+                <Switch
+                  aria-label={startupLabel}
+                  checked={startup.locked ? startup.eager : (eagerChoice ?? startup.eager)}
+                  disabled={saving || startup.locked}
+                  onCheckedChange={(next) =>
+                    setEagerChoice(next === startup.eager ? undefined : next)
+                  }
+                />
+              </label>
+            </ManagedControl>
+          ) : null}
+          {locked ? <p className="text-xs text-muted-foreground">{managed}</p> : null}
           {mode.kind === "import" && mode.server.dropped.length > 0 ? (
             <p className="text-xs text-muted-foreground">
               {gt`${{ brand: BRAND_NAME }} doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
@@ -413,7 +468,7 @@ function McpServerForm({
         <Button variant="outline" onClick={onClose}>
           <T>Cancel</T>
         </Button>
-        <Button type="submit" form={formId} disabled={saving} aria-busy={saving}>
+        <Button type="submit" form={formId} disabled={saving || locked} aria-busy={saving}>
           {mode.kind === "edit" ? <T>Save</T> : <T>Add server</T>}
         </Button>
       </DialogFooter>

@@ -1,4 +1,4 @@
-// Ferrum 0.1.15, orchestration protocol v2. As in mobile's threadOutboxDelivery,
+// Ferrum 0.1.15 and 0.1.18, orchestration protocol v2. As in mobile's threadOutboxDelivery,
 // leave mutations with unknown outcomes to the user to reconcile after reconnect.
 import { requestPrivateJson, validateBaseUrl } from "./pairing.ts";
 import type { Conversation, MobileClient, Session } from "./types.ts";

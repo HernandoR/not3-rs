@@ -18,6 +18,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useScratchProject } from "./useScratchProject";
 import { BRAND_NAME } from "@t3tools/shared/brand";
+import { manualTriagePrompt } from "@t3tools/shared/triagePrompt";
 
 /**
  * In-app triage: the server writes the session files and starts cloning
@@ -63,7 +64,7 @@ export function useStartTriage() {
     if (routeChanged()) return;
     // A null result means the user went elsewhere; only a throw is a failure.
     await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
-      prompt: prepared.value.prompt,
+      prompt: manualTriagePrompt(prepared.value.prompt),
     }).catch(() => fail(m(msg`${{ brand: BRAND_NAME }} could not open a new thread.`)));
   };
 

@@ -225,6 +225,7 @@ const THREAD_ENV = "thread-env";
 
 function setup(options: { readonly destination?: string | null } = {}) {
   mocks.settings = {};
+  localStorage.removeItem("t3code:voice-raw-audio:v1");
   setDestination(options.destination ?? null);
   if (!options.destination) localStorage.removeItem("t3code:voice-audio-grant:v1");
   chooseTranscriptCleanup(false);
@@ -266,6 +267,9 @@ function setDestination(environmentId: string | null) {
 }
 
 function Probe(props: {
+  readonly attachAudio?: (wav: Uint8Array<ArrayBuffer>) => Promise<void>;
+  readonly acceptsAudio?: boolean;
+  readonly environmentId?: string;
   readonly projectId?: string;
   readonly projectName?: string;
   readonly cleanup?: boolean;
@@ -274,7 +278,9 @@ function Probe(props: {
   readonly persistent?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
-    environmentId: THREAD_ENV as EnvironmentId,
+    acceptsAudio: props.acceptsAudio ?? false,
+    ...(props.attachAudio ? { attachAudio: props.attachAudio } : {}),
+    environmentId: (props.environmentId ?? THREAD_ENV) as EnvironmentId,
     projectId: props.projectId as ProjectId | undefined,
     projectName: props.projectName,
     cleanup: props.cleanup,
@@ -317,6 +323,72 @@ function expectNoAudioSent() {
   expect(mocks.transcribeCalls).toEqual([]);
   expect(mocks.statusRequests).toEqual([]);
 }
+
+it("dictates by default even when the model supports audio", async () => {
+  setup({ destination: "env-a" });
+  const attach = vi.fn(async () => {});
+  await using _screen = await render(<Probe acceptsAudio attachAudio={attach} />);
+  expect(mocks.voice.rawAudio).toBe(false);
+  await act(() => mocks.voice.start());
+  await act(() => mocks.voice.stop());
+  expect(attach).not.toHaveBeenCalled();
+  expect(mocks.transcribeCalls).toEqual(["env-a"]);
+});
+
+it("stages a WAV without sending to a transcription service or submitting the draft", async () => {
+  setup();
+  localStorage.setItem("t3code:voice-raw-audio:v1", "true");
+  using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5, -0.5])));
+  const attach = vi.fn(async (_wav: Uint8Array<ArrayBuffer>) => {});
+  const submit = vi.fn();
+  await using _screen = await render(<Probe acceptsAudio attachAudio={attach} />);
+  expect(mocks.voice.rawAudio).toBe(true);
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.state.phase).toBe("recording");
+  await act(() => mocks.voice.submitAfterDictation(submit));
+  await vi.waitFor(() => expect(attach).toHaveBeenCalledOnce());
+  const wav = attach.mock.calls[0]![0];
+  expect(new TextDecoder().decode(wav.slice(0, 4))).toBe("RIFF");
+  expect(wav.byteLength).toBe(48);
+  expect(mocks.recordingOptions).toEqual([]);
+  expect(mocks.transcribeCalls).toEqual([]);
+  expect(mocks.cleanupCalls).toEqual([]);
+  expect(mocks.committed).not.toHaveBeenCalled();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it.each(["revoked", "model changed", "thread changed", "environment changed", "project changed"])(
+  "does not attach or transcribe a raw recording after %s",
+  async (reason) => {
+    setup({ destination: "env-a" });
+    localStorage.setItem("t3code:voice-raw-audio:v1", "true");
+    using _fetch = stubGlobal("fetch", async () => new Response(new Float32Array([0.5])));
+    const attach = vi.fn(async () => {});
+    await using screen = await render(<Probe acceptsAudio attachAudio={attach} persistent />);
+    await act(() => mocks.voice.start());
+    expect(mocks.voice.state.phase).toBe("recording");
+    if (reason === "revoked") localStorage.setItem("t3code:voice-raw-audio:v1", "false");
+    if (reason === "model changed")
+      await screen.rerender(<Probe attachAudio={attach} persistent />);
+    if (reason === "environment changed")
+      await screen.rerender(
+        <Probe acceptsAudio attachAudio={attach} persistent environmentId="env-b" />,
+      );
+    if (reason === "project changed")
+      await screen.rerender(
+        <Probe acceptsAudio attachAudio={attach} persistent projectId="project-b" />,
+      );
+    if (reason === "thread changed") {
+      await screen.rerender(
+        <Probe acceptsAudio attachAudio={attach} ownerKey="another" persistent />,
+      );
+    }
+    await act(() => mocks.voice.stop());
+    expect(attach).not.toHaveBeenCalled();
+    expect(mocks.recordingOptions).toEqual([]);
+    expect(mocks.transcribeCalls).toEqual([]);
+  },
+);
 
 it.each([["nothing is configured", {}]])(
   "opens destination setup without sending audio when %s",

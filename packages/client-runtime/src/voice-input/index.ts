@@ -1,6 +1,5 @@
 export {
   VoiceInputController,
-  VOICE_RECORDING_LIMIT_SECONDS,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,
   type VoiceDraftSnapshot,
@@ -10,6 +9,7 @@ export {
   type VoiceInputState,
   type VoiceRecorder,
   type VoiceRecorderStatus,
+  type VoiceRecordingHandler,
 } from "./controller.ts";
 export {
   cancelEnvironmentSpeechModelDownload,

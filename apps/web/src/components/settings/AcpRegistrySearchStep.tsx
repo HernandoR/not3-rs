@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { pipe } from "effect/Function";
 import {
   ACP_REGISTRY_MAX_AGENTS,
@@ -31,7 +32,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import { providerClients } from "./providerDriverMeta";
+import { nativeRegistryAgentIds } from "./providerDriverMeta";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function errorMessage(error: unknown): string {
@@ -41,9 +42,6 @@ function errorMessage(error: unknown): string {
 }
 
 const ACP_REGISTRY_SEARCH_DEBOUNCE_MS = 300;
-const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
-  providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
-);
 
 function applyAcpRegistryPrepareResult(
   agent: AcpRegistrySearchAgent,
@@ -161,8 +159,9 @@ export function AcpRegistrySearchStep({
     void registry.prepare(agent, onPrepared);
   };
 
-  const results =
-    search.data?.agents.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+  const nativeAgents = nativeRegistryAgentIds(providers);
+  const results = search.data?.agents.filter((agent) => !nativeAgents.has(agent.id)) ?? null;
   const isInitialSearch = search.isPending && results === null;
   const isRefreshing = search.isPending && results !== null;
   const resultCount = results?.length ?? 0;

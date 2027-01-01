@@ -15,6 +15,7 @@ import {
   formatShortcutLabel,
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
+  isTerminalFindShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
   resolveChatShortcutCommand,
@@ -671,5 +672,30 @@ describe("composer and pull request shortcuts", () => {
       "composer.sendAndNextThread",
     );
     assert.isAbove(reads, 0);
+  });
+});
+
+describe("isTerminalFindShortcut", () => {
+  it("accepts the platform find chord, including non-Latin keyboard layouts", () => {
+    assert.isTrue(isTerminalFindShortcut(event({ key: "f", metaKey: true }), "MacIntel"));
+    assert.isTrue(
+      isTerminalFindShortcut(
+        event({ key: "А", code: "KeyF", ctrlKey: true, shiftKey: true }),
+        "Linux x86_64",
+      ),
+    );
+    assert.isTrue(
+      isTerminalFindShortcut(event({ key: "F", ctrlKey: true, shiftKey: true }), "Win32"),
+    );
+  });
+
+  it("leaves Ctrl+F to the shell and ignores key releases and extra modifiers", () => {
+    assert.isFalse(isTerminalFindShortcut(event({ key: "f", ctrlKey: true }), "Linux x86_64"));
+    assert.isFalse(
+      isTerminalFindShortcut(event({ key: "f", metaKey: true, type: "keyup" }), "MacIntel"),
+    );
+    assert.isFalse(
+      isTerminalFindShortcut(event({ key: "f", metaKey: true, altKey: true }), "MacIntel"),
+    );
   });
 });

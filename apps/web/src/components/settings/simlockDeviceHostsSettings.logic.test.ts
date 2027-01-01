@@ -5,6 +5,7 @@ import { SecretProviderId, type EnvironmentId } from "@t3tools/contracts";
 import {
   newSimlockDeviceHost,
   planSimlockDeviceHostSave,
+  simlockHostAccess,
 } from "./simlockDeviceHostsSettings.logic";
 
 const host = {
@@ -14,6 +15,23 @@ const host = {
 };
 
 describe("Simlock device host settings", () => {
+  it("checks legacy opt-in, host support and managed settings for each destination", () => {
+    const enabled = { supportsSimlockHosts: true };
+    expect(simlockHostAccess({}, enabled, undefined)).toBe("editable");
+    expect(simlockHostAccess({ simlockDeviceHostsEnabled: true }, enabled, undefined)).toBe(
+      "editable",
+    );
+    expect(simlockHostAccess({ simlockDeviceHostsEnabled: false }, enabled, undefined)).toBe(
+      "unavailable",
+    );
+    expect(simlockHostAccess({}, enabled, { lockedSettings: ["simlockDeviceHosts"] })).toBe(
+      "managed",
+    );
+    expect(simlockHostAccess({}, {}, undefined)).toBe("unavailable");
+    expect(simlockHostAccess({}, undefined, undefined)).toBe("unavailable");
+    expect(simlockHostAccess(undefined, enabled, undefined)).toBe("unavailable");
+  });
+
   it("saves the shared fields everywhere and each environment's own token, if it has one", () => {
     const mbp = "mbp" as EnvironmentId;
     const cups = "cups" as EnvironmentId;

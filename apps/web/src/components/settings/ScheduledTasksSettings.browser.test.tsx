@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
@@ -32,6 +32,7 @@ const task: ScheduledTask = {
   schedule: { type: "interval", everyMs: 60_000 },
   projectId,
   threadId: ThreadId.make("older-thread"),
+  sendMode: "queue",
   workspaceStrategy: { type: "root" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",
@@ -61,6 +62,8 @@ const threadFamilyRead = {
 
 const state = vi.hoisted(() => ({
   connected: true,
+  taskCapabilities: {} as Record<string, boolean>,
+  pendingPhase: null as "connecting" | "connected" | null,
   tasksLoaded: true,
   remove: vi.fn(),
   tasks: [] as ScheduledTask[],
@@ -70,6 +73,7 @@ const state = vi.hoisted(() => ({
   upsert: vi.fn(),
 }));
 const secondaryId = EnvironmentId.make("secondary");
+const machineConnected = Atom.make(true);
 const permissions = new Map<string, Atom.Writable<boolean>>();
 type TaskList = { readonly tasks: ReadonlyArray<ScheduledTask>; readonly timeZone: string };
 // The list each machine streams when several are in scope; unset machines are still loading.
@@ -84,6 +88,8 @@ function taskList(id: string) {
 
 function setup() {
   state.connected = true;
+  state.taskCapabilities = {};
+  state.pendingPhase = null;
   state.tasksLoaded = true;
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   state.tasks = [task];
@@ -112,9 +118,14 @@ function environment() {
     environmentId,
     label: "Laptop",
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
-    connection: { phase: state.connected ? "connected" : "disconnected" },
+    connection: { phase: state.pendingPhase ?? (state.connected ? "connected" : "disconnected") },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: "linux",
+            capabilities: { oneTimeSchedules: true, ...state.taskCapabilities },
+          },
+        }
       : null,
   };
 }
@@ -184,8 +195,13 @@ vi.mock(import("../../state/query"), async (original) => ({
 }));
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
-  useEnvironment: ((id: EnvironmentId) =>
-    id === secondaryId ? secondaryEnvironment() : environment()) as never,
+  useEnvironment: function useTestEnvironment(id: EnvironmentId) {
+    const connected = useAtomValue(machineConnected);
+    if (id === secondaryId) return secondaryEnvironment();
+    return connected
+      ? environment()
+      : { ...environment(), connection: { phase: "disconnected" }, serverConfig: null };
+  } as never,
 }));
 vi.mock(import("../../state/entities"), async (original) => ({
   ...(await original()),
@@ -278,7 +294,7 @@ describe("ScheduledTasksSettings", () => {
     );
   });
 
-  it.each([false])(
+  it.each([false, true])(
     "keeps model options when the same model is reselected (existing task: %s)",
     async (editing) => {
       const selection = setupEffortTask();
@@ -339,6 +355,142 @@ describe("ScheduledTasksSettings", () => {
       }),
     );
   });
+  it("shows queued and running outcomes and links to the scheduling thread", async () => {
+    setup();
+    const accepted = {
+      ...task,
+      lastRunStatus: "succeeded" as const,
+      lastRunInProgress: true,
+      createdFrom: { threadId: ThreadId.make("source"), title: "Weekly planner" },
+    };
+    state.tasks = [{ ...accepted, lastRunQueued: true }];
+    await using screen = await render(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("Queued", { exact: true })).toBeVisible();
+    await expect.element(screen.getByRole("link", { name: "Weekly planner" })).toBeVisible();
+    state.tasks = [accepted];
+    await screen.rerender(<ScheduledTasksSettings />);
+    await expect.element(screen.getByText("Running", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Succeeded", { exact: true })).not.toBeInTheDocument();
+  });
+
+  it("shows delivery for continuing threads and saves a trimmed gate", async () => {
+    setupEffortTask();
+    state.taskCapabilities = {
+      scheduledTaskThreadModes: true,
+      scheduledTaskSendMode: true,
+      scheduledTaskGateScripts: true,
+    };
+    state.tasks = [{ ...state.tasks[0]!, threadMode: "continue" }];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await page.getByRole("combobox", { name: "Delivery" }).click();
+    await page.getByRole("option", { name: "Steer or start" }).click();
+    await page.getByRole("textbox", { name: /Gate script/ }).fill("  git diff --quiet  ");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          threadMode: "continue",
+          sendMode: "auto",
+          gateScript: "git diff --quiet",
+        }),
+      }),
+    );
+  });
+
+  it("clears a saved gate explicitly and keeps an unedited delivery mode", async () => {
+    setupEffortTask();
+    state.taskCapabilities = { scheduledTaskSendMode: true, scheduledTaskGateScripts: true };
+    state.tasks = [
+      {
+        ...state.tasks[0]!,
+        threadMode: "fresh_session",
+        sendMode: "auto",
+        gateScript: "git diff --quiet",
+      },
+    ];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByRole("combobox", { name: "Delivery" })).not.toBeInTheDocument();
+    const gate = page.getByRole("textbox", { name: /Gate script/ });
+    await expect.element(gate).toHaveValue("git diff --quiet");
+    await gate.fill("");
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    const { input } = state.upsert.mock.calls[0]![1];
+    expect(input).toHaveProperty("gateScript", null);
+    expect(input).not.toHaveProperty("sendMode");
+  });
+
+  it("keeps older servers on their existing payload shape", async () => {
+    setupEffortTask();
+    state.tasks = [{ ...state.tasks[0]!, threadMode: "continue" }];
+    await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />);
+    await expect.element(page.getByRole("combobox", { name: "Delivery" })).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("textbox", { name: /Gate script/ }))
+      .not.toBeInTheDocument();
+    await page.getByRole("button", { name: "Save task" }).click();
+    await vi.waitFor(() => expect(state.upsert).toHaveBeenCalledOnce());
+    const { input } = state.upsert.mock.calls[0]![1];
+    expect(input).not.toHaveProperty("gateScript");
+    expect(input).not.toHaveProperty("sendMode");
+    expect(input).not.toHaveProperty("threadMode");
+  });
+
+  it("shows loading instead of disconnected while a machine's config is pending", async () => {
+    setup();
+    state.connected = false;
+    await using screen = await render(<ScheduledTasksSettings />);
+    for (const phase of ["connecting", "connected"] as const) {
+      state.pendingPhase = phase;
+      await screen.rerender(<ScheduledTasksSettings key={phase} />);
+      await expect
+        .element(screen.getByRole("status", { name: "Loading scheduled tasks…" }))
+        .toBeVisible();
+      await expect.element(screen.getByText("Environment disconnected")).not.toBeInTheDocument();
+    }
+    state.secondary = true;
+    await screen.rerender(<ScheduledTasksSettings key="multi" />);
+    await expect.element(screen.getByText(/Not connected/)).not.toBeInTheDocument();
+    state.pendingPhase = null;
+    await screen.rerender(<ScheduledTasksSettings key="disconnected" />);
+    await expect.element(screen.getByText(/Not connected: Laptop/)).toBeVisible();
+  });
+
+  it("keeps unsaved edits across a disconnect and requires reconnection before saving", async () => {
+    setupEffortTask();
+    state.taskCapabilities = { scheduledTaskGateScripts: true };
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    await using _screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ScheduledTasksSettings taskId={task.id} />
+      </RegistryContext.Provider>,
+    );
+    await fillTitleAndPrompt();
+    const gate = page.getByRole("textbox", { name: /Gate script/ });
+    await gate.fill("git diff --quiet");
+    const save = page.getByRole("button", { name: "Save task" });
+    await act(() => registry.set(machineConnected, false));
+    await expect.element(save).toBeDisabled();
+    await expect.element(page.getByRole("textbox", { name: "Name" })).toHaveValue("Effort task");
+    await act(() => registry.set(machineConnected, true));
+    await expect.element(save).toBeEnabled();
+    await expect.element(gate).toHaveValue("git diff --quiet");
+    await save.click();
+    await vi.waitFor(() =>
+      expect(state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          id: task.id,
+          title: "Effort task",
+          prompt: "Review issues",
+          gateScript: "git diff --quiet",
+        }),
+      }),
+    );
+  });
+
   it("creates on a permitted secondary and reacts to permission changes", async () => {
     setup();
     state.secondary = true;

@@ -160,6 +160,14 @@
       "types": "./src/unconfirmedSideChatFork.ts",
       "default": "./src/unconfirmedSideChatFork.ts"
     },
+    "./scheduled-task-model": {
+      "types": "./src/scheduledTaskModel.ts",
+      "default": "./src/scheduledTaskModel.ts"
+    },
+    "./scheduled-task-send-mode": {
+      "types": "./src/scheduledTaskSendMode.ts",
+      "default": "./src/scheduledTaskSendMode.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
@@ -483,6 +491,10 @@
     "./state/workspace": {
       "types": "./src/state/workspace.ts",
       "default": "./src/state/workspace.ts"
+    },
+    "./state/thread-groups": {
+      "types": "./src/state/threadGroups.ts",
+      "default": "./src/state/threadGroups.ts"
     },
     "./state/thread-list": {
       "types": "./src/state/threadList.ts",

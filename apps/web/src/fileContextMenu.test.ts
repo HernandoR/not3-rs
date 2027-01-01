@@ -6,6 +6,8 @@ import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
+  copyFile: vi.fn(),
+  useFileCopy: vi.fn<() => null | ((cwd: string, path: string) => void)>(() => null),
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
 }));
@@ -26,6 +28,7 @@ vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
 }));
+vi.mock("./components/files/useFileCopy", () => ({ useFileCopy: state.useFileCopy }));
 vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
 vi.mock(import("./remoteOpen"), async (original) => ({
@@ -54,6 +57,26 @@ describe("useFileContextMenu", () => {
     await menu.activate("open", BASE_TARGET);
     await menu.activate("editor:vscode", BASE_TARGET);
     expect(state.openInEditor).not.toHaveBeenCalled();
+  });
+
+  it("copies a file only on the selected machine, even without an editor", async () => {
+    state.remoteOpen = { state: { mode: "remote-unavailable" }, isResolved: true };
+    state.useFileCopy.mockReturnValueOnce(state.copyFile);
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+    expect(menu.buildItems(BASE_TARGET)).toEqual([{ id: "copy-file", label: "Copy file" }]);
+    await menu.activate("copy-file", BASE_TARGET);
+    expect(state.copyFile.mock.calls).toEqual([
+      ["/workspace/project", "/workspace/project/src/index.ts"],
+    ]);
+    for (const target of [
+      { ...BASE_TARGET, isDirectory: true },
+      { ...BASE_TARGET, environmentId: EnvironmentId.make("other-machine") },
+      { ...BASE_TARGET, workspaceRoot: undefined },
+    ]) {
+      expect(menu.buildItems(target)).toEqual([]);
+      await menu.activate("copy-file", target);
+    }
+    expect(state.copyFile).toHaveBeenCalledTimes(1);
   });
 
   it("opens files over SSH remote links instead of on the server host", async () => {

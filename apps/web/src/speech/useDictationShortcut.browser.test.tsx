@@ -119,6 +119,31 @@ const recording = () => ({
   state: { phase: "recording" as const, error: null, errorAction: null },
 });
 
+it("lets Escape close the terminal find bar before cancelling dictation", async () => {
+  const speech = recording();
+  await using screen = await render(
+    <>
+      <Probe speech={speech} />
+      <div data-terminal-owner="drawer">
+        <div role="search">
+          <input aria-label="Find in terminal" />
+          <button type="button">Next</button>
+        </div>
+        <textarea aria-label="Terminal" />
+      </div>
+    </>,
+  );
+  for (const control of [
+    screen.getByRole("textbox", { name: "Find in terminal" }).element(),
+    screen.getByRole("button", { name: "Next" }).element(),
+  ]) {
+    expect(control.dispatchEvent(escape())).toBe(true);
+  }
+  expect(speech.cancel).not.toHaveBeenCalled();
+  screen.getByRole("textbox", { name: "Terminal" }).element().dispatchEvent(escape());
+  expect(speech.cancel).toHaveBeenCalledOnce();
+});
+
 it("cancels the recording on Escape outside other shown dictation editors", async () => {
   const speech = recording();
   const reviewRef = createRef<HTMLTextAreaElement>();

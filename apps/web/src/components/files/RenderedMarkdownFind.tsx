@@ -51,6 +51,8 @@ interface RowMatches {
   readonly runs: readonly FindRun[];
   /** Each match's offset in the text of its run. */
   readonly offsets: Int32Array;
+  /** Whitespace runs and decomposed characters change the length in the source. */
+  readonly lengths: Int32Array;
   /** The index of each run's first match, then the row's match count. */
   readonly runStarts: Int32Array;
   /** The registered ranges of the row's matches; none when there are too many. */
@@ -58,9 +60,8 @@ interface RowMatches {
 }
 
 function matchRange(
-  matches: Pick<RowMatches, "runs" | "offsets" | "runStarts">,
+  matches: Pick<RowMatches, "runs" | "offsets" | "lengths" | "runStarts">,
   index: number,
-  length: number,
 ): Range | null {
   const { runStarts } = matches;
   // The last run that starts at or before the match.
@@ -72,12 +73,14 @@ function matchRange(
     else high = mid - 1;
   }
   const run = matches.runs[low];
-  return run ? findRunRange(run, matches.offsets[index]!, length) : null;
+  return run ? findRunRange(run, matches.offsets[index]!, matches.lengths[index]!) : null;
 }
 
 function indexRowMatches(row: Element, query: string): RowMatches {
   const runs = collectFindRuns(row);
-  const found = runs.map((run) => findThreadSearchOccurrences(run.text, query));
+  const sourceLengths: number[] = [];
+  const found = runs.map((run) => findThreadSearchOccurrences(run.text, query, sourceLengths));
+  const lengths = Int32Array.from(sourceLengths);
   const runStarts = new Int32Array(runs.length + 1);
   for (const [index, offsets] of found.entries()) {
     runStarts[index + 1] = runStarts[index]! + offsets.length;
@@ -87,18 +90,18 @@ function indexRowMatches(row: Element, query: string): RowMatches {
   const painted: Range[] = [];
   if (offsets.length <= MAX_PAINTED_PER_ROW) {
     for (let index = 0; index < offsets.length; index++) {
-      const range = matchRange({ runs, offsets, runStarts }, index, query.length);
+      const range = matchRange({ runs, offsets, lengths, runStarts }, index);
       if (range) painted.push(range);
     }
   }
-  return { runs, offsets, runStarts, painted };
+  return { runs, offsets, lengths, runStarts, painted };
 }
 
 /** The first match whose bottom is below `top`, or the match count when there is none. */
-function firstMatchBelow(matches: RowMatches, top: number, length: number): number {
+function firstMatchBelow(matches: RowMatches, top: number): number {
   const count = matches.offsets.length;
   const isBelow = (index: number) =>
-    (matchRange(matches, index, length)?.getBoundingClientRect().bottom ?? 0) > top;
+    (matchRange(matches, index)?.getBoundingClientRect().bottom ?? 0) > top;
   if (count <= MAX_SCANNED_FOR_VIEW) {
     for (let index = 0; index < count; index++) if (isBelow(index)) return index;
     return count;
@@ -234,7 +237,7 @@ export function RenderedMarkdownFind(props: {
       if (!row || !matches || index < 0) clearActive();
       else if (active?.row !== row || active.index !== index) {
         clearActive();
-        const range = matchRange(matches, index, query.length);
+        const range = matchRange(matches, index);
         if (range) {
           active = { row, index, range };
           highlights?.active.add(range);
@@ -269,7 +272,7 @@ export function RenderedMarkdownFind(props: {
         last = rowIndex(row);
         if (row.getBoundingClientRect().bottom <= top) continue;
         const matches = rows.get(row)!;
-        const occurrence = firstMatchBelow(matches, top, query.length);
+        const occurrence = firstMatchBelow(matches, top);
         if (occurrence < matches.offsets.length) return { row: last, occurrence };
       }
       return { row: last + 1, occurrence: 0 };

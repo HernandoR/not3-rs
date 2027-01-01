@@ -1,3 +1,4 @@
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { msg, plural, part } from "gt-react";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
@@ -102,6 +103,7 @@ export function useComposerStash(input: {
   readonly readTerminalContexts: () => ComposerThreadDraftState["terminalContexts"];
   readonly routeThreadRef: ChatComposerProps["routeThreadRef"];
   readonly projectSelectionRequired: boolean;
+  readonly hasPendingKeys?: boolean;
   readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
   readonly activePendingProgress: PendingUserInputProgress | null;
   readonly prompt: string;
@@ -232,7 +234,11 @@ export function useComposerStash(input: {
 
   const restoreStashEntry = async (menuEntry: PromptStashEntry) => {
     const filesToVerify = menuEntry.files ?? [];
-    if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
+    if (
+      (pastedSecretReferenceFiles(menuEntry.prompt).length > 0 &&
+        menuEntry.secretEnvironmentId !== environmentId) ||
+      filesToVerify.some((file) => file.environmentId !== environmentId)
+    ) {
       toastManager.add({
         type: "error",
         title: m(msg("Stashed files belong to another environment")),
@@ -598,6 +604,13 @@ export function useComposerStash(input: {
   const deleteStashEntryStable = useStableCallback(deleteStashEntry);
 
   const stashCurrentPrompt = async () => {
+    if (input.hasPendingKeys) {
+      toastManager.add({
+        type: "info",
+        title: m(msg("Secure or remove pending keys before stashing.")),
+      });
+      return;
+    }
     // Stashing clears the draft. A pasted attachment still downloading would then land in the
     // emptied composer instead of travelling with the entry it belongs to.
     if (pendingDraftWork.has(attachmentTargetKey)) {
@@ -711,6 +724,9 @@ export function useComposerStash(input: {
         id: entryId,
         createdAt: new Date().toISOString(),
         prompt,
+        ...(pastedSecretReferenceFiles(prompt).length > 0
+          ? { secretEnvironmentId: environmentId }
+          : {}),
         attachments: [],
         ...(stashedFiles.length > 0 ? { files: stashedFiles } : {}),
         droppedImageNames: [],

@@ -100,7 +100,12 @@ impl LaunchRequest {
         ] {
             script.push_str(&format!("{name}={value}\n"));
         }
+        // A probe can exit before sh has consumed a script larger than the
+        // pipe buffer. Parse one compound command before doing any work so
+        // the writer sees no broken pipe and a truncated launch cannot run.
+        script.push_str("{\n");
         script.push_str(LAUNCHER_SCRIPT);
+        script.push_str("\n}\n");
         script
     }
 

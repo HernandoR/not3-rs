@@ -231,6 +231,8 @@ export interface ComposerPromptEditorProps {
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => void;
+  /** Null keeps the original drop. A string replaces all clipboard formats, including HTML. */
+  onExternalTextDrop?: ((text: string) => string | null) | undefined;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
 }
 
@@ -1151,6 +1153,7 @@ function ComposerPromptEditorTiptapInner(
     onCitationSubmitAndSend,
     onCitationDraftSave,
     onPaste,
+    onExternalTextDrop,
     editorRef,
     restoreFocusRef,
   } = props;
@@ -1167,6 +1170,7 @@ function ComposerPromptEditorTiptapInner(
     onCommandKeyDown,
     isPathQueryActive,
     importContextFragment,
+    onExternalTextDrop,
   }));
 
   const { environmentId } = use(ComposerContextActionsContext);
@@ -1744,10 +1748,22 @@ function ComposerPromptEditorTiptapInner(
         },
         handleDrop: (view, event, _slice, moved) => {
           const data = event.dataTransfer;
-          // Files and drags that start inside the editor keep ProseMirror's own drop.
-          if (moved || view.dragging || !data || data.files.length > 0) return false;
+          // Internal drags already belong to this document. File drops can also
+          // carry plain text, which ProseMirror would otherwise insert on its own.
+          if (moved || view.dragging || !data) return false;
+          const plain = readPastedPlainText(data);
+          if (!plain) return false;
+          // ProseMirror already has a slice of the original drop. Once the composer
+          // takes out keys, never fall through to that slice or restore rich content.
+          const filtered = readCallbacks().onExternalTextDrop?.(plain) ?? null;
+          if (filtered === null && data.files.length > 0) return false;
+          if (filtered === "") {
+            view.focus();
+            return true;
+          }
+          const safePaste = filtered === null ? null : { text: filtered, context: null };
           const target = view.posAtCoords({ left: event.clientX, top: event.clientY });
-          if (!target || !readPastedPlainText(data)) return false;
+          if (!target) return safePaste !== null;
           let pos = target.pos;
           const $target = view.state.doc.resolve(pos);
           if (!$target.parent.inlineContent) {
@@ -1761,9 +1777,20 @@ function ComposerPromptEditorTiptapInner(
               const index = $target.index();
               const paragraph = view.state.schema.nodes.paragraph!;
               // Between list items a paragraph does not fit; ProseMirror's drop adds an item there.
-              if (!$target.parent.canReplaceWith(index, index, paragraph)) return false;
-              view.focus();
-              return insertClipboardText(view, readPastedComposerClipboard(data, literalText), pos);
+              if ($target.parent.canReplaceWith(index, index, paragraph)) {
+                view.focus();
+                return insertClipboardText(
+                  view,
+                  safePaste ?? readPastedComposerClipboard(data, literalText),
+                  pos,
+                );
+              }
+              if (!safePaste) return false;
+              const nearby =
+                TextSelection.findFrom($target, 1, true) ??
+                TextSelection.findFrom($target, -1, true);
+              if (!nearby) return true;
+              pos = nearby.from;
             }
           }
           view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)));
@@ -1771,7 +1798,7 @@ function ComposerPromptEditorTiptapInner(
           view.focus();
           return insertClipboardText(
             view,
-            readPastedComposerClipboard(data, literalText || isInCode(view)),
+            safePaste ?? readPastedComposerClipboard(data, literalText || isInCode(view)),
           );
         },
       },

@@ -1,6 +1,14 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
+import {
+  DownloadIcon,
+  CopyIcon,
+  CheckIcon,
+  Code2Icon,
+  EyeIcon,
+  QuoteIcon,
+  Table2Icon,
+} from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -122,7 +130,7 @@ import {
   remapFileCommentAnnotations,
   promptFileCommentEntries,
 } from "./fileCommentAnnotations";
-import { installFileEditorDismissal } from "./fileEditorDismissal";
+import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_LINK_REVEAL_UNSAFE_CSS,
@@ -131,7 +139,16 @@ import {
   FileSurfaceFailure,
   FileSurfaceLoading,
 } from "./fileSurfaceChrome";
-import SourceFilePreview from "./ReadOnlySourcePreview";
+import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
+import {
+  type FileLineSelectionRange,
+  FileSelectionToolbar,
+  hasNonCollapsedEditorSelection,
+  type ResolvedFileSelection,
+  resolveEditorSelectedLineRange,
+  resolveMountedLineSelectionPlacement,
+  resolveVisibleSelectionPlacement,
+} from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
@@ -140,6 +157,8 @@ import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
   isMarkdownPreviewFile,
+  RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY,
+  RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
@@ -166,12 +185,15 @@ interface FilePreviewPanelProps {
   attachment?: ChatFileAttachment;
   onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
+  /** Shown over the chat to read one file: Markdown opens rendered and the explorer closed. */
+  dialog?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
+  onSettleReveal?: ((relativePath: string, revealRequestId: number) => void) | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
@@ -186,7 +208,6 @@ const MermaidFilePreview = lazy(() =>
 );
 
 const FILE_EXPLORER_STORAGE_KEY = "t3code.fileExplorerOpen";
-const RENDER_MARKDOWN_STORAGE_KEY = "t3code.renderMarkdown";
 const RENDER_BROWSER_FILE_STORAGE_KEY = "t3code.renderBrowserFile";
 const RENDER_TABLE_STORAGE_KEY = "t3code.renderTable";
 type FilePostRender = <LAnnotation>(
@@ -656,11 +677,14 @@ interface FileRevealState {
   scrollTop: number;
   scrollContainer: HTMLElement | null;
   restoreFrameId: number | null;
-  /** Where CodeView settled on the revealed line, while the view is still there. */
+  /** Where the view settled on the revealed line, while it is still there. */
   revealedScrollTop: number | null;
 }
 
-const codeScrollPositions = createPositionMemory<number>();
+const codeScrollPositions = createPositionMemory<{
+  scrollTop: number;
+  handledRequestId: number | null;
+}>();
 
 function useFileLineReveal(
   relativePath: string | null,
@@ -675,12 +699,13 @@ function useFileLineReveal(
 
     const stateKey = positionKey ?? relativePath;
     const existingState = revealStatesByPath.get(stateKey);
+    const saved = existingState ? undefined : codeScrollPositions.get(positionKey);
     const state: FileRevealState = existingState ?? {
       frameId: null,
       cancelGuard: null,
-      handledRequestId: null,
-      latestRequestId: null,
-      scrollTop: codeScrollPositions.get(positionKey) ?? 0,
+      handledRequestId: saved?.handledRequestId ?? null,
+      latestRequestId: saved?.handledRequestId ?? null,
+      scrollTop: saved?.scrollTop ?? 0,
       scrollContainer: null,
       restoreFrameId: null,
       revealedScrollTop: null,
@@ -706,12 +731,15 @@ function useFileLineReveal(
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
       if (scrollContainer && !restorePending) state.scrollTop = scrollContainer.scrollTop;
-      codeScrollPositions.set(positionKey, state.scrollTop);
-      // A rebuilt CodeView estimates its line heights again, so a saved offset no longer points at
+      // A rebuilt view estimates its line heights again, so a saved offset no longer points at
       // the line. Starting the worker pool rebuilds the viewer right after its first render.
       if (state.revealedScrollTop !== null && state.revealedScrollTop === state.scrollTop) {
         state.handledRequestId = null;
       }
+      codeScrollPositions.set(positionKey, {
+        scrollTop: state.scrollTop,
+        handledRequestId: state.handledRequestId,
+      });
       state.revealedScrollTop = null;
       state.scrollContainer = null;
       return;
@@ -846,7 +874,7 @@ function useFileLineReveal(
         ) {
           scrollContainer.scrollTop = targetTop;
         }
-        if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
+        state.revealedScrollTop = scrollContainer.scrollTop;
         guardFrameId = requestAnimationFrame(holdTarget);
       };
       guardFrameId = requestAnimationFrame(holdTarget);
@@ -884,6 +912,7 @@ function useFileLineReveal(
           return;
         }
         scrollContainer.scrollTop = targetTop;
+        state.revealedScrollTop = scrollContainer.scrollTop;
         guardScrollTarget(line);
       });
     };
@@ -959,6 +988,7 @@ function EditableFileSurface({
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
@@ -975,7 +1005,14 @@ function EditableFileSurface({
   const setSelectedRange = (range: SelectedLineRange | null) => {
     setSelectionOverride({ revealRequestId, range });
   };
-  const surfaceRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const toolbarElementRef = useRef<HTMLDivElement | null>(null);
+  const [selectionDismissRevision, setSelectionDismissRevision] = useState(0);
+  const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
+  const setSurfaceElement = useStableCallback((node: HTMLDivElement | null) => {
+    surfaceRef.current = node;
+    setScrollContainer(node?.querySelector<HTMLElement>(".file-preview-virtualizer") ?? null);
+  });
   const selectionFrameRef = useRef<number | null>(null);
   const saveTarget = { environmentId, cwd, relativePath };
   useFileSaveSession(saveTarget, onPendingChange);
@@ -1056,9 +1093,7 @@ function EditableFileSurface({
     }
   };
 
-  const removeAnnotationEntry = (entryId: string) => {
-    setSelectedRange(null);
-    removeReviewComment(composerDraftTarget, entryId);
+  const clearAnnotationEntry = (entryId: string) => {
     setLineAnnotations((current) => {
       return current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.id !== entryId);
@@ -1066,6 +1101,15 @@ function EditableFileSurface({
       });
     });
   };
+
+  const removeAnnotationEntry = (entryId: string) => {
+    setSelectedRange(null);
+    removeReviewComment(composerDraftTarget, entryId);
+    clearAnnotationEntry(entryId);
+  };
+
+  const currentContents = () =>
+    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
@@ -1081,9 +1125,14 @@ function EditableFileSurface({
           startLine: entry.startLine,
           endLine: entry.endLine,
           text,
-          contents,
+          contents: currentContents(),
         }),
       );
+    }
+    // A plain quote stays in the composer as a snapshot, without an empty inline comment.
+    if (!text.trim()) {
+      clearAnnotationEntry(entryId);
+      return;
     }
     setLineAnnotations((current) =>
       current.map((annotation) => ({
@@ -1102,6 +1151,7 @@ function EditableFileSurface({
   const beginComment = (range: SelectedLineRange) => {
     editorRef.current?.setSelections([]);
     editorRef.current?.blur();
+    clearFileEditorNativeSelection(surfaceRef.current);
     const { startLine, endLine } = normalizeFileCommentRange(range);
     const draftEntry: FileCommentAnnotationEntry = {
       id: nextFileCommentId(),
@@ -1148,9 +1198,59 @@ function EditableFileSurface({
       root,
       editor: { setSelections: (selections) => editorRef.current?.setSelections(selections) },
       isBlocked: () => hasOpenCommentForm,
-      onDismiss: () => setSelectedRange(null),
+      isIgnoredTarget: (event) =>
+        toolbarElementRef.current !== null &&
+        event.composedPath().includes(toolbarElementRef.current),
+      onDismiss: () => {
+        setSelectedRange(null);
+        if (
+          toolbarElementRef.current !== null ||
+          hasNonCollapsedEditorSelection(editorRef.current?.getViewState().selections)
+        ) {
+          setSelectionDismissRevision((value) => value + 1);
+        }
+      },
     });
   }, [hasOpenCommentForm, setSelectedRange]);
+  const resolveEditorSelection = (): ResolvedFileSelection | null => {
+    const editor = editorRef.current;
+    if (!editor || !scrollContainer) return null;
+    const selections = editor.getViewState().selections;
+    if (!hasNonCollapsedEditorSelection(selections)) return null;
+    const lineCount = editor.getEditState()?.document?.lineCount ?? 0;
+    const range = resolveEditorSelectedLineRange(selections, lineCount);
+    if (!range) return null;
+    const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
+    if (!shadowRoot) return null;
+    const bounds = scrollContainer.getBoundingClientRect();
+    const overlayRects = Array.from(
+      shadowRoot.querySelectorAll<HTMLElement>("[data-selection-range]"),
+    ).map((element) => element.getBoundingClientRect());
+    const placement =
+      resolveVisibleSelectionPlacement(bounds, overlayRects) ??
+      resolveMountedLineSelectionPlacement(shadowRoot, bounds, range);
+    return placement ? { range, placement } : null;
+  };
+  const quoteSelectedRange = ({ startLine, endLine }: FileLineSelectionRange) => {
+    addReviewComment(
+      composerDraftTarget,
+      buildFileReviewComment({
+        id: nextFileCommentId(),
+        filePath: relativePath,
+        startLine,
+        endLine,
+        text: "",
+        contents: currentContents(),
+      }),
+    );
+    editorRef.current?.setSelections([]);
+    clearFileEditorNativeSelection(surfaceRef.current);
+  };
+  const commentSelectedRange = ({ startLine, endLine }: FileLineSelectionRange) => {
+    const range: SelectedLineRange = { start: startLine, end: endLine };
+    setSelectedRange(range);
+    beginComment(range);
+  };
   const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
     setSelectedRange(range);
     if (range) {
@@ -1177,7 +1277,7 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={surfaceRef} className="flex min-h-0 flex-1">
+      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1232,6 +1332,18 @@ function EditableFileSurface({
                       onCancel={() => removeAnnotationEntry(entry.id)}
                       onComment={(text) => submitAnnotationEntry(entry.id, text)}
                       onDelete={() => removeAnnotationEntry(entry.id)}
+                      {...(entry.kind === "draft"
+                        ? {
+                            secondaryAction: {
+                              label: gt({
+                                context: "verb, quotes selected code into the prompt",
+                              })`Quote`,
+                              icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+                              allowEmpty: true,
+                              onAction: (text: string) => submitAnnotationEntry(entry.id, text),
+                            },
+                          }
+                        : {})}
                     />
                   ))}
                 </div>
@@ -1240,6 +1352,16 @@ function EditableFileSurface({
             className="min-h-full"
           />
         </Virtualizer>
+        <FileSelectionToolbar
+          container={scrollContainer}
+          disabled={hasOpenCommentForm}
+          resetKey={`${externalFile.cacheKey}:${selectionDismissRevision}`}
+          watchKeyboard
+          toolbarElementRef={toolbarElementRef}
+          resolveSelection={resolveEditorSelection}
+          onQuote={quoteSelectedRange}
+          onComment={commentSelectedRange}
+        />
       </div>
     </EditProvider>
   );
@@ -1341,12 +1463,14 @@ function FilePreviewPanelContent({
   attachment,
   onAttachFile,
   threadRef,
+  dialog = false,
   composerDraftTarget,
   keybindings,
   availableEditors,
   openInShortcutEnabled,
   revealLine,
   revealRequestId,
+  onSettleReveal,
   onOpenFile,
   onNavigateFolder,
   folderTrail,
@@ -1361,6 +1485,20 @@ function FilePreviewPanelContent({
   const relativePath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
   const draft = typeof composerDraftTarget === "string";
+  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+  const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
+    addReviewComment(
+      composerDraftTarget,
+      buildFileReviewComment({
+        id: nextFileCommentId(),
+        filePath,
+        startLine: selection.startLine,
+        endLine: selection.endLine,
+        text: "",
+        contents: selection.contents,
+      }),
+    );
+  };
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
@@ -1430,7 +1568,7 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
-  const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
+  const [explorerOpen, setExplorerOpen] = useState(() => !dialog && initialExplorerOpen());
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
@@ -1438,8 +1576,8 @@ function FilePreviewPanelContent({
     attachmentOpen: attachment !== undefined,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
-    RENDER_MARKDOWN_STORAGE_KEY,
-    false,
+    dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,
+    dialog,
     Schema.Boolean,
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
@@ -1676,6 +1814,7 @@ function FilePreviewPanelContent({
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
       const next = !current;
+      if (dialog) return next;
       try {
         setLocalStorageItem(FILE_EXPLORER_STORAGE_KEY, next, Schema.Boolean);
       } catch (error) {
@@ -1788,6 +1927,16 @@ function FilePreviewPanelContent({
                     ? { path: relativePath, requestId: revealRequestId }
                     : null,
                 );
+                // The local flag resets on remount; settle the stored reveal so the choice sticks.
+                if (pressed && requestedPath !== null && attachment === undefined) {
+                  if (onSettleReveal) {
+                    onSettleReveal(requestedPath, revealRequestId);
+                  } else if (!dialog) {
+                    useRightPanelStore
+                      .getState()
+                      .settleFileReveal(threadRef, requestedPath, revealRequestId);
+                  }
+                }
               }}
             >
               {rendered ? (
@@ -1957,6 +2106,7 @@ function FilePreviewPanelContent({
               revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
+              onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
             />
           ) : relativePath &&
             absolutePath &&
@@ -2051,6 +2201,7 @@ function FilePreviewPanelContent({
                 text={file.data.contents}
                 onPostRender={fileLineReveal("codeView")}
                 wordWrap={wordWrap}
+                onQuoteSelection={(selection) => quoteReadOnlySelection(relativePath, selection)}
               />
             ) : (
               <DiffWorkerPoolProvider>
@@ -2235,6 +2386,7 @@ export function WorkspaceLargeTextPreview(props: {
   revealLine: number | null;
   revealRequestId: number;
   wordWrap: boolean;
+  onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
@@ -2297,6 +2449,7 @@ export function WorkspaceLargeTextPreview(props: {
       revealLine={props.revealLine}
       revealRequestId={props.revealRequestId}
       wordWrap={props.wordWrap}
+      {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
     />
   );
 }

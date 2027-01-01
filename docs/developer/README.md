@@ -25,6 +25,7 @@ Technical documentation for building and extending this app. These docs describe
 | [Tauri Plugins](./tauri-plugins.md)           | Plugin usage and configuration                      |
 | [Bridge Parity](./bridge-parity.md)           | `DesktopBridge` method status against Electron Not3 |
 | [Ferrum Parity](./ferrum-parity.md) | Native settings checks and provider limitations |
+| [T3 Code 0.1.18](./t3-0.1.18.md) | Ports since 0.1.15, data migration, feedback and verification |
 
 ## UI & UX
 

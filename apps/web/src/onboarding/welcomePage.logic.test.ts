@@ -1,7 +1,22 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupWelcomeAgents } from "./welcomePage.logic";
+import { groupWelcomeAgents, welcomeGuidesInstance } from "./welcomePage.logic";
+
+it("guides installed Copilot instances only when they support sign-in and need it", () => {
+  const instance = provider("Copilot", {
+    instanceId: ProviderInstanceId.make("copilot-work"),
+    driver: ProviderDriverKind.make("githubCopilot"),
+    setup: { canAuthenticate: true, canInstall: false },
+    auth: { status: "unauthenticated" },
+  });
+  const guides = (override: Partial<ServerProvider>) =>
+    welcomeGuidesInstance([{ ...instance, ...override }], instance.instanceId);
+  expect(guides({})).toBe(true);
+  expect(guides({ installed: false })).toBe(false);
+  expect(guides({ auth: { status: "authenticated" } })).toBe(false);
+  expect(guides({ setup: { canAuthenticate: false, canInstall: false } })).toBe(false);
+});
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {

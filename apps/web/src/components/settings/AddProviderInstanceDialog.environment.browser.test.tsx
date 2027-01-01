@@ -9,6 +9,7 @@ const actions = vi.hoisted(() => ({
   onOpenChange: vi.fn(),
   canManageProviders: true,
   isolatedCodexHomes: false,
+  nativeCopilot: false,
 }));
 const settingsHooks = vi.hoisted(() => ({
   read: vi.fn(() => ({ providerInstances: {} })),
@@ -47,12 +48,17 @@ vi.mock(import("../../state/server"), async (original) => {
     auth: { status: "authenticated", type: "chatgpt" },
   };
   const shared = Atom.make([legacy]);
+  const copilot = Atom.make([
+    legacy,
+    { driver: "githubCopilot", instanceId: "githubCopilot", enabled: false },
+  ]);
   const isolated = Atom.make([{ ...legacy, setup: { isolatedCodexHomes: true } }]);
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      providersValueAtom: (() => (actions.isolatedCodexHomes ? isolated : shared)) as never,
+      providersValueAtom: (() =>
+        actions.nativeCopilot ? copilot : actions.isolatedCodexHomes ? isolated : shared) as never,
     } as never,
   };
 });
@@ -147,6 +153,7 @@ const signInStep = () => document.querySelector('[aria-label="Sign-in step"]');
 function setup() {
   actions.canManageProviders = true;
   actions.isolatedCodexHomes = false;
+  actions.nativeCopilot = false;
   actions.toast.mockReset();
   actions.onOpenChange.mockReset();
   settingsHooks.read.mockReset().mockReturnValue({ providerInstances: {} });
@@ -155,6 +162,17 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it.each([true, false])(
+    "offers native Copilot only when the environment registers it (%s)",
+    async (registered) => {
+      setup();
+      actions.nativeCopilot = registered;
+      await using _screen = await render(dialog());
+      await click("Configure manually");
+      expect(document.body.textContent?.includes("GitHub Copilot")).toBe(registered);
+    },
+  );
+
   it("requires isolated Codex homes before creating an additional ChatGPT account", async () => {
     setup();
     await using _screen = await render(dialog());

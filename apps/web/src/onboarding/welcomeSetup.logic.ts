@@ -1,5 +1,6 @@
 import {
   isProviderAvailable,
+  providerAuthCallbackKind,
   type ProviderAuthInteraction,
   type ProviderAuthState,
   type ProviderInstallState,
@@ -136,7 +137,7 @@ export type AgentSetupStep =
   // A vendor page the user opens.
   | { readonly kind: "openPage"; readonly url: string; readonly host: string | null }
   | {
-      readonly kind: "pasteCode";
+      readonly kind: "pasteCode" | "pasteUrl";
       readonly host: string | null;
       // Claude's page gives a code for the auth `complete` RPC; Antigravity's form takes it as a response.
       readonly via:
@@ -168,6 +169,7 @@ export const NO_SETUP_MARKS: AgentSetupMarks = { opened: false, copied: false };
  * done). `phase` is `welcomeSetupStep` for the agent; `auth` is its live sign-in.
  */
 export function agentSetupSteps(input: {
+  readonly driver: string;
   readonly phase: WelcomeSetupStep;
   readonly auth: ProviderAuthState | null;
   readonly marks: AgentSetupMarks;
@@ -182,7 +184,7 @@ export function agentSetupSteps(input: {
   const signIn =
     phase === "terminalSignIn" || (installing && !input.canAuthenticate)
       ? [{ kind: "terminalSignIn" } as const]
-      : signInSteps(auth);
+      : signInSteps(auth, input.driver);
   const steps = [install, ...signIn];
   if (phase === "done") return { steps, current: steps.length };
   if (installing) return { steps, current: 0 };
@@ -193,7 +195,10 @@ export function agentSetupSteps(input: {
   return { steps, current: advanced ? 2 : 1 };
 }
 
-function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupStep> {
+function signInSteps(
+  auth: ProviderAuthState | null,
+  driver: string,
+): ReadonlyArray<AgentSetupStep> {
   if (auth === null || !isAuthRunning(auth)) {
     return [
       auth?.phase === "failed"
@@ -209,9 +214,12 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
   switch (interaction?.type) {
     case "browser": {
       const host = signInHost(interaction.url);
-      const awaitsCode = interaction.acceptsCallback === true;
+      const kind =
+        providerAuthCallbackKind(driver, interaction) === "code" ? "pasteCode" : "pasteUrl";
       const open = { kind: "openPage", url: interaction.url, host } as const;
-      return awaitsCode ? [open, { kind: "pasteCode", host, via: { type: "complete" } }] : [open];
+      return interaction.acceptsCallback
+        ? [open, { kind, host, via: { type: "complete" } }]
+        : [open];
     }
     case "deviceCode":
       return [

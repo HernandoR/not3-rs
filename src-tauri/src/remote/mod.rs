@@ -259,7 +259,7 @@ impl SshEnvironments {
 
     /// Installs or reuses the pinned Ferrum on the host and forwards a local port to it. With
     /// `issue_pairing`, the UI holds no session, so the server must accept a fresh token.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn ensure(
         &self,
         target: &SshTarget,

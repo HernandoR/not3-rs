@@ -160,6 +160,21 @@ describe('createDesktopBridge', () => {
     expect(actions).toEqual(['open-settings'])
   })
 
+  it('passes only the file name and binary content to the native clipboard', async () => {
+    const calls: unknown[] = []
+    mockIPC((command, payload) => {
+      calls.push([command, payload])
+      return 'copied'
+    })
+    const { bridge } = makeBridge(makeSnapshot())
+    await expect(
+      bridge.copyFile?.({ name: '试.bin', data: Uint8Array.of(0, 255) })
+    ).resolves.toBe('copied')
+    expect(calls).toEqual([
+      ['copy_file', { name: '试.bin', dataBase64: 'AP8=' }],
+    ])
+  })
+
   it('reads and saves the selected private network addresses', async () => {
     const calls: unknown[] = []
     const available = ['192.168.1.7', '100.64.1.2']

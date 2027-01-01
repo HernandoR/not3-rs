@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -26,6 +27,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { appendPendingKeys, clearPendingKeysWhere, usePendingKeys } from "./pendingKeys";
 
 const resources = vi.hoisted(() => ({
   projects: [] as EnvironmentProject[],
@@ -240,6 +242,7 @@ function Harness(props: HarnessProps) {
 
 function RoutingProbe({ input, onPrepared }: HarnessProps) {
   const routing = useDraftEnvironmentRouting(input);
+  const [, setKeys] = usePendingKeys(input.draftId!, input.draftId!);
   const draft = useComposerDraftStore((state) => state.getDraftSession(input.draftId!));
   const selections = useAtomValue(
     draftFanoutSelectionsAtom(
@@ -261,6 +264,15 @@ function RoutingProbe({ input, onPrepared }: HarnessProps) {
       ))}
       <span>{draft?.environmentId}</span>
       <button onClick={routing.onAutoEnvironmentStable}>Auto balance</button>
+      <button
+        onClick={() =>
+          setKeys((keys) =>
+            appendPendingKeys(keys, [{ name: "TOKEN", value: "example", text: "TOKEN=example" }]),
+          )
+        }
+      >
+        Add key
+      </button>
       <button
         disabled={routing.isEnvironmentChanging}
         onClick={async () => {
@@ -312,11 +324,53 @@ it("refreshes a stored automatic choice before sending an unsent draft", async (
   expect(appAtomRegistry.get(destinationSelections)).toEqual(selections);
 });
 
-it.each(["manual", "attachments", "promoted"] as const)(
+it("keeps a saved key on its original machine during initial, automatic and manual picks", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const reference = pastedSecretReference("TOKEN", "/private/secrets/files/" + "a".repeat(32));
+  store.setPrompt(draftId, reference);
+  store.setDraftThreadContext(draftId, { loadBalancedEnvironmentId: null });
+  resources.pickedEnvironmentId = b;
+  await using screen = await render(
+    <Harness input={{ ...input, draftThread: store.getDraftSession(draftId) }} />,
+  );
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  await screen.getByRole("button", { name: "Auto balance" }).click();
+  await screen.getByRole("button", { name: `Switch to ${b}` }).click();
+  expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  expect(store.getComposerDraft(draftId)?.prompt).toBe(reference);
+});
+
+it("cancels a machine pick when a key arrives mid-request, then holds the pending key locally", async () => {
+  const { a, b, draftId, input, store } = setup();
+  const selected = Promise.withResolvers<EnvironmentId>();
+  resources.refreshSelection.mockReturnValueOnce(selected.promise);
+  const onPrepared = vi.fn();
+  await using screen = await render(<Harness input={input} onPrepared={onPrepared} />);
+  try {
+    await screen.getByRole("button", { name: "Send" }).click();
+    expect(resources.refreshSelection).toHaveBeenCalledTimes(1);
+    await screen.getByRole("button", { name: "Add key" }).click();
+    await act(async () => selected.resolve(b));
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenCalledWith(false));
+    await screen.getByRole("button", { name: "Send" }).click();
+    await vi.waitFor(() => expect(onPrepared).toHaveBeenLastCalledWith(null));
+    expect(resources.refreshSelection).toHaveBeenCalledTimes(1);
+    expect(store.getDraftSession(draftId)?.environmentId).toBe(a);
+  } finally {
+    await act(async () => clearPendingKeysWhere((draft) => draft === draftId));
+  }
+});
+
+it.each(["manual", "attachments", "promoted", "saved key"] as const)(
   "keeps the machine for %s drafts",
   async (kind) => {
     const { a, draftId, input, store } = setup();
     if (kind === "manual") store.setDraftThreadContext(draftId, { environmentSelection: "manual" });
+    if (kind === "saved key")
+      store.setPrompt(
+        draftId,
+        pastedSecretReference("TOKEN", "/private/secrets/files/" + "b".repeat(32)),
+      );
     const guardedInput = {
       ...input,
       automaticEnvironment: kind !== "manual",

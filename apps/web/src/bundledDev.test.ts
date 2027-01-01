@@ -30,6 +30,7 @@ it("initializes React refresh before a shared UI chunk runs in bundled dev", asy
       "index.html",
       "src/bootstrap.ts",
       "src/lib/bootError.ts",
+      "src/lib/feedback.ts",
       "src/lib/chunkReloadGuard.ts",
     ]) {
       await NodeFSP.copyFile(new URL(`../${file}`, import.meta.url), NodePath.join(root, file));
@@ -54,10 +55,9 @@ export const startup = Promise.resolve().then(() => globalThis.onStarted(Shared(
           react: NodePath.dirname(NodeURL.fileURLToPath(import.meta.resolve("react"))),
           // The copied boot files import workspace modules the temporary root cannot resolve.
           ...Object.fromEntries(
-            ["@t3tools/shared/brand", "@t3tools/shared/cliRelease"].map((specifier) => [
-              specifier,
-              NodeURL.fileURLToPath(import.meta.resolve(specifier)),
-            ]),
+            ["@t3tools/shared/brand", "@t3tools/shared/cliRelease", "@t3tools/shared/feedback"].map(
+              (specifier) => [specifier, NodeURL.fileURLToPath(import.meta.resolve(specifier))],
+            ),
           ),
         },
       },

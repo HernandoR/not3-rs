@@ -3,6 +3,34 @@ import { diffChangeMarker, formatDiffExcerpt, type DiffExcerptLine } from "./dif
 /** One diff line a review comment can cover. */
 export type ReviewCommentLine = DiffExcerptLine;
 
+export const FILE_COMMENT_SECTION_TITLE = "File comment";
+const FILE_EXCERPT_SECTION_TITLE = "File excerpt";
+
+export function isFileReviewSectionId(sectionId: string): boolean {
+  return sectionId.startsWith("file:");
+}
+
+export function isFileQuoteReviewComment(comment: {
+  readonly sectionId: string;
+  readonly text: string;
+}): boolean {
+  return isFileReviewSectionId(comment.sectionId) && comment.text.trim().length === 0;
+}
+
+export function resolveReviewCommentSectionTitle(comment: {
+  readonly sectionId: string;
+  readonly sectionTitle: string;
+  readonly text: string;
+}): string {
+  if (
+    isFileReviewSectionId(comment.sectionId) &&
+    comment.sectionTitle === FILE_COMMENT_SECTION_TITLE
+  ) {
+    return comment.text.trim().length > 0 ? FILE_COMMENT_SECTION_TITLE : FILE_EXCERPT_SECTION_TITLE;
+  }
+  return comment.sectionTitle;
+}
+
 /** A file's lines in a review section, and the range of them a comment covers. */
 export interface ReviewCommentTarget<Line extends ReviewCommentLine = ReviewCommentLine> {
   readonly sectionId: string;

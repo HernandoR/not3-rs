@@ -4,7 +4,6 @@ import {
   resetVoiceInputGlobalsForTests,
   resolveTranscriptCommit,
   VoiceInputController,
-  VOICE_RECORDING_LIMIT_SECONDS,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
@@ -239,6 +238,36 @@ describe("resolveTranscriptCommit", () => {
 describe("VoiceInputController", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
+  it("pins a raw recording to its original handler without transcribing or committing text", async () => {
+    const attach = vi.fn(async () => {});
+    const getTranscriber = vi.fn(() => null);
+    const getRecordingHandler = vi.fn().mockReturnValueOnce(attach).mockReturnValue(null);
+    const { controller, commits, deleted } = createHarness({ getRecordingHandler, getTranscriber });
+    await controller.start();
+    expect(controller.currentState.phase).toBe("recording");
+    await controller.stop();
+    expect(attach).toHaveBeenCalledWith("file:///voice.m4a", { signal: expect.any(AbortSignal) });
+    expect(getTranscriber).not.toHaveBeenCalled();
+    expect(commits).toEqual([]);
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+    expect(controller.currentState.phase).toBe("idle");
+  });
+
+  it("never submits a failed raw recording to the transcription fallback", async () => {
+    const getTranscriber = vi.fn(() => null);
+    const { controller, deleted } = createHarness({
+      getTranscriber,
+      getRecordingHandler: () => async () => {
+        throw new Error("unavailable");
+      },
+    });
+    await controller.start();
+    await controller.stop();
+    expect(controller.currentState.errorCode).toBe("finish-failed");
+    expect(getTranscriber).not.toHaveBeenCalled();
+    expect(deleted).toEqual(["file:///voice.m4a"]);
+  });
+
   it("checks support and permission before recording", async () => {
     const unsupported = createHarness({ getTranscriber: () => null });
     await unsupported.controller.start();
@@ -272,12 +301,10 @@ describe("VoiceInputController", () => {
     expect(denied.recorder.record).not.toHaveBeenCalled();
   });
 
-  it("uses the native five-minute cap and commits one final transcript", async () => {
+  it("lets the recorder run until stopped and commits one final transcript", async () => {
     const harness = createHarness();
     await harness.controller.start();
-    expect(harness.recorder.record).toHaveBeenCalledWith({
-      forDuration: VOICE_RECORDING_LIMIT_SECONDS,
-    });
+    expect(harness.recorder.record).toHaveBeenCalledWith();
     await harness.controller.handleRecorderStatus({
       isFinished: true,
       hasError: false,

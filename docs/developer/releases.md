@@ -32,8 +32,10 @@ annotations and use **Re-run failed jobs** once capacity returns.
 
 ## Runners
 
-Use GitHub-hosted Linux runners and cross toolchains wherever they work; use macOS only where
-Apple's tools are required.
+All Linux jobs use GitHub-hosted runners. [CI](../../.github/workflows/ci.yml) runs on
+`ubuntu-latest` for pushes to `main` and pull requests, including forks. The release and
+release cache workflows also use GitHub's Ubuntu images for Linux builds and Windows
+cross-compilation. Only jobs requiring Apple's tools run on macOS.
 
 | Build | Runner | Why |
 | --- | --- | --- |
@@ -50,6 +52,11 @@ Ferrum's own `rust-toolchain.toml` (our fork, `main` branch) pins the same chann
 rustup and sets `RUSTUP_TOOLCHAIN` for the Ferrum build, so a mise or system `cargo` first on PATH
 cannot swap the version. Workflows install Rust with `rustup toolchain install`, which reads the
 file, so bumping Rust means changing both files (and moving the Ferrum pin) and nothing else.
+
+The build also compares Ferrum's advertised server version and database migration with
+`contract` and `database_migration` in `ferrum.pin.toml`. Before writing the desktop
+preflight constants, it checks that the combined ledger runs in order from 1 to the
+advertised head and that any migration floor precedes the reference schema's head.
 
 Build caches: GitHub scopes an Actions cache to the ref that saved it, and a tag run can restore
 only from its own tag or from `main`. A cache saved by release `v0.1.5` is never read by `v0.1.6`.
@@ -259,23 +266,30 @@ is at the new level, so going back to the earlier build means restoring that bac
 
 ### Migrating a home to the pinned migration
 
-Our Ferrum fork migrates a home part of the way to its own migration, and only when started with
-`--migrate-database`: a home whose ledger is the start of the pinned ledger and ends at
-`OLDEST_MIGRATABLE` (`src/statev2/migrate.rs` in Ferrum) or later. Each migration runs in its own
+With `--migrate-database`, the fork upgrades a home to the pinned migration when its ledger is
+an exact prefix of the pinned ledger and ends at `OLDEST_MIGRATABLE`
+(`src/statev2/migrate.rs` in Ferrum) or later. Each migration runs in its own
 transaction and is recorded with upstream's id and name. Ferrum refuses every other ledger
 unchanged. `scripts/build-ferrum.ts` reads `OLDEST_MIGRATABLE` from the pinned checkout into
 `PINNED_MIGRATES_FROM` in `src-tauri/src/home/ledger_pin.rs` (`None` for a Ferrum that never
 migrates).
 
-- Local home: the pre-flight hands such a home over as `Migrate { from, to, backup }`. It first
-  copies the database to `userdata/backups/statev2-before-migration-<from>-to-<to>-<stamp>.sqlite`,
-  afresh on every attempt (the home may have changed since an earlier copy), and writes the
+- For a local home the pre-flight returns `Migrate { from, to, backup }`. It first
+  copies the database to `userdata/backups/statev2-before-migration-<from>-to-<to>-<stamp>.sqlite`.
+  The SQLite backup API preserves message rowids and committed WAL pages. A retry
+  checks the starting ledger and the checksums of the source, WAL and snapshot in
+  `userdata/backup-checksums/`. If the check fails, it takes a fresh copy. It writes the
   `tauri-backup-<to>.done` marker, so the migrated home is not copied again. The sidecar starts
   Ferrum with `--migrate-database --database-backup <copy>` and gives it an hour to answer instead
   of three minutes. A migrating start that stops before it answers is not restarted: the
-  blocking screen names both levels and the copy. Migrations that finished are kept, and the next
-  launch continues from there after a new copy.
-- Remote home (SSH, WSL): the launcher cannot read the ledger, so with `NOT3_MIGRATE=1` it passes
+  blocking screen names both levels and the newest intact copy at the lowest starting level.
+  This preserves changes between retries at the same level. The launcher skips file names
+  with old SQLite side files and publishes without overwriting an existing copy.
+  Migrations that finished are kept. The next launch continues from there after a new copy.
+- For SSH and WSL, the remote shell parses one complete compound command before
+  probing or touching the home. A truncated command cannot start a migration, and
+  an early probe result cannot close a small input pipe while it is still being written.
+  The launcher cannot read the ledger, so with `NOT3_MIGRATE=1` it passes
   `--migrate-database` to every launch and lets Ferrum apply the same rule. It hands over the copy
   it took on the first launch at this migration (`--database-backup`); on later launches Ferrum
   takes its own copy beside the database if it has something to migrate. Until a server at this
@@ -284,7 +298,55 @@ migrates).
 - A home below `PINNED_MIGRATES_FROM`, a ledger that is not the start of the pinned one, and a
   newer home still get the blocking screen, with nothing changed.
 
-v0.1.8 moves the pin from migration 121 to 133. Builds up to v0.1.7 (121) are not offered it, and
+Managed launches clear inherited database and migration overrides. The pinned
+server checks that a supplied backup is independent of the live database and
+contains the same schema, committed rows and message rowids. With a separate
+database directory it checks the ledger before moving either database. Regular
+startup at the pinned migration skips the backup comparison.
+
+If a 0.1.15 installation used an external database directory, keep the original
+folder configured when upgrading. An old launcher could also inherit this setting
+from a login shell. Current launchers ignore those environment variables. When a
+default database is missing but a moved copy, live backup, orphaned SQLite file
+or evidence of an earlier managed deployment remains, startup stops before
+creating an empty database. A missing folder with no surviving records may still
+look like a new installation.
+
+For SSH and WSL, point **Database folder** at the previous directory. To move
+back to the default folder, stop every server using it, preserve both directories
+and restore a consistent pair of the original `statev2.sqlite` and
+`ferrum-private.sqlite` (if present) under `userdata`. Include committed WAL data
+in the restored copies. Ferrum also takes the server ownership lock for a separate
+database directory. An active owner prevents a move or migration and returns
+exit 78. Never delete a live lock.
+
+The [0.1.18 server upgrade](./t3-0.1.18.md) takes an existing 0.1.15 database from
+133 to 185. The update feed should advertise `ferrumMigration` 119 and
+`ferrumDatabaseMigration` 185. For a smoke test start the old server in an isolated
+home, create a project and thread, then stop it before launching the new build on the
+same home. Verify the saved copy opens at 133, the original opens at 185, the thread
+survives and an ordinary restart creates no second pre-migration copy.
+
+On macOS and Linux the opt-in tests below run both the desktop supervisor and the
+SSH/WSL launcher script against two local executables. They use separate temporary
+homes, check the integrity and full ledgers of the original, backup and upgraded
+databases, and verify that restarting or reconnecting needs no second backup.
+The launcher also replaces a running older server. These tests do not require
+an SSH endpoint. Use the executable from each build before the self-extractor step.
+
+```sh
+pnpm run bridge:build
+pnpm run ferrum:build
+export NOT3_TEST_OLD_FERRUM=/absolute/path/to/0.1.15/ferrum
+export NOT3_TEST_NEW_FERRUM="$PWD/src-tauri/binaries/ferrum-$(rustc --print host-tuple)"
+cd src-tauri
+SHELL=/usr/bin/false cargo test --locked --lib -- --include-ignored --test-threads=1 \
+  upgrades_a_real_ferrum_home_once a_0_1_15_home_migrates_with_the_default_pin
+```
+
+### Historical upgrade to 133
+
+v0.1.8 moved the pin from migration 121 to 133. Builds up to v0.1.7 (121) are not offered it, and
 that behavior cannot change in builds already shipped. With a Ferrum that migrates from 119
 pinned, a v0.1.8 installed by hand on a home at 119, 120 or 121 copies the database and migrates
 it to 133 (122 to 133 are ported from T3 Code v0.1.15). With the pin at a Ferrum that never

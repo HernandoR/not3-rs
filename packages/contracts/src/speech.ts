@@ -402,7 +402,11 @@ Preserve the original language, wording, word order, answers, numbers, and negat
 export const SPEECH_STREAM_PATH = "/ws/voice";
 const SPEECH_SAMPLE_RATE = 16_000;
 export const SPEECH_STREAM_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4;
-export const SPEECH_STREAM_MAX_QUEUED_BYTES = SPEECH_SAMPLE_RATE * 4 * 5 * 60;
+// Back pressure only. Acknowledged samples release this budget immediately.
+export const SPEECH_STREAM_MAX_QUEUED_BYTES = 32 * 1024 * 1024;
+
+export const SpeechAudioEncoding = Schema.Literals(["float32", "pcm16"]);
+export type SpeechAudioEncoding = typeof SpeechAudioEncoding.Type;
 
 export const SpeechStreamCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("start"), options: SpeechTranscriptionOptions }),

@@ -272,13 +272,28 @@ describe("PreviewView", () => {
       </ComposerHandleContext>,
     );
 
+  it("does not buffer a large capture across IPC even with a direct upload route", async () => {
+    setup();
+    savedCapture("screenshot", 50 * 1024 * 1024 + 1);
+    const attachFilesToThread = vi.fn(async () => true);
+    await using _screen = await renderWithComposer({
+      attachFilesToThread,
+      attachmentLimitFor: () => ({ maxBytes: 2 * 1024 * 1024 * 1024, indirectRoute: null }),
+    });
+    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
+    await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
+    await expect.element(page.getByText(/exceeds the 50 MB attachment limit/)).toBeVisible();
+    expect(mocks.readArtifact).not.toHaveBeenCalled();
+    expect(attachFilesToThread).not.toHaveBeenCalled();
+  });
+
   it.each([
     { kind: "screenshot", capture: "Capture screenshot", saved: "Screenshot saved" },
   ] as const)("stages a saved $kind in its chat from Attach to chat", async (capture) => {
     setup();
     const artifact = savedCapture(capture.kind);
     const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
-    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024, indirectRoute: null }));
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
     await expect.element(page.getByText(capture.saved)).toBeVisible();

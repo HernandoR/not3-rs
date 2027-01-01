@@ -1,3 +1,4 @@
+import type { ScopedThreadRef } from '@t3tools/contracts'
 import { listen as listenToTauri } from '@tauri-apps/api/event'
 
 import { commands } from './bindings.ts'
@@ -10,6 +11,7 @@ import { installWindowDrag } from './windowDrag.ts'
 
 /** What the shell's initialization script passes to `install`. */
 export interface BridgeBoot {
+  readonly threadWindow?: ScopedThreadRef
   readonly snapshot: BridgeSnapshot
   /** The app's own origins; any other page (an external site, a preview) gets no bridge. */
   readonly allowedOrigins: readonly string[]
@@ -63,7 +65,15 @@ function blockPrimaryPaste(snapshot: SnapshotStore): void {
 export function install(boot: BridgeBoot): void {
   if (!boot.allowedOrigins.includes(window.location.origin)) return
   // Before any app script reads localStorage.
-  if (boot.legacyLocalStorage) {
+  if (boot.threadWindow) {
+    // The bootstrap owns the route. A reload returns to the same scoped thread.
+    const { environmentId, threadId } = boot.threadWindow
+    window.history.replaceState(
+      null,
+      '',
+      `#/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}`
+    )
+  } else if (boot.legacyLocalStorage) {
     importLegacyLocalStorage(boot.legacyLocalStorage, {
       local: window.localStorage,
       session: window.sessionStorage,
@@ -80,10 +90,10 @@ export function install(boot: BridgeBoot): void {
   )
   blockPrimaryPaste(snapshot)
   // Only macOS hides the native title bar (see `create_main_window`); elsewhere the OS drags.
-  if (boot.snapshot.clientPlatform === 'darwin') {
+  if (!boot.threadWindow && boot.snapshot.clientPlatform === 'darwin') {
     installWindowDrag()
     installWindowControls(snapshot, () => commands.refreshWindowControls())
-  } else {
+  } else if (!boot.threadWindow) {
     installQuitShortcut(key => {
       commands
         .quitKey(key)
@@ -93,7 +103,11 @@ export function install(boot: BridgeBoot): void {
     })
   }
   Object.defineProperty(window, 'desktopBridge', {
-    value: createDesktopBridge({ snapshot, listen }),
+    value: createDesktopBridge({
+      snapshot,
+      listen,
+      threadWindow: boot.threadWindow,
+    }),
     enumerable: true,
   })
 }

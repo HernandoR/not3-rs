@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  threadActionRequiresOperate,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -27,6 +31,19 @@ const baseState: ThreadActionMenuState = {
 };
 
 describe("buildThreadActionMenuItems", () => {
+  it("offers window navigation to read-only clients only when available", () => {
+    const label = (threadWindow?: "open" | "return") =>
+      buildThreadActionMenuItems({
+        ...baseState,
+        canOperate: false,
+        threadWindow,
+      }).find((item) => item.id === "popout")?.label;
+    expect(label()).toBeUndefined();
+    expect(label("open")).toBe("Pop out into window");
+    expect(label("return")).toBe("Return to main window");
+    expect(threadActionRequiresOperate("popout")).toBe(false);
+  });
+
   it.each([false, true])(
     "disables both lifecycle directions without permission (reversed: %s)",
     (reversed) => {

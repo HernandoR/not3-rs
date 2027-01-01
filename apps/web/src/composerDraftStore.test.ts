@@ -59,6 +59,7 @@ import { createMemoryStorage } from "./lib/storage";
 
 import {
   COMPOSER_DRAFT_STORAGE_KEY,
+  hasUnpersistedWindowAttachments,
   subscribeComposerDraftModelReconciliation,
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
@@ -535,6 +536,16 @@ describe("composerDraftStore context persistence", () => {
 
   beforeEach(resetComposerDraftStore);
 
+  it("requires transferable attachments before moving a draft between windows", () => {
+    const store = useComposerDraftStore.getState();
+    store.addFiles(threadRef, [makeFile("report")]);
+    expect(hasUnpersistedWindowAttachments(threadRef)).toBe(true);
+    store.setFileUpload(threadRef, "report", TEST_ENVIRONMENT_ID, "uploaded");
+    expect(hasUnpersistedWindowAttachments(threadRef)).toBe(false);
+    store.addImages(threadRef, [makeImage({ id: "img", previewUrl: "blob:img" })]);
+    expect(hasUnpersistedWindowAttachments(threadRef)).toBe(true);
+  });
+
   it("preserves snapshots and inline positions through repeated persistence and hydration", () => {
     const terminal = {
       ...makeTerminalContext({ id: "checkout-console" }),
@@ -558,6 +569,41 @@ describe("composerDraftStore context persistence", () => {
       expect(draft?.prompt).toBe(prompt);
       expect(draft?.terminalContexts).toEqual([terminal]);
       expect(draft?.previewAnnotations).toEqual([annotation]);
+    }
+  });
+
+  it("hands a draft to a detached thread and restores its changes without replacing another machine's draft", async () => {
+    const sharedStorage = createMemoryStorage();
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.stubGlobal("window", new EventTarget());
+    vi.resetModules();
+    try {
+      const main = await import("./composerDraftStore");
+      const first = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("same-id"));
+      const other = scopeThreadRef(EnvironmentId.make("other-machine"), first.threadId);
+      main.useComposerDraftStore.getState().setPrompt(first, "main");
+      main.flushWindowComposerDrafts();
+      vi.resetModules();
+      const child = await import("./composerDraftStore");
+      const draft = (tab: typeof main, ref: ScopedThreadRef) =>
+        tab.useComposerDraftStore.getState().draftsByThreadKey[scopedThreadKey(ref)]?.prompt;
+      expect(draft(child, first)).toBe("main");
+      child.useComposerDraftStore.getState().setPrompt(first, "updated in child");
+      child.flushWindowComposerDrafts();
+      main.useComposerDraftStore.getState().setPrompt(other, "unrelated");
+      main.restoreWindowComposerDraft(first);
+      expect(draft(main, first)).toBe("updated in child");
+      expect(draft(main, other)).toBe("unrelated");
+      main.flushWindowComposerDrafts();
+      child.useComposerDraftStore.getState().setPrompt(first, "");
+      child.flushWindowComposerDrafts();
+      main.restoreWindowComposerDraft(first);
+      expect(draft(main, first) ?? "").toBe("");
+      expect(draft(main, other)).toBe("unrelated");
+      main.flushWindowComposerDrafts();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
     }
   });
 
@@ -750,6 +796,41 @@ describe("composerDraftStore project draft thread mapping", () => {
     } finally {
       URL.revokeObjectURL = originalRevokeObjectUrl;
     }
+  });
+
+  it("keeps a group draft apart from the project's ordinary draft, through a reload", () => {
+    const store = useComposerDraftStore.getState();
+    const group = { id: "group-1", name: "Launch" };
+    const logicalKey = scopedProjectKey(projectRef);
+    store.setProjectDraftThreadId(projectRef, draftId, { threadId });
+    store.setPrompt(draftId, "ordinary draft");
+    store.setLogicalProjectDraftThreadId(logicalKey, projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      group,
+    });
+
+    // An ordinary New thread still opens its own draft, and never the group's.
+    const next = useComposerDraftStore.getState();
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey)?.draftId).toBe(draftId);
+    expect(next.getComposerDraft(draftId)?.prompt).toBe("ordinary draft");
+    expect(next.getDraftSessionByLogicalProjectKey(logicalKey, group.id)?.draftId).toBe(
+      otherDraftId,
+    );
+
+    // The empty group draft keeps its group when it moves machine and when the app reloads.
+    next.setDraftThreadContext(otherDraftId, { projectRef: remoteProjectRef });
+    const state = useComposerDraftStore.getState();
+    const hydrated = useComposerDraftStore.persist.getOptions().merge!(
+      JSON.parse(JSON.stringify(partializeComposerDraftStoreState(state))),
+      useComposerDraftStore.getInitialState(),
+    );
+    expect(hydrated.draftThreadsByThreadKey[otherDraftId]).toMatchObject({
+      environmentId: OTHER_TEST_ENVIRONMENT_ID,
+      logicalProjectKey: logicalKey,
+      group,
+    });
+    expect(hydrated.draftThreadsByThreadKey[draftId]?.group).toBeUndefined();
+    expect(hydrated.logicalProjectDraftThreadKeyByLogicalProjectKey[logicalKey]).toBe(draftId);
   });
 
   it("rotates a failed bootstrap thread id without losing its draft", () => {
@@ -985,6 +1066,7 @@ function modelReconciliationHarness(
     connectionPhaseAtom: () => Atom.make("connected" as const),
     snapshotAtom: () => visibleSnapshotAtom,
     hiddenThreadTagsAtom: () => Atom.make(null),
+    threadGroupsEnabledAtom: () => Atom.make(true),
   });
   const selectedShell = shells.threadShellAtom({ environmentId, threadId: selectedThreadId });
   onTestFinished(registry.mount(selectedShell));

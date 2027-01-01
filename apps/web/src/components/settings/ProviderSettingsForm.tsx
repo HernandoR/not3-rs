@@ -29,6 +29,7 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 export type SettingsFormDefinition = Pick<ProviderClientDefinition, "settingsSchema"> & {
   readonly driverKind?: ProviderClientDefinition["driverKind"];
+  readonly secretScopeField?: string | undefined;
 };
 import { SettingsRow } from "./settingsLayout";
 import { BRAND_NAME } from "@t3tools/shared/brand";
@@ -122,6 +123,14 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Server URL", msg("Server URL")],
   ["Server password", msg("Server password")],
   ["Access token", msg("Access token")],
+  [
+    "Include the base path. Changing the server URL clears the access token.",
+    msg("Include the base path. Changing the server URL clears the access token."),
+  ],
+  [
+    "Use a Bitbucket HTTP access token with repository read access.",
+    msg("Use a Bitbucket HTTP access token with repository read access."),
+  ],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
   ["Token", msg({ context: "settings field, an access token" })`Token`],
@@ -289,6 +298,13 @@ export function deriveProviderSettingsFields(
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";
   const schemaAnnotation = readProviderSettingsFormSchemaAnnotation(definition);
+  const scope = definition.secretScopeField;
+  const scopeSchema = scope && definition.settingsSchema.fields[scope];
+  const destination = scope ? readProviderConfigString(value, scope) : "";
+  const needsDestination =
+    scope !== undefined &&
+    value !== undefined &&
+    (!destination.trim() || !scopeSchema || !fieldAcceptsString(scopeSchema)(destination));
   const orderedKeys = new Map(
     (schemaAnnotation.order ?? []).map((key, index) => [key, index] as const),
   );
@@ -305,7 +321,7 @@ export function deriveProviderSettingsFields(
     .flatMap(({ key }) => {
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
-      if (formAnnotation.hidden) return [];
+      if (formAnnotation.hidden || (needsDestination && isSecretSetting(fieldSchema))) return [];
       const visibleWhen = formAnnotation.visibleWhen;
       const controller =
         visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
@@ -660,12 +676,14 @@ function ProviderSettingsTextInput({
   inputId,
   descriptionId,
   onChange,
+  onValidityChange,
 }: {
   readonly field: ProviderSettingsFieldModel;
   readonly value: unknown;
   readonly inputId: string;
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly onValidityChange: ((valid: boolean) => void) | undefined;
 }) {
   const persisted = readProviderConfigString(value, field.key);
   const [rejectedState, setRejectedState] = useState<{
@@ -691,10 +709,12 @@ function ProviderSettingsTextInput({
         onCommit={(next) => {
           const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
           if (!clears && field.accepts?.(next) === false) {
+            onValidityChange?.(false);
             setRejectedState({ persisted, value: next });
             return;
           }
           setRejectedState(null);
+          onValidityChange?.(true);
           onChange(nextProviderConfigWithFieldValue(value, field, next));
         }}
         aria-invalid={rejected !== null || undefined}
@@ -727,6 +747,7 @@ interface ProviderSettingsFieldRowProps {
   readonly onChange: ProviderSettingsFormProps["onChange"];
   readonly managedReason?: string | undefined;
   readonly environmentId: EnvironmentId | undefined;
+  readonly onValidityChange: ((valid: boolean) => void) | undefined;
 }
 
 function ProviderSettingsFieldRow({
@@ -737,6 +758,7 @@ function ProviderSettingsFieldRow({
   onChange,
   managedReason,
   environmentId,
+  onValidityChange,
 }: ProviderSettingsFieldRowProps) {
   const gt = useGT();
   const inputId = `${idPrefix}-${field.key}`;
@@ -823,6 +845,7 @@ function ProviderSettingsFieldRow({
           inputId={inputId}
           descriptionId={descriptionId}
           onChange={onChange}
+          onValidityChange={onValidityChange}
         />
       );
 
@@ -948,6 +971,7 @@ export function ProviderSettingsForm({
   environmentId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
+  const [scopeValid, setScopeValid] = useState(true);
   const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
@@ -959,18 +983,21 @@ export function ProviderSettingsForm({
 
   return (
     <>
-      {fields.map((field) => (
-        <ProviderSettingsFieldRow
-          key={field.key}
-          field={field}
-          value={value}
-          idPrefix={idPrefix}
-          variant={variant}
-          onChange={onChange}
-          managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
-          environmentId={environmentId}
-        />
-      ))}
+      {fields
+        .filter((field) => scopeValid || !field.secret)
+        .map((field) => (
+          <ProviderSettingsFieldRow
+            key={field.key}
+            field={field}
+            value={value}
+            idPrefix={idPrefix}
+            variant={variant}
+            onChange={onChange}
+            managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
+            environmentId={environmentId}
+            onValidityChange={definition.secretScopeField === field.key ? setScopeValid : undefined}
+          />
+        ))}
       {isLocalAcp ? (
         <ProviderCommandArguments
           value={value}

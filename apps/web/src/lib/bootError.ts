@@ -1,13 +1,14 @@
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
-import { BRAND_NAME, REPOSITORY_URL } from "@t3tools/shared/brand";
+import { BRAND_NAME } from "@t3tools/shared/brand";
+import { buildFeedbackDraft, readFeedbackLog } from "./feedback";
 
 const DOWNLOAD_URL = `${CLI_RELEASES_PAGE_URL}/latest`;
-const ISSUE_URL = `${REPOSITORY_URL}/issues/new`;
 const LAST_FAILURE_KEY = "t3code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
 const MAX_ERROR_CHARS = 6_000;
+const OPEN_LINK_FAILED = "Unable to open link.";
 const COPY_BLOCKED = "Copy was blocked. The text is selected so you can copy it manually.";
 const UPDATE_DOWNLOAD_FAILED = "The update download failed. Try Download update again.";
 const UPDATE_INSTALL_FAILED = "The update install failed. Try Restart to update again.";
@@ -51,11 +52,34 @@ function describeOne(value: unknown) {
   }
 }
 
-/** Hosts can name private machines, and pairing tokens live in query strings and hashes. */
+// This runs before React loads. Keep the key prefixes in sync with useBroadcastMode and
+// secretRequest without importing either UI graph into the startup error handler.
+const KNOWN_KEY =
+  /\b(?:sk[-_]|rk_(?:live|test)_|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|A[KS]IA|npm_|hf_|gsk_|xai-|pplx-|r8_|lin_api_|SG\.)[\w.-]{6,}/giu;
+const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/gu;
+const PRIVATE_KEY =
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)/gu;
+// Discard the rest of a credential line. Cookie lists, headers and quoted values may contain
+// spaces, commas and escapes. Stack frames and chained causes start on their own lines.
+const CREDENTIAL_FIELD =
+  /(^|[^\w/.-])([\w.-]{0,64}(?:auth(?:orization|entication)?|token|secret|(?:api|access|private|secret|auth|session)[-_]?key|password|passwd|passphrase|credentials?|cookie|wsTicket|dpop|session[-_]?id))\\?["']?[ \t]*[:=][^\r\n]*/gimu;
+
 function redact(text: string) {
-  return text
-    .replace(/\b[a-z][\w+.-]*:\/\/[^\s/?#'"()]+/gi, "")
-    .replace(/[?#][^\s'"()]*=[^\s'"()]*?((?::\d+){1,2})?(?=[\s'"()]|$)/g, "$1");
+  return (
+    text
+      .replace(PRIVATE_KEY, "[redacted]")
+      // Hosts can identify private machines. Drop the whole authority, including userinfo.
+      .replace(/\b[a-z][\w+.-]{0,31}:\/\/[^\s/?#"]+/giu, "")
+      .replace(/(^|[\s"'(=])\/\/[^\s/?#"]+/gmu, "$1")
+      .replace(/(^|[\s"'(=])[\w.%+-]{1,96}:[^@\s/]+@[^\s/?#"]+/gmu, "$1")
+      // A stack frame may have a line and column after its URL's query or fragment.
+      .replace(/[?#]\S+/gu, (part) => /(?::\d{1,9}){1,2}[)"']?$/u.exec(part)?.[0] ?? "")
+      .replace(CREDENTIAL_FIELD, "$1$2: [redacted]")
+      .replace(/--[\w-]{0,48}(?:token|password|secret|api[-_]?key)[ \t]+[^\r\n]*/giu, "[redacted]")
+      .replace(/\b(?:Bearer|Basic)[ \t]+[^\r\n]*/giu, "[redacted]")
+      .replace(KNOWN_KEY, "[redacted]")
+      .replace(JWT, "[redacted]")
+  );
 }
 
 export interface BootErrorEnvironment {
@@ -85,9 +109,7 @@ export function buildErrorReport(error: unknown, environment: BootErrorEnvironme
     if (last >= 0xd800 && last <= 0xdbff) end -= 1;
     details = `${details.slice(0, end)}\n[truncated]`;
   }
-  return [
-    details,
-    "",
+  const metadata = [
     `Version: ${environment.version}`,
     `Channel: ${environment.channel}`,
     `Surface: ${environment.surface}`,
@@ -95,6 +117,7 @@ export function buildErrorReport(error: unknown, environment: BootErrorEnvironme
     `User agent: ${environment.userAgent}`,
     `Time: ${environment.time}`,
   ].join("\n");
+  return `${details}\n\n${redact(metadata)}`;
 }
 
 function clientPlatform(bridge: DesktopBridge | undefined) {
@@ -133,7 +156,7 @@ function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props: Partial<HTMLElementTagNameMap[K]> = {},
   children: ReadonlyArray<Node | string> = [],
-) {
+): HTMLElementTagNameMap[K] {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
@@ -206,7 +229,8 @@ function mountUpdateButton(
           : undefined;
     run?.then(
       (result) => render(result.state),
-      (error: unknown) => console.warn(`Could not update ${BRAND_NAME}.`, error),
+      (error: unknown) =>
+        console.warn(`Could not update ${BRAND_NAME}.`, redact(safeString(error))),
     );
   });
   // A pushed state is newer than the initial read, so the read must not overwrite it.
@@ -218,20 +242,27 @@ function mountUpdateButton(
     });
     bridge.getUpdateState().then(
       (state) => pushed || render(state),
-      (error: unknown) => console.warn("Could not read the desktop update state.", error),
+      (error: unknown) =>
+        console.warn("Could not read the desktop update state.", redact(safeString(error))),
     );
   } catch (error) {
-    console.warn("Could not read the desktop update state.", error);
+    console.warn("Could not read the desktop update state.", redact(safeString(error)));
   }
 }
 
 export function showBootError(error: unknown) {
-  console.error(`${BRAND_NAME} failed to start.`, error);
+  const bridge = window.desktopBridge;
+  const environment = readEnvironment(bridge);
+  let report = "(no error message)";
+  try {
+    report = buildErrorReport(error, environment);
+  } catch {
+    // Even describing an exception can throw. Never pass a raw error object to the console.
+  }
+  console.error(`${BRAND_NAME} failed to start.`, report);
   const bootShell = document.getElementById("boot-shell");
   if (!bootShell) return;
 
-  const bridge = window.desktopBridge;
-  const environment = readEnvironment(bridge);
   const offline = !bridge && navigator.onLine === false;
 
   const status = element("span", { className: "boot-error-sr" });
@@ -264,12 +295,6 @@ export function showBootError(error: unknown) {
   const updateNote = element("p", { id: "boot-error-update-note", hidden: true });
   if (bridge) mountUpdateButton(bridge, update, updateNote, announce);
 
-  let report = "(no error message)";
-  try {
-    report = buildErrorReport(error, environment);
-  } catch (reportError) {
-    console.warn("Could not describe the startup error.", reportError);
-  }
   const details = element("pre", { id: "boot-error-details", tabIndex: 0, textContent: report });
   const copyDetails = element("button", { type: "button", textContent: "Copy error details" });
   copyDetails.addEventListener("click", () =>
@@ -287,14 +312,38 @@ export function showBootError(error: unknown) {
     ),
   );
 
-  const issue = new URL(ISSUE_URL);
-  issue.searchParams.set("template", "bug_report.yml");
-  issue.searchParams.set("title", `${BRAND_NAME} failed to start`);
-  issue.searchParams.set("area", "apps/web");
-  issue.searchParams.set("version", `${environment.version} (${environment.channel})`);
-  issue.searchParams.set("environment", `${environment.surface}, ${environment.platform}`);
   const link = (href: string, textContent: string) =>
     element("a", { href, textContent, target: "_blank", rel: "noreferrer" });
+  const includeLog = element("input", { type: "checkbox", checked: true });
+  const preview = element("pre", { id: "boot-error-preview", tabIndex: 0 });
+  // Keep the draft usable even when the bridge is what failed to start.
+  // The (possibly sensitive) local error report is never passed to this builder.
+  let draft = buildFeedbackDraft(environment, [], true);
+  const issueLink = link(draft.href, "Open issue draft on GitHub");
+  const renderDraft = () => {
+    const selected = includeLog.checked ? draft : buildFeedbackDraft(environment, null, true);
+    issueLink.href = selected.href;
+    preview.textContent = selected.body;
+  };
+  renderDraft();
+  includeLog.addEventListener("change", renderDraft);
+  if (bridge) {
+    preview.setAttribute("aria-busy", "true");
+    void readFeedbackLog(bridge).then((events) => {
+      draft = buildFeedbackDraft(environment, events, true);
+      renderDraft();
+      preview.removeAttribute("aria-busy");
+    });
+    issueLink.addEventListener("click", (event) => {
+      event.preventDefault();
+      void bridge.openExternal(issueLink.href).then(
+        (opened) => {
+          if (!opened) announce(OPEN_LINK_FAILED);
+        },
+        () => announce(OPEN_LINK_FAILED),
+      );
+    });
+  }
   const nightly = environment.channel === "nightly";
 
   const more = element("details", { open: isRepeatFailure(Date.now()) }, [
@@ -314,9 +363,18 @@ export function showBootError(error: unknown) {
       element("p", {
         textContent: "Details may include local file paths and names. Check before sharing.",
       }),
-      element("div", { id: "boot-error-report" }, [
-        copyDetails,
-        link(issue.href, "File a bug report on GitHub"),
+      element("p", {
+        textContent:
+          "Opening the link sends the preview to GitHub and may save it in browser history. The issue becomes public only when you submit it.",
+      }),
+      element("div", { id: "boot-error-report" }, [copyDetails, issueLink]),
+      element("label", {}, [
+        includeLog,
+        " Include session log (times, levels and categories only)",
+      ]),
+      element("details", { id: "boot-error-draft" }, [
+        element("summary", { textContent: "Preview issue body" }),
+        preview,
       ]),
     ]),
   ]);

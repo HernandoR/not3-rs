@@ -1,6 +1,14 @@
+import {
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts";
+import { PrimaryConnectionTarget, RelayConnectionTarget } from "@t3tools/client-runtime/connection";
 import { describe, expect, it } from "vite-plus/test";
 import {
   classifyComposerAttachmentFile,
+  environmentFileUploadLimit,
+  fileAttachmentCapabilityBlockReason,
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
 } from "./composerAttachmentFiles";
@@ -83,5 +91,71 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText(message)).toEqual([image]);
     expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
+  });
+  it("requires both a current direct route and a server offer before raising the limit", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const peer = { environmentId, label: "Desk" };
+    const local = {
+      httpBaseUrl: "http://localhost:3773/",
+      target: new PrimaryConnectionTarget({
+        ...peer,
+        httpBaseUrl: "http://localhost:3773/",
+        wsBaseUrl: "ws://localhost:3773/",
+      }),
+    };
+    const environment = {
+      ...peer,
+      platform: { os: "linux", arch: "arm64" },
+      serverVersion: "0.1.18",
+      capabilities: { repositoryIdentity: false },
+    } as const;
+    const config = {
+      environment: {
+        ...environment,
+        capabilities: {
+          ...environment.capabilities,
+          fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES },
+        },
+      },
+    };
+    expect(environmentFileUploadLimit(config, local).maxFileAttachmentBytes).toBe(
+      PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+    );
+    expect(environmentFileUploadLimit(config, null).maxFileAttachmentBytes).toBe(
+      PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    );
+    expect(
+      environmentFileUploadLimit(config, { ...local, target: new RelayConnectionTarget(peer) }),
+    ).toEqual({
+      maxFileAttachmentBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      indirectRoute: "t3-connect",
+    });
+    expect(environmentFileUploadLimit({ environment }, local).maxFileAttachmentBytes).toBeNull();
+    expect(environmentFileUploadLimit(null, local).maxFileAttachmentBytes).toBeNull();
+  });
+
+  it("lets a file already stored on this environment pass a smaller route limit", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const stored = {
+      name: "big.zip",
+      sizeBytes: 60,
+      uploadedAttachmentId: "attachment-1",
+      uploadEnvironmentId: environmentId,
+    };
+    const reason = (file: typeof stored | { name: string; sizeBytes: number }) =>
+      fileAttachmentCapabilityBlockReason({
+        files: [file],
+        environmentId,
+        attachmentUploadsCapabilityKnown: true,
+        supportsAttachmentUploads: true,
+        maxFileAttachmentBytes: 50,
+        indirectRoute: null,
+      });
+
+    expect(reason(stored)).toBeNull();
+    expect(reason({ name: "big.zip", sizeBytes: 60 })).toContain("big.zip");
+    expect(reason({ ...stored, uploadEnvironmentId: EnvironmentId.make("env-2") })).toContain(
+      "big.zip",
+    );
   });
 });

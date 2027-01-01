@@ -2,8 +2,17 @@ import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  type AssetResource,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { downloadSignedAttachment, readAttachmentBlob } from "~/lib/attachmentBlob";
+import {
+  fileAttachmentTooLargeMessage,
+  formatAttachmentSize,
+} from "@t3tools/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -197,11 +206,7 @@ export function AttachmentFilePreview(props: {
       }
     : null;
   const resource = assetResource ?? attachmentResource;
-  const downloadResource = resource
-    ? resource._tag === "draft-workspace-file"
-      ? resource
-      : { ...resource, disposition: "attachment" as const }
-    : null;
+  const downloadResource = resource ? { ...resource, disposition: "attachment" as const } : null;
   const refresh = useAssetUrlRefresh(
     props.file ? null : (props.asset?.environmentId ?? null),
     props.file ? null : resource,
@@ -324,16 +329,30 @@ export function AttachmentFilePreview(props: {
 
   const readFile = async () => {
     if (props.file) return props.file;
+    if (props.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+      throw new Error(
+        fileAttachmentTooLargeMessage(props.name, PROVIDER_SEND_TURN_MAX_FILE_BYTES, messages),
+      );
+    }
     const target = await prepareDownload();
     if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
     const response = await fetch(target);
     if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-    return response.blob();
+    return readAttachmentBlob(response, props.name);
   };
 
   const save = () => {
     setSaving(true);
     void settlePromise(async () => {
+      if (
+        !props.file &&
+        (props.sizeBytes === 0 || props.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES)
+      ) {
+        const target = await prepareDownload();
+        if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
+        downloadSignedAttachment(target, props.name);
+        return;
+      }
       const file = await readFile();
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
       const downloadUrl = URL.createObjectURL(file);

@@ -85,6 +85,7 @@ export const ManagedPolicyLimits = Schema.Struct({
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -101,6 +102,7 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  mcpGateway: Schema.optionalKey(Schema.Boolean),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */
@@ -217,6 +219,7 @@ const CAPABILITY_LABELS = {
   browserCookieImport: "importing browser cookies",
   previewTunnel: "opening this machine's local servers on other devices",
   worktreeLayoutCommands: "project worktree layout commands",
+  mcpGateway: "the MCP gateway",
 } as const;
 
 /** Why a capability is unavailable on an environment with `summary`, or undefined when allowed. */
@@ -233,6 +236,14 @@ export function managedCapabilityDenial(
   return denied
     ? managedPolicyDeniedMessage(summary.organization, CAPABILITY_LABELS[capability])
     : undefined;
+}
+
+/** Missing settings are an older server or a pending config, never an opt-in. */
+export function allowsMcpGateway(
+  settings: { readonly mcpGatewayEnabled?: boolean } | null | undefined,
+  policy: ManagedPolicySummary | undefined,
+): boolean {
+  return settings?.mcpGatewayEnabled === true && policy?.limits?.mcpGateway !== false;
 }
 
 /** Whether the preview tunnel serves: the setting is on and no policy switches it off. */

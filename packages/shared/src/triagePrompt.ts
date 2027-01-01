@@ -1,9 +1,16 @@
 import { TRIAGE_PROMPT_FILE_NAME } from "@t3tools/contracts";
+import { REPOSITORY_URL } from "./brand.ts";
 
 const PLAYBOOK_LINK_START = `[${TRIAGE_PROMPT_FILE_NAME}](`;
 
 /** A draft is a triage draft while its message still links the playbook file. */
 export const isTriagePrompt = (prompt: string) => prompt.includes(PLAYBOOK_LINK_START);
+
+/** Older remote servers can still supply a playbook that offers to publish via gh.
+ * Keep the user's submission step explicit in the editable draft on every machine. */
+export function manualTriagePrompt(preparedPrompt: string): string {
+  return `${preparedPrompt.trimEnd()} For a bug report, give me a clickable GitHub link with a prefilled, redacted body. Use ${REPOSITORY_URL}/issues/new for the desktop app. Omit raw logs, credentials, and private paths. I will submit it manually. Never post issues or comments on my behalf. `;
+}
 
 // `serializeComposerFileLink` encodes `)` and whitespace, so the first `)` closes the link.
 const playbookLinkEnd = (text: string, start: number) => {

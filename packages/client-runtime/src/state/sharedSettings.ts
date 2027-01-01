@@ -63,9 +63,19 @@ export function filterSharedServerPatch(
   return settings ? patch : Struct.omit(patch, ["continueThreadsAfterServerUpdate"]);
 }
 
-export function supportsSharedSettingsSync(environment: {
+interface SettingsEnvironmentState {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: object | null;
-}): boolean {
+}
+
+export function supportsSharedSettingsSync(environment: SettingsEnvironmentState): boolean {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
+}
+
+/** Connecting, or connected with its server config still arriving. */
+export function isServerConfigPending(environment: SettingsEnvironmentState): boolean {
+  return (
+    environment.connection.phase === "connecting" ||
+    (environment.connection.phase === "connected" && environment.serverConfig === null)
+  );
 }

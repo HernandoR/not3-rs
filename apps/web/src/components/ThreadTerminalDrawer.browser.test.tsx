@@ -20,6 +20,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -35,6 +36,10 @@ const fixture = vi.hoisted(() => ({
     bracketedPaste?: "start" | "continue" | "end" | "abort";
   }>,
   messages: [] as string[],
+  revealMatch: vi.fn(),
+  clearSelection: vi.fn(),
+  clearFindCache: vi.fn(),
+  focus: vi.fn(),
   resets: [] as string[],
   sharedGrids: [] as Array<{ cols: number; rows: number } | null>,
   resetSessions: () => {},
@@ -91,6 +96,17 @@ const createFakeSurface = (): object =>
   new Proxy(
     {
       input: document.createElement("textarea"),
+      findMatches: (query: string) =>
+        query === "needle"
+          ? [
+              { row: 2, index: 0 },
+              { row: 8, index: 0 },
+            ]
+          : [],
+      revealMatch: fixture.revealMatch,
+      clearSelection: fixture.clearSelection,
+      clearFindCache: fixture.clearFindCache,
+      focus: fixture.focus,
       write: (data: string) => fixture.messages.push(data),
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
@@ -389,6 +405,10 @@ function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.writes = [];
   fixture.writeFramings = [];
   fixture.messages = [];
+  fixture.revealMatch.mockClear();
+  fixture.clearSelection.mockClear();
+  fixture.clearFindCache.mockClear();
+  fixture.focus.mockClear();
   fixture.resets = [];
   fixture.sharedGrids = [];
   fixture.surfaceOptions = [];
@@ -455,6 +475,53 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
     true,
     true,
   ]);
+});
+
+it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const findShortcut = () =>
+    new KeyboardEvent("keydown", {
+      key: "F",
+      code: "KeyF",
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+  await act(async () => {
+    fixture.surfaceOptions.at(-1)!.beforeKey(findShortcut());
+  });
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Find in terminal"]')!;
+  await userEvent.type(input, "needle");
+  const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!;
+  expect(fixture.revealMatch).toHaveBeenLastCalledWith({ row: 8, index: 0 }, "needle");
+  await userEvent.keyboard("{Enter}");
+  expect(fixture.revealMatch).toHaveBeenLastCalledWith({ row: 2, index: 0 }, "needle");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(fixture.revealMatch).toHaveBeenLastCalledWith({ row: 8, index: 0 }, "needle");
+  next.focus();
+  expect(document.activeElement).toBe(next);
+
+  const event = findShortcut();
+  await act(async () => {
+    next.dispatchEvent(event);
+  });
+
+  expect(event.defaultPrevented).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(["needle", 0, 6]);
+  fixture.focus.mockClear();
+  next.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(input.isConnected).toBe(false);
+  expect(fixture.clearSelection).toHaveBeenCalledOnce();
+  expect(fixture.clearFindCache).toHaveBeenCalledOnce();
+  expect(fixture.focus).toHaveBeenCalledOnce();
 });
 
 it("only activates terminal paths confirmed to exist on their environment", async () => {

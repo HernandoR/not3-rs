@@ -306,6 +306,7 @@ it("tests the selected model after download and preserves its transcript across 
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
           available: true,
+          rawAudio: false,
           status,
           transcriptionEnvironmentId: target.environmentId,
           transcriptionEnvironmentLabel: target.label,
@@ -396,6 +397,8 @@ it("tests the selected model after download and preserves its transcript across 
 it.each([{ tier: "cpu", legacy: false }] as const)(
   "loads relay models using the server tier $tier (legacy: $legacy)",
   async ({ tier, legacy }) => {
+    // Both fixtures have English benchmarks. Recommendations require a selected language.
+    using _languages = vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
     const target = new RelayConnectionTarget({
       environmentId: EnvironmentId.make("voice-relay"),
       label: "MacBook Pro",

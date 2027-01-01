@@ -35,6 +35,63 @@ import {
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
+describe("MCP server settings patches", () => {
+  it("changes one startup choice idempotently and never stores patch instructions", () => {
+    const current = decodeServerSettings({ eagerMcpServers: ["keep"] });
+    const set = (eager: boolean) =>
+      decodeServerSettingsPatch({ setMcpServerEager: { name: "watcher", eager } });
+    const added = applyServerSettingsPatch(current, set(true));
+    expect(added.eagerMcpServers).toEqual(["keep", "watcher"]);
+    expect(added).not.toHaveProperty("setMcpServerEager");
+    const again = applyServerSettingsPatch(added, set(true));
+    expect(again.eagerMcpServers).toEqual(["keep", "watcher"]);
+    expect(applyServerSettingsPatch(again, set(false)).eagerMcpServers).toEqual(["keep"]);
+    expect(
+      applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, { mcpGatewayEnabled: true })
+        .eagerMcpServers,
+    ).toBeUndefined();
+  });
+
+  it("edits just the named server, keeping a startup preference omitted by a locked form", () => {
+    const projectId = ProjectId.make("repo");
+    const server = {
+      enabled: true,
+      transport: { type: "stdio", command: "watch", args: [], env: [] },
+    };
+    const current = decodeServerSettings({
+      eagerMcpServers: ["watcher"],
+      projectSettingsOverrides: {
+        [projectId]: {
+          defaultAutoPull: true,
+          mcpServers: { watcher: { ...server, eager: false }, other: { enabled: false } },
+        },
+      },
+    });
+    const edit = decodeServerSettingsPatch({
+      setProjectMcpServer: {
+        projectId,
+        name: "watcher",
+        server: { ...server, enabled: false },
+      },
+    });
+    const changed = applyServerSettingsPatch(current, edit);
+    expect(changed.projectSettingsOverrides[projectId]?.mcpServers?.watcher).toEqual({
+      ...server,
+      enabled: false,
+      eager: false,
+    });
+    expect(changed).not.toHaveProperty("setProjectMcpServer");
+    const removed = applyServerSettingsPatch(changed, {
+      removeProjectMcpServer: { projectId, name: "watcher" },
+    });
+    expect(removed.projectSettingsOverrides[projectId]).toEqual({
+      defaultAutoPull: true,
+      mcpServers: { other: { enabled: false } },
+    });
+    expect(removed.eagerMcpServers).toEqual(["watcher"]);
+  });
+});
+
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
 
 describe("fallbackTextGenerationModelSelection", () => {

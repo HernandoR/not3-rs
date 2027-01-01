@@ -1,6 +1,6 @@
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+import { allowsMcpGateway, AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 
 import { isElectron } from "~/env";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
@@ -27,8 +27,8 @@ export function useHasSecretProvidersEnvironment() {
 /** Any environment with the Labs MCP gateway on; gates the Tools page, nav and search. */
 export function useHasMcpGatewayEnvironment() {
   const { environments } = useEnvironments();
-  return environments.some(
-    (environment) => environment.serverConfig?.settings.mcpGatewayEnabled === true,
+  return environments.some(({ serverConfig }) =>
+    allowsMcpGateway(serverConfig?.settings, serverConfig?.managedPolicy),
   );
 }
 
@@ -87,6 +87,11 @@ export function useAvailableSettingsSearchItems() {
     isWslSettingsRowVisible: wslSettingsRowVisible,
     hasThreadAutoSettlement,
     hasPeerLinkHost,
+    hasLegacySimlockEnvironment: environments.some(
+      ({ connection, serverConfig }) =>
+        connection.phase === "connected" &&
+        serverConfig?.settings.simlockDeviceHostsEnabled !== undefined,
+    ),
     hasFastWorktreeCheckoutEnvironment,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,

@@ -212,11 +212,15 @@ describe("ConnectionResolver", () => {
 
     it.effect("refuses a newer server version and names both versions", () =>
       Effect.gen(function* () {
-        const error = yield* prepareWith("0.1.14");
+        const error = yield* prepareWith("0.1.19");
         expect(error).toMatchObject({ reason: "unsupported" });
-        expect(error.message).toContain("0.1.14");
+        expect(error.message).toContain("0.1.19");
+        expect(error.message).toContain("0.1.18");
         expect(error.message).toContain("0.1.15");
-        expect(error).toMatchObject({ serverVersion: "0.1.14", supportedServerVersion: "0.1.15" });
+        expect(error).toMatchObject({
+          serverVersion: "0.1.19",
+          supportedServerVersion: "0.1.18, 0.1.15",
+        });
       }),
     );
 
@@ -236,7 +240,18 @@ describe("ConnectionResolver", () => {
       }),
     );
 
-    it.effect("accepts the supported server", () =>
+    it.effect("accepts the migrated 0.1.18 server", () =>
+      Effect.gen(function* () {
+        const layerBroker = yield* makeDependencies({ descriptorServerVersion: () => "0.1.18" });
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(layerBroker),
+        );
+        const prepared = yield* broker.prepare(catalogEntry(target));
+        expect(prepared.descriptor?.serverVersion).toBe("0.1.18");
+      }),
+    );
+
+    it.effect("still accepts 0.1.15 while remote hosts roll forward", () =>
       Effect.gen(function* () {
         const layerBroker = yield* makeDependencies({ descriptorServerVersion: () => "0.1.15" });
         const broker = yield* ConnectionResolver.ConnectionResolver.pipe(

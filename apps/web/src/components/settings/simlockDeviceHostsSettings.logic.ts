@@ -1,5 +1,9 @@
 import {
+  isManagedSettingPath,
   SimlockDeviceHostConfig,
+  type DeviceServiceState,
+  type ManagedPolicySummary,
+  type ServerSettings,
   type EnvironmentId,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig as SimlockDeviceHostConfigType,
@@ -9,6 +13,22 @@ import * as Schema from "effect/Schema";
 import { msg, plural, part } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+
+/** Check each environment independently before sharing a host or its credentials. */
+export function simlockHostAccess(
+  settings: Pick<ServerSettings, "simlockDeviceHostsEnabled"> | undefined,
+  state: Pick<DeviceServiceState, "supportsSimlockHosts"> | undefined,
+  policy: Pick<ManagedPolicySummary, "lockedSettings"> | undefined,
+): "unavailable" | "managed" | "editable" {
+  if (
+    !settings ||
+    state?.supportsSimlockHosts !== true ||
+    settings.simlockDeviceHostsEnabled === false
+  ) {
+    return "unavailable";
+  }
+  return isManagedSettingPath(policy, "simlockDeviceHosts") ? "managed" : "editable";
+}
 
 const parseSimlockDeviceHostDraft = Schema.decodeUnknownOption(SimlockDeviceHostConfig);
 

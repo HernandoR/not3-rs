@@ -22,6 +22,8 @@ mod quit_shortcut;
 mod remote;
 mod sidecar;
 mod snapshot;
+#[cfg(desktop)]
+mod tray;
 mod utils;
 mod window_controls;
 
@@ -105,6 +107,8 @@ fn manage_bridge_state(
     app.manage(commands::ssh_environment::SshHostKeyPrompts::host_keys());
     app.manage(commands::provider_auth::ProviderAuthCallbacks::default());
     app.manage(LocalEnvironment::new(userdata, auth));
+    app.manage(commands::file_copy::CopiedFiles::default());
+    app.manage(commands::thread_window::ThreadWindows::default());
     app.manage(NotificationBadge::default());
     app.manage(WebLinks::default());
     app.manage(AppActivation::default());
@@ -127,7 +131,7 @@ fn detect_primary_paste(app: &tauri::App) {
     });
 }
 
-/// The main window comes from `tauri.conf.json` (where `create` is off) so that only it gets the
+/// The main window comes from `tauri.conf.json` (where `create` is off) so it can receive the
 /// bridge's initialization script; preview webviews never do.
 fn create_main_window(
     app: &tauri::App,
@@ -224,10 +228,7 @@ pub fn run() {
     {
         app_builder = app_builder
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-                if let Some(window) = commands::window::main_window(app) {
-                    let _ = window.set_focus();
-                    let _ = window.unminimize();
-                }
+                commands::window::reveal_main_window(app);
             }))
             .plugin(tauri_plugin_deep_link::init());
     }
@@ -253,6 +254,7 @@ pub fn run() {
         .plugin({
             #[allow(unused_mut)]
             let mut targets = vec![
+                commands::feedback::log_target(),
                 tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
                 #[cfg(target_os = "macos")]
                 tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
@@ -292,6 +294,13 @@ pub fn run() {
             app.set_menu(menu::application_menu(app.handle())?)?;
             app.on_menu_event(menu::handle_menu_event);
             create_main_window(app, legacy_local_storage.as_ref())?;
+            #[cfg(desktop)]
+            {
+                app.on_tray_icon_event(tray::clicked);
+                if let Ok(Some(settings)) = app.state::<ClientSettings>().get() {
+                    tray::configure(app.handle(), &settings);
+                }
+            }
             detect_primary_paste(app);
             commands::updates::start_discovery(app.handle());
             if app
@@ -330,10 +339,27 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != MAIN_WEBVIEW {
+                if matches!(event, WindowEvent::Destroyed) {
+                    let windows = window.state::<commands::thread_window::ThreadWindows>();
+                    if windows.remove(window.label()) {
+                        windows.publish(window.app_handle());
+                    }
+                }
                 return;
             }
             let app = window.app_handle();
             match event {
+                WindowEvent::Destroyed => {
+                    // A regular quit must not leave detached windows without a primary shell.
+                    for label in app
+                        .state::<commands::thread_window::ThreadWindows>()
+                        .labels()
+                    {
+                        if let Some(child) = app.get_window(&label) {
+                            let _ = child.close();
+                        }
+                    }
+                }
                 WindowEvent::Focused(true) => clear_notification_badge(app),
                 WindowEvent::Focused(false) => quit_shortcut::cancel(app),
                 WindowEvent::Resized(_) => {
@@ -371,31 +397,30 @@ pub fn run() {
                 responder.respond(response);
             },
         )
-        .invoke_handler(preview::only_main_webview(builder.invoke_handler()))
+        .invoke_handler(preview::only_application_webviews(builder.invoke_handler()))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         // Only the macOS arms below use the app handle.
         .run(|app_handle, event| {
             match &event {
-                // macOS: Hide the main window instead of quitting so the dock icon can reopen it.
-                // On other platforms, the close proceeds normally and the app exits.
+                // The dock or an available tray icon keeps the hidden window reachable.
                 RunEvent::WindowEvent {
                     label,
                     event: WindowEvent::CloseRequested { api, .. },
                     ..
-                } if label == "main" => {
-                    #[cfg(target_os = "macos")]
-                    {
-                        api.prevent_close();
-
+                } if label == MAIN_WEBVIEW => {
+                    #[cfg(desktop)]
+                    if cfg!(target_os = "macos") || tray::close_to_tray(app_handle) {
                         use tauri_plugin_window_state::{AppHandleExt, StateFlags};
                         if let Err(e) = app_handle.save_window_state(StateFlags::all()) {
                             log::warn!("Failed to save window state: {e}");
                         }
 
                         if let Some(window) = commands::window::main_window(app_handle) {
-                            let _ = window.hide();
-                            log::info!("Main window hidden");
+                            if window.hide().is_ok() {
+                                api.prevent_close();
+                                log::info!("Main window hidden");
+                            }
                         }
                     }
                 }
@@ -429,6 +454,9 @@ pub fn run() {
                 }
                 RunEvent::Exit => {
                     log::info!("Application exiting");
+                    app_handle
+                        .state::<commands::file_copy::CopiedFiles>()
+                        .clear();
                     stop_local_sidecar(app_handle);
                     close_port_forwards(app_handle);
                     close_ssh_sessions(app_handle);

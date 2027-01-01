@@ -57,6 +57,7 @@ export const definition = defineSourceControl({
   searchKeywords: ["ghes", "enterprise"],
   credentials: {
     cliName: "gh",
+    accountRules: true,
     cliLabel: "GitHub CLI",
     loginCommand: "gh auth login",
     tokenEnvVar: "GH_TOKEN",

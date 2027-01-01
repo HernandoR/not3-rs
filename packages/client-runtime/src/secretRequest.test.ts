@@ -8,6 +8,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  detectPastedSecret,
+  detectPastedSecrets,
+  pastedSecretNameProblem,
+  pastedSecretReference,
+  pastedSecretsInEdit,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -146,5 +151,145 @@ describe("secretRequestSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+});
+
+describe("detectPastedSecret", () => {
+  const hex = (length: number) => "0123456789abcdef".repeat(8).slice(0, length);
+  const base62 = (length: number) => "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
+  const aiza = `AIza${base62(35)}`;
+
+  it("names a known key shape", () => {
+    const key = `sk-or-v1-${hex(64)}`;
+    expect(detectPastedSecret(`${key}\n`)).toEqual({
+      value: key,
+      name: "OPENROUTER_API_KEY",
+    });
+    expect(detectPastedSecret(`ghp_${base62(36)}`)?.name).toBe("GITHUB_TOKEN");
+    expect(detectPastedSecret(`sk-ant-api03-${base62(93)}AA`)?.name).toBe("ANTHROPIC_API_KEY");
+    expect(detectPastedSecret(`sk-proj-${base62(74)}T3BlbkFJ${base62(74)}`)?.name).toBe(
+      "OPENAI_API_KEY",
+    );
+    expect(detectPastedSecret(`hf_${"aBCdefGH".repeat(5).slice(0, 34)}`)?.name).toBe("HF_TOKEN");
+    expect(detectPastedSecret(aiza)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps the name of a single NAME=value line", () => {
+    const key = `gsk_${base62(52)}`;
+    expect(detectPastedSecret(`MY_GROQ="${key}"`)).toMatchObject({ value: key, name: "MY_GROQ" });
+    expect(detectPastedSecret(`GOOGLE_API_KEY=${aiza}`)?.name).toBe("GOOGLE_API_KEY");
+  });
+
+  it("keeps duplicate keys in order and removes only detected lines from a mixed paste", () => {
+    const key = `ghp_${base62(36)}`;
+    const assignment = `export GITHUB_TOKEN = "${key}" # primary`;
+    const second = `ghp_9${base62(35)}`;
+    const publicLine = `VITE_KEY=${aiza}`;
+    expect(
+      detectPastedSecrets(`# config\r\n${assignment}\r\n${publicLine}\r\n${second}\r\nPORT=3000`),
+    ).toEqual({
+      secrets: [
+        { name: "GITHUB_TOKEN", value: key, text: assignment },
+        { name: "GITHUB_TOKEN", value: second, text: second },
+      ],
+      text: `# config\r\n${publicLine}\r\nPORT=3000`,
+    });
+  });
+
+  it("keeps recognized values out of ordinary lines that repeat them", () => {
+    const key = "sk-or-v1-" + hex(64);
+    const detected = detectPastedSecrets(`MY_KEY=${key}\nUse ${key} as the token\n`);
+    expect(detected?.text).toBe("Use $MY_KEY as the token\n");
+  });
+
+  it("never copies a key-shaped variable name to a chip, draft, or provider reference", () => {
+    const key = "ghp_" + "t0XY".repeat(9);
+    for (const label of [key, `MY_${key}_2`, `PUBLIC_${key}`]) {
+      const paste = `${label}=${key}\nsecond line ${key}`;
+      const result = detectPastedSecrets(paste);
+      expect(result?.secrets.map(({ name }) => name)).toEqual(["GITHUB_TOKEN"]);
+      expect(result?.text).toBe("second line $GITHUB_TOKEN");
+      expect(pastedSecretNameProblem(label, [])).toBe("invalid");
+      expect(pastedSecretReference(label, "/secrets/files/test")).not.toContain(key);
+    }
+  });
+
+  it("redacts credentials on both sides of an assignment even when they differ", () => {
+    const key = `ghp_${base62(36)}`;
+    const second = `gsk_${base62(52)}`;
+    const result = detectPastedSecrets(`${key}=${second}\n${key} and ${second}`);
+    expect(result?.secrets[0]).toMatchObject({ name: "GROQ_API_KEY", value: second });
+    expect(result?.text).toBe("$GITHUB_TOKEN and $GROQ_API_KEY");
+    expect(detectPastedSecret(`${key}=unknown`)).toEqual({ name: "GITHUB_TOKEN", value: key });
+  });
+
+  it("redacts the longest matching paste without changing the order of its chips", () => {
+    const short = `sk_test_${base62(24)}`;
+    const long = short + base62(22);
+    const paste = `FIRST=${short}\nSECOND=${long}\nCOPY=${long}\nUse ${long} or ${short}`;
+    const detected = detectPastedSecrets(paste);
+    expect(detected?.text).toBe("Use $SECOND or $FIRST");
+    expect(detected?.secrets.map((item) => item.name)).toEqual(["FIRST", "SECOND", "COPY"]);
+  });
+
+  it("leaves a NAME=value line alone when a build tool publishes that name", () => {
+    for (const name of [
+      "NEXT_PUBLIC_FIREBASE_API_KEY",
+      "VITE_GOOGLE_MAPS_KEY",
+      "EXPO_PUBLIC_KEY",
+    ]) {
+      expect(detectPastedSecret(`${name}=${aiza}`), name).toBeNull();
+    }
+  });
+
+  it("leaves prose, hashes, ids, links, code and unknown shapes alone", () => {
+    for (const text of [
+      "a7f3c9e1b2d4f6a8c0e2b4d6f8a0c2e4b6d8f0a2",
+      "3f2b8c1e-9d4a-4b7e-8f6c-2a1d0e9b7c5f",
+      "https://openrouter.ai/keys",
+      "Here is my key: sk-or-v1-" + hex(64),
+      `sk-or-v1-${hex(64)} sk-or-v1-${hex(64)}`,
+      "const key = process.env.OPENROUTER_API_KEY;",
+      "sk-proj-this-is-the-name-of-a-very-long-project-slug",
+      "sk-proj-My-Project-2024-backend-service-deployment-config",
+      `sk-ant-api03-${"My-Readable-Project-Name-2024-".repeat(4).slice(0, 93)}AA`,
+      "sk_test_RunIntegrationSuiteV2Final",
+      "hf_DownloadPretrainedWeightsV2Local12",
+      `ghp_${"a".repeat(36)}`,
+      `API_KEY=${hex(40)}`,
+      base62(48),
+    ]) {
+      expect(detectPastedSecret(text), text).toBeNull();
+    }
+  });
+});
+
+describe("pastedSecretsInEdit", () => {
+  const key = `ghp_${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 36)}`;
+
+  it("finds a key one edit inserted mid-message, with its range in the new text", () => {
+    const next = `Use ${key} now`;
+    expect(pastedSecretsInEdit("Use  now", next)).toMatchObject({
+      start: 4,
+      end: 4 + key.length,
+      text: "",
+      secrets: [{ name: "GITHUB_TOKEN", value: key }],
+    });
+  });
+
+  it("finds a key pasted over a selection or next to a word sharing its first letter", () => {
+    expect(pastedSecretsInEdit(`x ${"s".repeat(32)} y`, `x ${key} y`)?.start).toBe(2);
+    // The shared "g" makes the insert ambiguous; the whole key is still found and "git" kept.
+    expect(pastedSecretsInEdit("Use git", `Use ${key}\ngit`)).toMatchObject({
+      start: 4,
+      text: "git",
+      secrets: [{ value: key }],
+    });
+  });
+
+  it("ignores typing, deletions and pastes without a recognized key", () => {
+    expect(pastedSecretsInEdit(key.slice(0, -1), key)).toBeNull();
+    expect(pastedSecretsInEdit(`${key} more`, key)).toBeNull();
+    expect(pastedSecretsInEdit("", "a pasted sentence that is long but plain")).toBeNull();
   });
 });

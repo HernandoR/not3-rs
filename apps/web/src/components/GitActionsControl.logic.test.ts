@@ -1,4 +1,4 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind, type VcsStatusResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
@@ -35,6 +35,30 @@ function pushDisabledReason(gitStatus: VcsStatusResult): string | null {
   assert.isDefined(item);
   return getMenuActionDisabledReason({ item, gitStatus, isBusy: false, hasPrimaryRemote: true });
 }
+
+describe("Bitbucket Data Center actions", () => {
+  it("keeps Git push but hides unavailable PR actions", () => {
+    const gitStatus = status({
+      sourceControlProvider: {
+        kind: SourceControlProviderKind.make("bitbucket-data-center"),
+        name: "Bitbucket Data Center",
+        baseUrl: "https://bitbucket.example.test",
+      },
+      aheadCount: 1,
+    });
+    assert.deepEqual(
+      buildMenuItems(gitStatus, false).map((item) => item.id),
+      ["commit", "push"],
+    );
+    assert.deepInclude(resolveQuickAction(gitStatus, false), { action: "push" });
+    assert.deepInclude(resolveQuickAction({ ...gitStatus, hasWorkingTreeChanges: true }, false), {
+      action: "commit_push",
+    });
+    assert.isTrue(
+      resolveQuickAction({ ...gitStatus, aheadCount: 0, aheadOfDefaultCount: 1 }, false).disabled,
+    );
+  });
+});
 
 describe("when: ref is clean, ahead, and has an open PR", () => {
   it("resolveQuickAction prefers push", () => {

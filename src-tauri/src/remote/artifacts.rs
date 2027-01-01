@@ -1,8 +1,8 @@
 //! The platform-specific Ferrum that remote installs push. It is downloaded once per pinned commit
 //! into the app cache and must match the sha256 that `ferrum.pin.toml` records for its target.
 
-use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
+pub use crate::utils::sha256_of;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 const PIN: &str = include_str!("../../../ferrum.pin.toml");
@@ -65,20 +65,6 @@ pub fn target_for_host(os: &str, arch: &str) -> Option<&'static str> {
         ("Darwin", "x86_64") => Some("x86_64-apple-darwin"),
         _ => None,
     }
-}
-
-pub fn sha256_of(path: &Path) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(crate::utils::hex(&hasher.finalize()))
 }
 
 /// Keeps `path` only when its digest is the pinned one; a wrong file is deleted.

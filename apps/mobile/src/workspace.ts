@@ -12,7 +12,7 @@ interface Snapshot {
 
 // One connection per foreground session. A late response must never populate
 // another thread or a new session, even if both have the same thread ID.
-export function createWorkspace(open: () => MobileClient) {
+export function createWorkspace(open: () => MobileClient, onConnection?: (ready: boolean) => void) {
   let state: Snapshot = {
     threads: [],
     drafts: new Map(),
@@ -49,6 +49,7 @@ export function createWorkspace(open: () => MobileClient) {
         selectedId ? client.readThread(selectedId) : null,
       ]);
       if (current !== generation) return;
+      onConnection?.(true);
       failureCount = 0;
       let conversation = projection;
       const hidden = selectedId && answered.get(selectedId);
@@ -61,6 +62,7 @@ export function createWorkspace(open: () => MobileClient) {
       update({ threads, conversation, loading: false, busy: false, error: mutationError });
     } catch {
       if (current !== generation) return;
+      onConnection?.(false);
       failureCount++;
       update({
         loading: false,

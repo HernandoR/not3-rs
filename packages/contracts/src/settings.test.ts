@@ -9,15 +9,20 @@ import {
   ProviderInstanceId,
 } from "./providerInstance.ts";
 import {
+  canReclaimDatabase,
   ClientSettingsSchema,
   ClaudeSettings,
+  DatabaseReclaimError,
+  DatabaseStorageStatus,
   DEFAULT_SERVER_SETTINGS,
+  isDatabaseReclaimPrepared,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
   ServerSettings,
   ServerSettingsPatch,
+  shouldRecommendDatabaseCompaction,
   withIdleCompaction,
 } from "./settings.ts";
 
@@ -36,6 +41,77 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
+
+describe("Simlock settings", () => {
+  it("distinguishes a legacy opt-out from a server without a Labs switch", () => {
+    expect(decodeServerSettings({}).simlockDeviceHostsEnabled).toBeUndefined();
+    for (const enabled of [true, false]) {
+      const saved = { simlockDeviceHostsEnabled: enabled };
+      expect(decodeServerSettings(saved).simlockDeviceHostsEnabled).toBe(enabled);
+      expect(decodeServerSettingsPatch(saved)).toEqual(saved);
+    }
+  });
+});
+
+describe("database space reclamation", () => {
+  const decode = Schema.decodeUnknownSync(DatabaseStorageStatus);
+  const legacy = {
+    databaseBytes: 4 * 1024 ** 3,
+    reclaimableBytes: 1024 ** 3,
+    compactCommand: "legacy repair",
+    incrementalVacuumEnabled: false,
+    canReclaim: true,
+  };
+
+  it("keeps old database repairs, but does not apply them to incremental databases", () => {
+    expect(canReclaimDatabase(decode(legacy))).toBe(true);
+    expect(shouldRecommendDatabaseCompaction(decode(legacy))).toBe(true);
+    const incremental = { ...legacy, incrementalVacuumEnabled: true };
+    for (const capability of [{}, { canReclaimIncremental: false }]) {
+      const status = decode({ ...incremental, ...capability });
+      expect(canReclaimDatabase(status)).toBe(false);
+      expect(shouldRecommendDatabaseCompaction(status)).toBe(false);
+    }
+    expect(
+      canReclaimDatabase(decode({ ...legacy, canReclaim: false, canReclaimIncremental: true })),
+    ).toBe(false);
+  });
+
+  it("uses the inclusive GiB threshold and preserves the server's repair mode", () => {
+    const incremental = {
+      ...legacy,
+      incrementalVacuumEnabled: true,
+      canReclaim: false,
+      canReclaimIncremental: true,
+    };
+    for (const status of [
+      decode(incremental),
+      decode({ ...incremental, reclaimMode: "online" }),
+      decode({ ...legacy, reclaimMode: "next-start" }),
+    ]) {
+      expect(canReclaimDatabase(status)).toBe(true);
+      expect(shouldRecommendDatabaseCompaction(status)).toBe(true);
+      expect(
+        shouldRecommendDatabaseCompaction({ ...status, reclaimableBytes: 1024 ** 3 - 1 }),
+      ).toBe(false);
+    }
+    expect(decode(incremental).reclaimMode).toBeUndefined();
+    expect(decode({ ...incremental, reclaimMode: "online" }).reclaimMode).toBe("online");
+    expect(decode({ ...legacy, reclaimMode: "next-start" }).reclaimMode).toBe("next-start");
+  });
+
+  it("recognizes only the server's explicit pending-conversion acknowledgement", () => {
+    const reason =
+      "Restart T3 Code to finish: at its next start the server reclaims the space and makes this database shrink on its own.";
+    expect(isDatabaseReclaimPrepared(new DatabaseReclaimError({ reason }))).toBe(true);
+    expect(isDatabaseReclaimPrepared(new Error(reason))).toBe(false);
+    expect(
+      isDatabaseReclaimPrepared(
+        new DatabaseReclaimError({ reason: "Could not prepare the repair. Try again." }),
+      ),
+    ).toBe(false);
+  });
+});
 
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {

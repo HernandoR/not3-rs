@@ -3,6 +3,8 @@ import { BRAND_NAME } from "@t3tools/shared/brand";
 import { useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
 
+import { FeedbackDraft } from "../FeedbackDraft";
+
 const subscribe = (listener: () => void) =>
   window.desktopBridge?.onLocalServerStateChange?.(listener) ?? (() => {});
 const readState = (): DesktopLocalServerState | null =>
@@ -28,10 +30,13 @@ export function LocalServerBlockingScreen() {
         message = ownedByOther();
         break;
       case "migrationMismatch":
-        message =
-          outcome.electronRelease === null
-            ? gt`Your ${{ brand }} data is at database migration ${{ found: outcome.found }}, but this version opens only migration ${{ pinned: outcome.pinned }}. No data was changed.`
-            : gt`Your ${{ brand }} data is at database migration ${{ found: outcome.found }}, but this version opens only migration ${{ pinned: outcome.pinned }}. No data was changed. Open it with ${{ brand }} ${{ release: outcome.electronRelease }} (Electron) instead.`;
+        if (outcome.found === outcome.pinned) {
+          message = gt`Your ${{ brand }} database is at migration ${{ found: outcome.found }}, but its migration history does not match this release. No data was changed.`;
+        } else if (outcome.electronRelease === null) {
+          message = gt`Your ${{ brand }} database is at migration ${{ found: outcome.found }}. This release uses migration ${{ pinned: outcome.pinned }} and cannot safely open this database. No data was changed.`;
+        } else {
+          message = gt`Your ${{ brand }} data is at database migration ${{ found: outcome.found }}, but this version opens only migration ${{ pinned: outcome.pinned }}. No data was changed. Open it with ${{ brand }} ${{ release: outcome.electronRelease }} (Electron) instead.`;
+        }
         break;
       case "v1Only":
         message = gt`Your ${{ brand }} data is from an older version that this app cannot open. No data was changed.`;
@@ -69,13 +74,20 @@ export function LocalServerBlockingScreen() {
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="local-server-blocking-title"
-      className="fixed inset-0 z-1000 flex items-center justify-center bg-background p-8"
+      className="fixed inset-0 z-1000 flex justify-center overflow-y-auto scrollbar-gutter-both bg-background p-4 sm:p-8"
     >
-      <div className="flex max-w-lg flex-col gap-3 text-center">
+      <div className="my-auto flex w-full min-w-0 max-w-lg flex-col gap-3 text-center">
         <h1 id="local-server-blocking-title" className="text-lg font-semibold text-foreground">
           {gt`${{ brand }} could not start its local server`}
         </h1>
-        <p className="text-sm text-muted-foreground">{message}</p>
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere] select-text">
+          {message}
+        </p>
+        <details className="mt-2 rounded-lg border text-start">
+          <summary className="cursor-pointer px-3 py-2 text-sm font-medium sm:px-4">{gt`Feedback`}</summary>
+          <p className="px-3 text-xs text-muted-foreground sm:px-4">{gt`Opening the link sends the preview to GitHub and may save it in browser history. The issue becomes public only when you submit it.`}</p>
+          <FeedbackDraft startupFailed />
+        </details>
       </div>
     </div>
   );

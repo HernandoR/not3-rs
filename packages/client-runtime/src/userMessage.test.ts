@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  fileQuotePreview,
+  splitUserMessageFileQuotes,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -89,5 +94,56 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+});
+
+describe("file quote cards", () => {
+  const record = {
+    version: 1 as const,
+    kind: "review-comment" as const,
+    contextId: ComposerContextId.make("excerpt"),
+    label: "src/app.ts:42-44",
+    sectionId: "file:src/app.ts",
+    sectionTitle: "File excerpt",
+    filePath: "src/app.ts",
+    startIndex: 0,
+    endIndex: 2,
+    rangeLabel: "L42 to L44",
+    text: "",
+    diff: "first\r\n  second\r\nthird",
+    fenceLanguage: "ts",
+  };
+  const reference = "[src/app.ts:42-44](t3-context://v1/review-comment/excerpt)";
+
+  it("moves only bound, uncommented file references out of the text", () => {
+    const source = `See ${reference} here.`;
+    expect(splitUserMessageFileQuotes(source, [record])).toEqual({
+      text: "See here.",
+      quotes: [{ record, start: 4 }],
+    });
+    for (const records of [
+      [],
+      [{ ...record, text: "please review" }],
+      [{ ...record, sectionId: "diff:1" }],
+    ]) {
+      expect(splitUserMessageFileQuotes(source, records)).toEqual({ text: source, quotes: [] });
+    }
+    const fenced = ["```", reference, "```"].join("\n");
+    expect(splitUserMessageFileQuotes(fenced, [record])).toEqual({ text: fenced, quotes: [] });
+  });
+
+  it("shows two lines using absolute line numbers and skips highlighting very long lines", () => {
+    expect(fileQuotePreview(record)).toEqual({
+      lines: [
+        { number: 42, text: "first" },
+        { number: 43, text: "  second" },
+      ],
+      code: "first\n  second",
+    });
+    const diff = "a".repeat(1001);
+    expect(fileQuotePreview({ ...record, diff, rangeLabel: "", startIndex: 3 })).toEqual({
+      lines: [{ number: 4, text: diff }],
+      code: null,
+    });
   });
 });

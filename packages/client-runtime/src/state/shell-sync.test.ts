@@ -752,6 +752,7 @@ describe("environment shell cold start", () => {
       readonly snapshotSequence?: number;
       readonly emptyCache?: boolean;
       readonly cachedSequence?: number;
+      readonly cachedEventLogId?: string;
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -809,6 +810,7 @@ describe("environment shell cold start", () => {
           : Effect.succeedSome({
               ...v2ShellSnapshot,
               snapshotSequence: cachedSequence,
+              ...(early?.cachedEventLogId ? { eventLogId: early.cachedEventLogId } : {}),
               ...(origin === undefined ? {} : { origin }),
             }),
       saveShell: (_environmentId, snapshot, origin?: Persistence.ShellCacheOrigin) =>
@@ -1048,6 +1050,27 @@ describe("environment shell cold start", () => {
         yield* h.liveAt(subscribes.afterSequence + 1);
         expect(yield* Ref.get(h.httpLoads)).toBe(loads.length);
       }),
+  );
+
+  it.effect("sends the held log id over HTTP and WS and remembers the new run", () =>
+    Effect.gen(function* () {
+      const h = yield* makeColdStart(
+        { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
+        { serverResumes: true, cachedEventLogId: "old-log" },
+      );
+      expect(yield* Queue.take(h.loadOptions)).toMatchObject({
+        resumeFrom: CACHED_SEQUENCE,
+        eventLogId: "old-log",
+      });
+      const claimed = yield* Deferred.make<void>();
+      yield* h.connect(FAMILY_CONFIG, claimed);
+      yield* Deferred.await(claimed);
+      const first = yield* Queue.take(h.subscriptions);
+      expect(first.input).toMatchObject({ afterSequence: CACHED_SEQUENCE, eventLogId: "old-log" });
+      yield* Queue.offer(first.events, { kind: "synchronized", eventLogId: "new-log" });
+      const live = yield* h.liveAt(CACHED_SEQUENCE);
+      expect(Option.getOrThrow(live.snapshot).eventLogId).toBe("new-log");
+    }),
   );
 
   it.effect("resumes held rows as soon as the socket is ready while HTTP is pending", () =>

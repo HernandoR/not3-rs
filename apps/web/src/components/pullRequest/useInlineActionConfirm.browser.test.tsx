@@ -1,4 +1,4 @@
-import { fakeTimers, render } from "../../../test/render";
+import { fakeTimers, render, tabToNextControl } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -76,7 +76,7 @@ it.each(["merge", "enable-auto-merge"] as const)(
     await using screen = await render(control("Checking stack membership…"));
     using _timers = fakeTimers();
     const button = screen.getByRole("button");
-    await userEvent.tab();
+    await tabToNextControl();
     await expect.element(button).toHaveFocus();
     await expect.element(button).toHaveAccessibleDescription("Checking stack membership…");
     await userEvent.keyboard("{Enter}{Enter} ");

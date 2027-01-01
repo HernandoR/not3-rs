@@ -258,6 +258,21 @@ export async function rewindToMessage(input: {
     const restoredFiles: ComposerFileAttachment[] = [];
     const chipsByAttachmentId = new Map<string, string>();
     files.forEach((file, index) => {
+      if ("stored" in file) {
+        const restored: ComposerFileAttachment = {
+          ...file.stored,
+          id: randomUUID(),
+          file: null,
+          uploadedAttachmentId: file.stored.id,
+          uploadEnvironmentId: environmentId,
+        };
+        restoredFiles.push(restored);
+        chipsByAttachmentId.set(
+          file.stored.id,
+          formatInlineContextReference(fileContextReference(restored)),
+        );
+        return;
+      }
       const attachment = {
         id: randomUUID(),
         name: file.name,

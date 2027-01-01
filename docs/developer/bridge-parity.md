@@ -9,7 +9,9 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
 ## How the bridge is installed
 
 - The shell creates the `main` window itself (`create: false` in `tauri.conf.json`) so it can
-  attach an initialization script. Preview webviews never get the script.
+  attach an initialization script. Detached thread windows receive the same bundle with a
+  fixed thread location, a separate command allowlist, and an event-only subscription capability.
+  Preview webviews never get the script.
 - The script is the bundled IIFE (`pnpm run bridge:build` writes
   `packages/tauri-bridge/dist/bridge.iife.js`, which `src-tauri/src/init_script.rs` embeds)
   followed by `install({ snapshot, allowedOrigins })`.
@@ -21,6 +23,35 @@ tauri-specta commands in `src-tauri/src/commands/<group>.rs`, one Rust module pe
   reloaded page asks for the current one with `get_bridge_snapshot`. A `revision` counter makes
   the webview drop an older snapshot that arrives late.
 - Rust and TypeScript share event names: `BRIDGE_EVENTS` in `packages/tauri-bridge/src/bridge.ts`.
+
+## Thread windows and the tray
+
+Both Labs options default to off. Thread windows use a fixed local application page and the
+pair of environment ID and thread ID. A second request for the same thread focuses its window.
+The main UI pauses its copy of the editor and restores only that thread’s draft when the window
+closes. Detached windows keep panel and terminal layout changes in session storage. They use the
+server browser where available. The main window owns OS links, SSH prompts, migrations and
+notifications.
+
+The shell registers a thread window before loading it, restricts navigation to its own app origin
+and removes the registration on destruction. The native invoke handler verifies registration and
+a command allowlist. A thread window cannot open another window, change server exposure or
+start the updater. The thread-window plugin capability grants event subscriptions and window
+controls on the exact webview label generated for that window. The main bridge snapshot is sent
+to registered application windows only. A successful settings write also signals thread windows
+to read the updated settings from disk. No settings are included in this event.
+
+Broadcast mode under Labs applies local visual masks before settings finish loading, then follows
+the device preference in the main and detached windows. It hides pairing data, QR codes and
+personal window titles and masks recognizable sensitive text in the DOM and open shadow roots.
+It leaves the original text available for copying and sending. It cannot guarantee redaction
+of images, canvas terminal output, native menus, external pages or unrecognized text.
+
+Windows and Linux can keep the application running when the main window closes. A tray icon
+must exist first. Linux also checks for a registered StatusNotifier host at close time because
+AppIndicator creation alone can succeed on desktops without a visible tray. Explicit Quit exits
+normally. macOS keeps using the Dock. The sidecar receives `T3CODE_DESKTOP_SHELL=tauri` so
+Linux terminal commands honor this app’s browser preference in a shared home.
 
 ## Where the shell keeps what the bridge saves
 
@@ -221,13 +252,13 @@ remains open. Disconnecting closes the session and its listeners.
 
 Preview pages are untrusted. The shell keeps them away from the app:
 
-- **No bridge, no app script.** Only `main` gets the bridge's initialization script. A preview
+- **No bridge, no app script.** Only application windows get the bridge initialization script. A preview
   webview gets `src-tauri/src/preview/page.js` only, which talks to nothing but the pick channel.
-- **No commands.** The invoke handler is wrapped by `preview::only_main_webview`, which rejects
-  every app command from a webview whose label is not `main`. Tauri skips its ACL check for app
+- **No commands.** The invoke handler is wrapped by `preview::only_application_webviews`, which rejects
+  every app command from a preview, even on an application origin. Tauri skips its ACL check for app
   commands from a local origin (`tauri://localhost`, a registered scheme, the dev server), so
   without the wrapper a preview page on such an origin could call any of them. Plugin commands
-  stay behind the capabilities, which grant only `webviews: ["main"]`. Both are tested with the
+  stay behind capabilities scoped to the app and thread windows. Both are tested with the
   mock runtime.
 - **http(s) only.** `on_navigation` allows `http` and `https` (except the app's own
   `*.localhost` protocol hosts) and `about:blank`/`about:srcdoc`; `navigate` refuses other
@@ -244,7 +275,7 @@ Preview pages are untrusted. The shell keeps them away from the app:
   accepted events to the UI via `preview-pointer-event`.
 - **Picture-in-picture.** Opening Picture-in-Picture hides the inline child webview and creates
   an always-on-top `preview-<n>-pip` window with the exact same restrictions (http(s) navigation
-  only, no bridge script, no capabilities, `only_main_webview` rejects all commands, and the same
+  only, no bridge script, no capabilities, `only_application_webviews` rejects all commands, and the same
   preview or ephemeral incognito store). Back/forward step one shell-side history shared by both
   surfaces by navigating the active one, and element picking follows the active surface.
 - **Artifacts.** Saved preview recordings pass identifier, MIME and size checks. Reads, reveals
@@ -327,10 +358,10 @@ state saved before it is kept.
 
 ## Summary
 
-- Implemented: synchronous, from the bridge snapshot: 16
+- Implemented: synchronous, from the bridge snapshot: 18
 - Implemented in the webview, no command: 12
-- Implemented: Rust command: 89
-- Implemented: event the shell emits: 17
+- Implemented: Rust command: 91
+- Implemented: event the shell emits: 18
 - Subscribes; the shell does not emit this event yet: 3
 - Reports unavailable (not in v1): 19
 - Refused: rejects with a message the UI shows: 1
@@ -343,6 +374,10 @@ methods this shell adds to the contract: the local server state behind the block
 
 | Method | Group | Status |
 | --- | --- | --- |
+| `getThreadWindow` | thread_window | Implemented: synchronous, from the window bootstrap |
+| `getOpenThreadWindows` | thread_window | Implemented: synchronous, from the bridge snapshot |
+| `onThreadWindowsChange` | thread_window | Implemented: event the shell emits through snapshot updates |
+| `showThreadWindow` | thread_window | Implemented: Rust command opens a scoped thread window or returns it to the main UI |
 | `getAppBranding` | window | Implemented: synchronous, from the bridge snapshot |
 | `getRelayTelemetryEnabled` | window | Implemented: synchronous, from the bridge snapshot |
 | `getSystemLocale` | window | Implemented: synchronous, from the bridge snapshot |
@@ -360,6 +395,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `pickThemeFiles` | window | Implemented: Rust command |
 | `setTheme` | window | Implemented: Rust command |
 | `showContextMenu` | window | Implemented: Rust command |
+| `feedbackLog` | feedback | Implemented: Rust command returning the last 32 session events as UTC times, levels and fixed categories only |
 | `openExternal` | window | Implemented: Rust command |
 | `readMedia` | window | Implemented: Rust command |
 | `openSystemSettings` | window | Implemented: Rust command |
@@ -367,6 +403,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `probeRemoteEditors` | window | Implemented: Rust command |
 | `pasteAsText` | window | Implemented: Rust command |
 | `writeClipboardPng` | window | Implemented: Rust command |
+| `copyFile` | file_copy | Implemented: Rust command stages up to 32 MiB of authorized asset bytes in a private temporary directory and puts the file on the native clipboard. The next successful file copy or app exit clears it. The webview restricts downloads to the connected environment's signed asset route and disallows redirects. |
 | `getLocalEnvironmentEnabled` | localEnvironment | Implemented: synchronous, from the bridge snapshot |
 | `setLocalEnvironmentEnabled` | localEnvironment | Implemented: Rust command |
 | `getHostEnvironmentId` | localEnvironment | Implemented: Rust command |
@@ -383,6 +420,7 @@ methods this shell adds to the contract: the local server state behind the block
 | `appActivation.complete` | appActivation | Implemented: Rust command |
 | `appActivation.onRequest` | appActivation | Implemented: event the shell emits |
 | `getClientSettings` | clientSettings | Implemented: Rust command |
+| `onClientSettingsChange` | clientSettings | Implemented: local notification to detached windows |
 | `setClientSettings` | clientSettings | Implemented: Rust command |
 | `getConnectionCatalog` | connectionCatalog | Implemented: Rust command |
 | `setConnectionCatalog` | connectionCatalog | Implemented: Rust command |

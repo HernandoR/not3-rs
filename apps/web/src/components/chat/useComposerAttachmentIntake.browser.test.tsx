@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import {
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   RuntimeRequestId,
   ThreadId,
@@ -11,6 +12,7 @@ import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/sta
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import {
+  type ComposerFileAttachment,
   type ComposerImageAttachment,
   DraftId,
   composerTargetKey,
@@ -144,6 +146,7 @@ it.each(["available", "full", "duplicate"] as const)(
             questionAttachmentTarget: question,
             attachmentTargetKey: question,
             fileStagingLimit: null,
+            indirectUploadRoute: null,
             promptRef: { current: "" },
             composerImagesRef: { current: [] },
             composerFilesRef: { current: [] },
@@ -239,6 +242,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     fileStagingLimit: null,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef,
     composerFilesRef: { current: [] },
@@ -289,6 +293,63 @@ function oversizedFile(name: string, sizeBytes: number, type = "application/x-7z
   return file;
 }
 
+it("stages a large direct upload as a File without reading its bytes", async () => {
+  const file = oversizedFile("session.7z", PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES);
+  const read = vi.spyOn(file, "arrayBuffer");
+  const addFiles = vi.fn((files: ComposerFileAttachment[]) => {
+    const ids = files.map((entry) => entry.id);
+    return { addedIds: ids, committedIds: ids };
+  });
+  const setThreadError = vi.fn();
+  const input = {
+    activeThreadId: ThreadId.make("thread"),
+    activePendingProgress: null,
+    activePendingIsResponding: false,
+    pendingUserInputs: [],
+    supportsQuestionAttachments: false,
+    isLiteralPendingAnswer: false,
+    projectSelectionRequired: false,
+    questionAttachmentTarget: null,
+    attachmentTargetKey: DraftId.make("large-file"),
+    fileStagingLimit: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+    indirectUploadRoute: null,
+    promptRef: { current: "" },
+    composerImagesRef: { current: [] },
+    composerFilesRef: { current: [] },
+    composerEditorRef: { current: null },
+    isRevertingCheckpointRef: { current: false },
+    setThreadError,
+    countReservedAttachments: () => 0,
+    addComposerImage: () => [],
+    addComposerImagesToDraft: () => [],
+    addComposerFilesToDraft: addFiles,
+    removeComposerImageFromDraft: () => {},
+    insertAttachmentReferences: () => false,
+  } satisfies IntakeInput;
+  let intake!: Intake;
+  await using _screen = await render(
+    <Harness
+      input={input}
+      ready={(value) => {
+        intake = value;
+      }}
+    />,
+  );
+  const result = await act(() => intake.stageComposerAttachments([file]));
+  expect(result.staged).toBe(1);
+  expect(addFiles.mock.calls[0]?.[0][0]?.file).toBe(file);
+  expect(read).not.toHaveBeenCalled();
+  const rejected = await act(() =>
+    intake.stageComposerAttachments([oversizedFile("too-large.7z", file.size + 1)]),
+  );
+  expect(rejected.staged).toBe(0);
+  expect(addFiles).toHaveBeenCalledOnce();
+  expect(setThreadError).toHaveBeenLastCalledWith(
+    input.activeThreadId,
+    expect.stringContaining("too-large.7z"),
+  );
+});
+
 it("falls back to local file paths when files exceed attachment limits", async () => {
   const target = DraftId.make("intake-local-path-fallback");
   const threadId = ThreadId.make("thread");
@@ -323,6 +384,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     questionAttachmentTarget: null,
     attachmentTargetKey: target,
     fileStagingLimit: limit,
+    indirectUploadRoute: null,
     promptRef: { current: "" },
     composerImagesRef: { current: [] },
     composerFilesRef: { current: [] },

@@ -11,6 +11,7 @@ const FERRUM_BINARY = "t3code-server";
 interface Pin {
   repo: string;
   commit: string;
+  contract: string;
   databaseMigration: number;
 }
 
@@ -29,15 +30,19 @@ function readPin(): Pin {
   return {
     repo: field("repo"),
     commit: field("commit"),
+    contract: field("contract"),
     databaseMigration: Number(field("database_migration")),
   };
 }
 
 function hostTriple(): string {
-  return NodeChildProcess.execFileSync("rustc", ["--print", "host-tuple"], { encoding: "utf8" }).trim();
+  return NodeChildProcess.execFileSync("rustc", ["--print", "host-tuple"], {
+    encoding: "utf8",
+  }).trim();
 }
 
-const cacheRoot = process.env.FERRUM_CACHE_DIR ?? NodePath.join(NodeOS.homedir(), ".cache", "not3-ferrum");
+const cacheRoot =
+  process.env.FERRUM_CACHE_DIR ?? NodePath.join(NodeOS.homedir(), ".cache", "not3-ferrum");
 
 function checkoutAtPin(pin: Pin): string {
   const override = process.env.FERRUM_SOURCE_DIR;
@@ -46,7 +51,8 @@ function checkoutAtPin(pin: Pin): string {
   const dir = NodePath.join(cacheRoot, pin.commit);
   if (!NodeFS.existsSync(NodePath.join(dir, ".git"))) {
     NodeFS.mkdirSync(dir, { recursive: true });
-    const git = (...args: string[]) => NodeChildProcess.execFileSync("git", args, { cwd: dir, stdio: "inherit" });
+    const git = (...args: string[]) =>
+      NodeChildProcess.execFileSync("git", args, { cwd: dir, stdio: "inherit" });
     git("init", "--quiet");
     git("remote", "add", "origin", pin.repo);
     git("fetch", "--quiet", "--depth", "1", "origin", pin.commit);
@@ -55,15 +61,23 @@ function checkoutAtPin(pin: Pin): string {
   return dir;
 }
 
-function checkoutMigration(source: string): number {
+function checkoutVersions(source: string) {
   const text = NodeFS.readFileSync(NodePath.join(source, "src", "environment.rs"), "utf8");
   const match = /DATABASE_MIGRATION:\s*i64\s*=\s*(\d+)/.exec(text);
   if (!match) fail("DATABASE_MIGRATION not found in src/environment.rs");
-  return Number(match[1]);
+  // Older checkouts wrote the version literally in the environment descriptor.
+  const contract =
+    /pub const SERVER_VERSION:\s*&str\s*=\s*"([^"]+)"/.exec(text)?.[1] ??
+    /"serverVersion"\s*:\s*"([^"]+)"/.exec(text)?.[1];
+  if (!contract) fail("server version not found in src/environment.rs");
+  return { migration: Number(match[1]), contract };
 }
 
 function readLedger(source: string): Array<[number, string]> {
-  const sql = NodeFS.readFileSync(NodePath.join(source, "src", "statev2", "reference_schema.sql"), "utf8");
+  const sql = NodeFS.readFileSync(
+    NodePath.join(source, "src", "statev2", "reference_schema.sql"),
+    "utf8",
+  );
   const rows = sql.matchAll(
     /^INSERT INTO effect_sql_migrations \(migration_id, name\) VALUES \((\d+), '((?:[^']|'')*)'\);$/gm,
   );
@@ -77,9 +91,14 @@ function readLedger(source: string): Array<[number, string]> {
 function readLaterMigrations(source: string): Array<[number, string]> {
   const file = NodePath.join(source, "src", "statev2.rs");
   if (!NodeFS.existsSync(file)) return [];
-  const block = /const LATER_MIGRATIONS:[^=]*=\s*\[([\s\S]*?)\];/.exec(NodeFS.readFileSync(file, "utf8"));
+  const block = /const LATER_MIGRATIONS:[^=]*=\s*\[([\s\S]*?)\];/.exec(
+    NodeFS.readFileSync(file, "utf8"),
+  );
   if (!block) return [];
-  return [...block[1]!.matchAll(/\((\d+),\s*"((?:[^"\\]|\\.)*)"\)/g)].map(([, id, name]) => [Number(id), name!]);
+  return [...block[1]!.matchAll(/\((\d+),\s*"((?:[^"\\]|\\.)*)"\)/g)].map(([, id, name]) => [
+    Number(id),
+    name!,
+  ]);
 }
 
 /**
@@ -89,7 +108,9 @@ function readLaterMigrations(source: string): Array<[number, string]> {
 function readOldestMigratable(source: string): number | undefined {
   const file = NodePath.join(source, "src", "statev2", "migrate.rs");
   if (!NodeFS.existsSync(file)) return undefined;
-  const match = /pub const OLDEST_MIGRATABLE:\s*i64\s*=\s*(\d+);/.exec(NodeFS.readFileSync(file, "utf8"));
+  const match = /pub const OLDEST_MIGRATABLE:\s*i64\s*=\s*(\d+);/.exec(
+    NodeFS.readFileSync(file, "utf8"),
+  );
   if (!match) fail("OLDEST_MIGRATABLE not found in src/statev2/migrate.rs");
   return Number(match[1]);
 }
@@ -139,13 +160,28 @@ function main() {
   const pin = readPin();
   const source = checkoutAtPin(pin);
 
-  const actual = checkoutMigration(source);
+  const { migration: actual, contract } = checkoutVersions(source);
+  if (contract !== pin.contract) {
+    fail(
+      `Ferrum reports server version ${contract} but ferrum.pin.toml pins contract ${pin.contract}`,
+    );
+  }
   if (actual !== pin.databaseMigration) {
     fail(
       `Ferrum reports DATABASE_MIGRATION ${actual} but ferrum.pin.toml pins ${pin.databaseMigration}; update database_migration in the pin together with the commit`,
     );
   }
-  writeLedger(readLedger(source), readLaterMigrations(source), actual, readOldestMigratable(source));
+  const ledger = readLedger(source);
+  const later = readLaterMigrations(source);
+  const oldest = readOldestMigratable(source);
+  const supported = [...ledger, ...later];
+  if (!ledger.length || supported.length !== actual || supported.some(([id], i) => id !== i + 1)) {
+    fail(`Expected a complete migration ledger from 1 through ${actual} in the pinned checkout`);
+  }
+  if (oldest !== undefined && (oldest < 1 || oldest >= ledger.length)) {
+    fail(`OLDEST_MIGRATABLE ${oldest} must precede the reference ledger head ${ledger.length}`);
+  }
+  writeLedger(ledger, later, actual, oldest);
 
   const env: NodeJS.ProcessEnv = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !key.startsWith("T3CODE_BUILD_")),
@@ -174,7 +210,14 @@ function main() {
   // may carry local edits, so it is always rebuilt.
   const reusable = process.env.FERRUM_SOURCE_DIR
     ? undefined
-    : NodePath.join(cacheRoot, "builds", pin.commit, toolchain ?? "default", triple, `${FERRUM_BINARY}${exe}`);
+    : NodePath.join(
+        cacheRoot,
+        "builds",
+        pin.commit,
+        toolchain ?? "default",
+        triple,
+        `${FERRUM_BINARY}${exe}`,
+      );
   let built: string;
   if (reusable && NodeFS.existsSync(reusable)) {
     console.log(`build-ferrum: reusing ${reusable}`);

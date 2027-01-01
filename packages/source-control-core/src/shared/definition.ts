@@ -212,6 +212,8 @@ export interface SourceControlHostCredentials {
   readonly newTokenUrl: (host: string) => string;
   /** Signing in through the forge's own app instead of a token or CLI login. */
   readonly appSignIn?: SourceControlAppSignIn;
+  /** Can choose CLI logins by repository owner and by individual repository. */
+  readonly accountRules?: boolean;
 }
 
 /**
@@ -233,10 +235,42 @@ export const SourceControlHostName = TrimmedNonEmptyString.pipe(
   Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
 );
 
+/** An owner, or an `owner/name` repository, lowercased on decode: forges treat case as one. */
+const AccountRuleKey = TrimmedNonEmptyString.pipe(
+  Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
+);
+
 export const HostAccountChoice = Schema.Struct({
   account: Schema.optionalKey(TrimmedNonEmptyString),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The login that reads each owner's repositories, overriding `account` for them. */
+  owners: Schema.optionalKey(Schema.Record(AccountRuleKey, TrimmedNonEmptyString)),
+  /** The login that reads one `owner/name` repository, overriding its owner's. */
+  repositories: Schema.optionalKey(Schema.Record(AccountRuleKey, TrimmedNonEmptyString)),
 });
+
+/**
+ * The logins Settings choose for a repository on a host, given as `owner/name` or just its owner,
+ * most specific first: the repository's own rule, its owner's, then the host's pinned account.
+ * None leaves the choice to the CLI; a login the CLI no longer holds gives way to the next.
+ */
+export function hostAccountsFor(
+  choice: HostAccountChoice | undefined,
+  repository: string | null | undefined,
+): ReadonlyArray<string> {
+  const key = repository?.trim().toLowerCase();
+  const owner = key?.split("/")[0];
+  const chosen = [
+    key && key.includes("/") && choice?.repositories && Object.hasOwn(choice.repositories, key)
+      ? choice.repositories[key]
+      : undefined,
+    owner && choice?.owners && Object.hasOwn(choice.owners, owner)
+      ? choice.owners[owner]
+      : undefined,
+    choice?.account,
+  ].filter((account): account is string => account !== undefined);
+  return [...new Set(chosen)];
+}
 export type HostAccountChoice = typeof HostAccountChoice.Type;
 
 /** Per-hostname settings of a host with `credentials`, keyed by lower-case hostname. */
@@ -276,6 +310,10 @@ export interface SourceControlDefinition {
   readonly credentials?: SourceControlHostCredentials;
   readonly changeRequest: ChangeRequestTerminology;
   readonly repositoryPathHint: string;
+  /** The server can look up and clone existing repositories, but cannot publish or manage reviews. */
+  readonly repositoryOnly?: boolean;
+  /** Clean up a pasted repository address before sending it to this host's lookup. */
+  readonly normalizeRepositoryInput?: (input: string) => string | null;
   readonly publicHost: string | null;
   readonly publishDescription: string;
   readonly publishHost: (signedInHost: string | null) => string;
@@ -405,6 +443,13 @@ export interface SourceControlDefinition {
     readonly path: string;
   }) => string | null;
   readonly settings?: SourceControlHostSettingsSchema;
+  /** Secrets can only be entered after this field identifies their destination. */
+  readonly secretScopeField?: string;
+  /** Apply dependent field changes to the patch, without copying saved secrets into it. */
+  readonly settingsPatch?: (
+    saved: Readonly<Record<string, unknown>>,
+    changed: Readonly<Record<string, unknown>>,
+  ) => Readonly<Record<string, unknown>>;
 }
 
 export type SourceControlHostSettingsSchema = {

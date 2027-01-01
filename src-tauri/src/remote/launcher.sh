@@ -20,6 +20,11 @@
 # A failure exits non-zero with the reason on stderr.
 set -eu
 
+# The launch request chooses the home, backup and migration policy. In particular,
+# T3CODE_DATA_DIR overrides even an explicit --base-dir in Ferrum.
+unset T3CODE_HOME T3CODE_DATA_DIR T3CODE_DATABASE_DIR T3CODE_DATABASE_BACKUP \
+  T3CODE_MIGRATE_DATABASE T3CODE_DATABASE_LIVE_BACKUP_DIR T3CODE_DATABASE_LIVE_BACKUP_INTERVAL
+
 FERRUM_DIR="$NOT3_HOME/ferrum"
 VERSIONS_DIR="$FERRUM_DIR/versions"
 STAGED="$FERRUM_DIR/staging/$NOT3_COMMIT.$NOT3_LAUNCHER_ID"
@@ -139,7 +144,49 @@ command_line() {
   fi
   tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || true
 }
+
+# A previous launcher could have used an inherited database folder even
+# when the saved connection had none. Never choose a path from the host
+# environment or start an empty database over an existing environment.
+previous_database() {
+  if [ -f "$USERDATA/environment-id" ] && [ -f "$USERDATA/server-owner.sqlite" ] &&
+    [ -n "$STARTED_BY" ] && [ -n "$STARTED_COMMIT" ] && [ -f "$STATE_DIR/database-dir" ]; then
+    return 0
+  fi
+  case "$STARTED_DATABASE_DIR" in
+    /*) [ ! -f "$STARTED_DATABASE_DIR/statev2.sqlite" ] || return 0 ;;
+  esac
+  if [ -L "$USERDATA/backups/live" ] && [ ! -d "$USERDATA/backups/live" ]; then
+    return 0
+  fi
+  for FILE in "$USERDATA/statev2.sqlite.moved-"* "$USERDATA/ferrum-private.sqlite.moved-"* \
+    "$USERDATA/statev2.sqlite" "$USERDATA/statev2.sqlite-wal" "$USERDATA/statev2.sqlite-shm" \
+    "$USERDATA/statev2.sqlite-journal" "$USERDATA/ferrum-private.sqlite" \
+    "$USERDATA/ferrum-private.sqlite-wal" "$USERDATA/ferrum-private.sqlite-shm" \
+    "$USERDATA/ferrum-private.sqlite-journal" "$LIVE_BACKUP" "$USERDATA/backups/live/ferrum-private.sqlite" \
+    "$USERDATA/backups/live/live.json"; do
+    if [ -e "$FILE" ] || [ -L "$FILE" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+guard_database() {
+  if [ -n "$DATABASE_DIR" ]; then
+    if { [ -e "$DATABASE_DIR" ] || [ -L "$DATABASE_DIR" ]; } && [ ! -d "$DATABASE_DIR" ]; then
+      fail "The configured database folder $DATABASE_DIR is not a directory. Set Database folder to the directory containing statev2.sqlite and reconnect."
+    fi
+    # Allow an explicit location, a move from userdata, or a live restore.
+    if [ -f "$DATABASE_DIR/statev2.sqlite" ] || [ -f "$LIVE_BACKUP" ]; then
+      return 0
+    fi
+  fi
+  if [ ! -f "$USERDATA/statev2.sqlite" ] && previous_database; then
+    fail "The previous statev2.sqlite is missing from ${DATABASE_DIR:-$USERDATA}. Set Database folder to the previous folder on this host and reconnect. To use the default folder, stop Ferrum, back up both folders and restore a consistent copy of statev2.sqlite and its matching ferrum-private.sqlite (if present) into $USERDATA."
+  fi
+}
 stop_server() {
+  guard_database
   printf '{"step":"stop","pid":%s,"reason":"%s"}\n' "$1" "$2"
   kill "$1" 2>/dev/null || true
   TICKS=0
@@ -349,6 +396,7 @@ fi
 
 # 5. Backup: before the first Ferrum launch on a data folder that already has a database. With a
 # database folder, the database is there once Ferrum has moved it, and in userdata until then.
+guard_database
 DATABASE="$USERDATA/statev2.sqlite"
 if [ -n "$DATABASE_DIR" ] && [ -f "$DATABASE_DIR/statev2.sqlite" ]; then
   DATABASE="$DATABASE_DIR/statev2.sqlite"
@@ -356,8 +404,23 @@ fi
 MARKER="$USERDATA/tauri-backup-$NOT3_MIGRATION.done"
 BACKUP=""
 if [ -f "$DATABASE" ] && [ ! -f "$MARKER" ]; then
-  BACKUP="$USERDATA/backups/statev2-$(date -u +%Y%m%d-%H%M%S).sqlite"
-  mkdir -p "$USERDATA/backups"
+  (umask 077 && mkdir -p "$USERDATA/backups")
+  # Preserve earlier copies and avoid stale WAL files on a same-second retry.
+  STEM="$USERDATA/backups/statev2-$(date -u +%Y%m%d-%H%M%S)"
+  BACKUP="$STEM.sqlite"
+  NUMBER=0
+  backup_name_taken() {
+    for ENDING in "" -wal -shm -journal .partial -wal.partial -shm.partial; do
+      if [ -e "$1$ENDING" ] || [ -L "$1$ENDING" ]; then
+        return 0
+      fi
+    done
+    return 1
+  }
+  while backup_name_taken "$BACKUP"; do
+    NUMBER=$((NUMBER + 1))
+    BACKUP="$STEM-$NUMBER.sqlite"
+  done
   # Each file is written under a .partial name, flushed, then renamed, the database last: a name
   # without .partial is a whole copy, and a copy that fails leaves none.
   drop_partial_backup() {
@@ -368,7 +431,7 @@ if [ -f "$DATABASE" ] && [ ! -f "$MARKER" ]; then
     sync -f "$1" 2>/dev/null || sync
   }
   copy_partial() {
-    cp -p "$1" "$2.partial" && flush "$2.partial"
+    (umask 077 && cp "$1" "$2.partial") && chmod 600 "$2.partial" && flush "$2.partial"
   }
   copy_partial "$DATABASE" "$BACKUP" || { drop_partial_backup; fail "Could not copy $DATABASE to $BACKUP."; }
   for SUFFIX in -wal -shm; do

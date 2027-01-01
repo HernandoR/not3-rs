@@ -22,6 +22,7 @@ import { type LegendListRef } from "@legendapp/list/react";
 import {
   createRef,
   Profiler,
+  use,
   useRef,
   useState,
   type ComponentProps,
@@ -60,6 +61,18 @@ const environmentQuery = vi.hoisted(() => ({
   titles: null as Atom.Atom<AsyncResult.AsyncResult<Record<ThreadId, string>, never>> | null,
   titleEnvironments: [] as EnvironmentId[],
 }));
+// Hold the detail card even if a previous test already loaded its chunk.
+const reviewCard = vi.hoisted(() => ({ pending: null as Promise<void> | null }));
+vi.mock(import("./UserMessageReviewCommentCard"), async (original) => {
+  const { default: Card } = await original();
+  return {
+    default: function ReviewCard(props: ComponentProps<typeof Card>) {
+      if (reviewCard.pending) use(reviewCard.pending);
+      return <Card {...props} />;
+    },
+  };
+});
+
 vi.mock(import("~/state/orchestration"), async (original) => {
   const actual = await original();
   return {
@@ -1551,6 +1564,49 @@ describe("MessagesTimeline attachments", () => {
         ),
       }),
     );
+  });
+
+  it("shows the first two lines of a file quote and opens the full excerpt", async () => {
+    const quote = {
+      version: 1 as const,
+      kind: "review-comment" as const,
+      contextId: ComposerContextId.make("review-comment_excerpt"),
+      label: "src/app.ts:L42 to L44",
+      sectionId: "file:src/app.ts",
+      sectionTitle: "File excerpt",
+      filePath: "src/app.ts",
+      startIndex: 41,
+      endIndex: 43,
+      rangeLabel: "L42 to L44",
+      text: "",
+      diff: "const first = 1;\nconst second = 2;\nconst third = 3;",
+      fenceLanguage: "ts",
+    };
+    await using screen = await renderTimeline([
+      message(formatComposerContextReference(quote), {
+        context: { version: 1, records: [quote] },
+      }),
+    ]);
+    const card = screen.button(/^File excerpt,/);
+    expect(card.textContent).toContain("42\n43");
+    expect(card.textContent).toContain("const first = 1;");
+    expect(card.textContent).toContain("const second = 2;");
+    expect(card.textContent).not.toContain("const third");
+    const loading = Promise.withResolvers<void>();
+    reviewCard.pending = loading.promise;
+    onTestFinished(() => {
+      reviewCard.pending = null;
+      loading.resolve();
+    });
+    await click(card);
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog).toBeVisible();
+    expect(dialog.element().querySelector('pre[aria-busy="true"]')?.textContent).toBe(quote.diff);
+
+    await act(async () => loading.resolve());
+    await expect.element(dialog.getByText(/src\/app\.ts$/)).toBeVisible();
+    expect(dialog.element().querySelector('pre[aria-busy="true"]')).toBeNull();
+    await vi.waitFor(() => expect(dialog.element().textContent).toContain(quote.diff));
   });
 
   it("shows the quoted lines of a file comment on a .diff file", async () => {

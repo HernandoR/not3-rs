@@ -139,22 +139,24 @@ function historyMetaFromSnapshot(snapshot: OrchestrationV2ThreadDetailSnapshot):
 
 function snapshotToPersist(
   snapshotSequence: number,
+  eventLogId: string | undefined,
   projection: OrchestrationV2ThreadProjection,
   history: ThreadHistoryMeta,
   acceptsBoundedSnapshots: boolean,
 ): OrchestrationV2ThreadDetailSnapshot {
+  const cursor = { snapshotSequence, ...(eventLogId === undefined ? {} : { eventLogId }) };
   // A complete bounded snapshot still proves paging support. Retain that evidence
   // so a thread that grows while closed can resume with a bounded fallback.
   if (acceptsBoundedSnapshots || history.hasMoreHistory || history.historyCursor !== null) {
     return {
-      snapshotSequence,
+      ...cursor,
       projection,
       historyCursor: history.historyCursor,
       hasMoreHistory: history.hasMoreHistory,
       latestLocalTurnOrdinal: history.latestLocalTurnOrdinal,
     };
   }
-  return { snapshotSequence, projection };
+  return { ...cursor, projection };
 }
 
 function shouldPersistThread(
@@ -195,6 +197,7 @@ function settleTurnItems(
 }
 
 interface ThreadResumeSnapshot {
+  readonly eventLogId?: string | undefined;
   readonly state: EnvironmentThreadState;
   readonly sequence: number;
   readonly persisted: boolean;
@@ -320,7 +323,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const canLoadHistory = Option.isSome(httpClient) && Option.isSome(historyController);
   const acceptsBoundedSocketSnapshots = yield* Ref.make(canLoadHistory);
   const lastSequence = yield* SubscriptionRef.make(initialSequence);
+  let eventLogId = retained ? retained.eventLogId : Option.getOrUndefined(cached)?.eventLogId;
   let committed: ThreadResumeSnapshot = {
+    eventLogId,
     state: initialState,
     sequence: initialSequence,
     persisted: retained?.persisted ?? Option.isSome(cached),
@@ -343,11 +348,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     else if (owns && current.status === "live" && Option.isSome(current.data))
       announceRequests(current.data.value.runtimeRequests);
     committed = {
+      eventLogId,
       state: current,
       sequence,
       acceptsBoundedSnapshots: yield* Ref.get(acceptsBoundedSocketSnapshots),
       persisted:
         committed.persisted &&
+        committed.eventLogId === eventLogId &&
         matchesThreadSnapshot(committed, Option.getOrNull(current.data), sequence, current.history),
     };
     if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
@@ -368,6 +375,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (committed.state.status === "deleted") return;
     if (
       committed.persisted &&
+      committed.eventLogId === snapshot.eventLogId &&
       matchesThreadSnapshot(
         committed,
         snapshot.projection,
@@ -381,6 +389,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Effect.sync(() => {
           savedSnapshot = snapshot;
           if (
+            committed.eventLogId !== snapshot.eventLogId ||
             !matchesThreadSnapshot(
               committed,
               snapshot.projection,
@@ -407,7 +416,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   yield* Effect.addFinalizer(() =>
     Effect.suspend(() => {
-      const { state: current, sequence: snapshotSequence } = committed;
+      const { state: current, sequence: snapshotSequence, eventLogId: committedLogId } = committed;
       return Option.match(current.data, {
         onNone: () => Effect.void,
         onSome: (projection) =>
@@ -415,6 +424,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? persist(
                 snapshotToPersist(
                   snapshotSequence,
+                  committedLogId,
                   projection,
                   current.history,
                   committed.acceptsBoundedSnapshots === true,
@@ -520,6 +530,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* queuePersist(
         snapshotToPersist(
           snapshotSequence,
+          eventLogId,
           thread,
           next.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
@@ -826,6 +837,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* queuePersist(
         snapshotToPersist(
           snapshotSequence,
+          eventLogId,
           result.projection,
           result.history,
           yield* Ref.get(acceptsBoundedSocketSnapshots),
@@ -839,6 +851,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     item: OrchestrationV2ThreadStreamItem,
   ) {
     if (item.kind === "synchronized") {
+      eventLogId = item.eventLogId ?? eventLogId;
       yield* Ref.set(awaitingCompletion, false);
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
@@ -1151,6 +1164,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 attempt = undefined;
                 catchUp = [];
                 yield* Ref.set(awaitingCompletion, true);
+                eventLogId = reloadResult.snapshot.eventLogId;
                 yield* SubscriptionRef.set(lastSequence, reloadResult.snapshot.snapshotSequence);
                 const history: ThreadHistoryMeta =
                   reloadResult.history !== undefined
@@ -1538,6 +1552,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               // snapshots still go through applyItem (resetHistory).
               yield* applyLock.withPermits(1)(
                 Effect.gen(function* () {
+                  eventLogId = httpResult.snapshot.eventLogId;
                   yield* SubscriptionRef.set(lastSequence, httpResult.snapshot.snapshotSequence);
                   const history: ThreadHistoryMeta =
                     httpResult.history !== undefined
@@ -1580,6 +1595,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             const input = {
               threadId,
               ...(canResume ? { afterSequence: sequence } : {}),
+              ...(canResume && eventLogId !== undefined ? { eventLogId } : {}),
               requestCompletionMarker: true as const,
               ...(acceptBoundedSnapshot
                 ? {

@@ -51,6 +51,7 @@ import {
   isFirstClassAgentDriver,
   turnedOnInstance,
   welcomeAgentState,
+  welcomeGuidesSignIn,
 } from "../../onboarding/welcomePage.logic";
 import {
   openSetupAgent,
@@ -566,25 +567,27 @@ function AgentsSection({
     void refreshProviders({ environmentId, input: {} });
   };
 
+  const guided = [...firstClass, ...found.filter(welcomeGuidesSignIn)];
+  const unguided = found.filter((provider) => !welcomeGuidesSignIn(provider));
   const setup = useWelcomeSetup({
     environmentId,
     setupModeLocked,
     turnOn: (provider) => turnOn(provider, true),
     finished: (instanceId) =>
-      firstClass.some(
+      [...firstClass, ...found].some(
         (provider) => provider.instanceId === instanceId && stepOf(provider) === "done",
       ),
     onCancel: closeTerminalFor,
   });
   const canSetUp = canManageProviders && serverConfig !== null;
-  const toSetUp = firstClass.filter((provider) => stepOf(provider) !== "done");
+  const toSetUp = guided.filter((provider) => stepOf(provider) !== "done");
   const needsWork = (instanceId: ProviderInstanceId) =>
     toSetUp.some((provider) => provider.instanceId === instanceId);
   const openId = openSetupAgent(setup.queue, needsWork);
 
   // A chat banner's Set up opens this page to set up its agent; that waits for the agent's status.
   const bannerSetupStartedRef = useRef(false);
-  const bannerAgentListed = firstClass.some((provider) => provider.instanceId === setupInstanceId);
+  const bannerAgentListed = guided.some((provider) => provider.instanceId === setupInstanceId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Set up a chat banner asked for once the agent's status has loaded
   useEffect(() => {
     if (bannerSetupStartedRef.current || setupInstanceId === undefined) return;
@@ -687,7 +690,7 @@ function AgentsSection({
       />
       <div className="mt-10 border-t border-border/60">
         <WelcomeSection title={gt`Agents`}>
-          {firstClass.map((provider) => (
+          {guided.map((provider) => (
             <SetupAgentRow
               key={provider.instanceId}
               environmentId={environmentId}
@@ -711,7 +714,7 @@ function AgentsSection({
               settingsLink={(actionLabel) => settingsAction(provider, actionLabel)}
             />
           ))}
-          {found.map((provider) => (
+          {unguided.map((provider) => (
             <AgentRow
               key={provider.instanceId}
               provider={provider}

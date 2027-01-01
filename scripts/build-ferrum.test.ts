@@ -48,11 +48,13 @@ database_migration = ${migration}
 [sha256]
 `;
 
-const toolchainFile = (channel: string) => `[toolchain]\nchannel = "${channel}"\nprofile = "minimal"\n`;
+const toolchainFile = (channel: string) =>
+  `[toolchain]\nchannel = "${channel}"\nprofile = "minimal"\n`;
 
 function fixture(options: {
   pinMigration: number;
   checkoutMigration: number;
+  referenceMigration?: number;
   toolchain?: string;
   ourToolchain?: string;
 }) {
@@ -65,7 +67,7 @@ function fixture(options: {
   NodeFS.mkdirSync(NodePath.join(checkout, "src", "statev2"), { recursive: true });
   NodeFS.writeFileSync(
     NodePath.join(checkout, "src", "environment.rs"),
-    `pub const DATABASE_MIGRATION: i64 = ${options.checkoutMigration};\n`,
+    `pub const DATABASE_MIGRATION: i64 = ${options.checkoutMigration};\npub const SERVER_VERSION: &str = "0.1.13";\n`,
   );
   NodeFS.writeFileSync(
     NodePath.join(checkout, "src", "statev2", "reference_schema.sql"),
@@ -73,16 +75,27 @@ function fixture(options: {
       "CREATE TABLE effect_sql_migrations (migration_id INTEGER, name TEXT);",
       "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (1, 'First');",
       "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (2, 'Second''s');",
-      "INSERT INTO other (a) VALUES (3);",
+      ...Array.from(
+        { length: (options.referenceMigration ?? options.checkoutMigration) - 2 },
+        (_, i) =>
+          `INSERT INTO effect_sql_migrations (migration_id, name) VALUES (${i + 3}, 'Migration${i + 3}');`,
+      ),
+      "INSERT INTO other (a) VALUES (120);",
       "",
     ].join("\n"),
   );
 
   if (options.toolchain) {
-    NodeFS.writeFileSync(NodePath.join(checkout, "rust-toolchain.toml"), toolchainFile(options.toolchain));
+    NodeFS.writeFileSync(
+      NodePath.join(checkout, "rust-toolchain.toml"),
+      toolchainFile(options.toolchain),
+    );
   }
   if (options.ourToolchain) {
-    NodeFS.writeFileSync(NodePath.join(root, "rust-toolchain.toml"), toolchainFile(options.ourToolchain));
+    NodeFS.writeFileSync(
+      NodePath.join(root, "rust-toolchain.toml"),
+      toolchainFile(options.ourToolchain),
+    );
   }
 
   const bin = NodePath.join(root, "bin");
@@ -97,41 +110,64 @@ function fixture(options: {
 
   const log = NodePath.join(root, "cargo-log.json");
   const run = (extraEnv: Record<string, string> = {}, args = ["--target", TRIPLE]) =>
-    NodeChildProcess.spawnSync(process.execPath, [NodePath.join(root, "scripts", "build-ferrum.ts"), ...args], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        PATH: `${bin}${NodePath.delimiter}${process.env.PATH}`,
-        FERRUM_SOURCE_DIR: checkout,
-        FAKE_CARGO_LOG: log,
-        FAKE_RUSTUP_LOG: rustupLog,
-        ...extraEnv,
+    NodeChildProcess.spawnSync(
+      process.execPath,
+      [NodePath.join(root, "scripts", "build-ferrum.ts"), ...args],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}${NodePath.delimiter}${process.env.PATH}`,
+          RUSTUP_TOOLCHAIN: undefined,
+          FERRUM_TARGET_DIR: undefined,
+          FERRUM_SOURCE_DIR: checkout,
+          FAKE_CARGO_LOG: log,
+          FAKE_RUSTUP_LOG: rustupLog,
+          ...extraEnv,
+        },
       },
-    });
+    );
   return { root, log, rustupLog, run };
 }
 
 NodeTest.describe("build-ferrum", () => {
-  NodeTest.it("builds, copies the binary, prints its sha256 and writes the ledger when the migration matches", () => {
-    const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
-    const result = run();
-    NodeAssert.equal(result.status, 0, result.stderr);
+  NodeTest.it(
+    "builds, copies the binary, prints its sha256 and writes the ledger when the migration matches",
+    () => {
+      const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+      const result = run();
+      NodeAssert.equal(result.status, 0, result.stderr);
 
-    const call = JSON.parse(NodeFS.readFileSync(log, "utf8"));
-    NodeAssert.deepEqual(call.args.slice(0, 5), ["build", "--release", "--locked", "--target", TRIPLE]);
+      const call = JSON.parse(NodeFS.readFileSync(log, "utf8"));
+      NodeAssert.deepEqual(call.args.slice(0, 5), [
+        "build",
+        "--release",
+        "--locked",
+        "--target",
+        TRIPLE,
+      ]);
 
-    const copied = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "binaries", `ferrum-${TRIPLE}`), "utf8");
-    NodeAssert.equal(copied, BINARY_BYTES);
-    NodeAssert.ok(result.stdout.includes(NodeCrypto.createHash("sha256").update(BINARY_BYTES).digest("hex")));
+      const copied = NodeFS.readFileSync(
+        NodePath.join(root, "src-tauri", "binaries", `ferrum-${TRIPLE}`),
+        "utf8",
+      );
+      NodeAssert.equal(copied, BINARY_BYTES);
+      NodeAssert.ok(
+        result.stdout.includes(NodeCrypto.createHash("sha256").update(BINARY_BYTES).digest("hex")),
+      );
 
-    const ledger = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"), "utf8");
-    NodeAssert.match(ledger, /119/);
-    NodeAssert.match(ledger, /\(1, "First"\)/);
-    NodeAssert.match(ledger, /\(2, "Second's"\)/);
-    NodeAssert.doesNotMatch(ledger, /\(3,/);
-    NodeAssert.match(ledger, /PINNED_LATER_MIGRATIONS: &\[\(u32, &str\)\] = &\[\s*\];/);
-    NodeAssert.match(ledger, /PINNED_MIGRATES_FROM: Option<u32> = None;/);
-  });
+      const ledger = NodeFS.readFileSync(
+        NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"),
+        "utf8",
+      );
+      NodeAssert.match(ledger, /119/);
+      NodeAssert.match(ledger, /\(1, "First"\)/);
+      NodeAssert.match(ledger, /\(2, "Second's"\)/);
+      NodeAssert.doesNotMatch(ledger, /\(120,/);
+      NodeAssert.match(ledger, /PINNED_LATER_MIGRATIONS: &\[\(u32, &str\)\] = &\[\s*\];/);
+      NodeAssert.match(ledger, /PINNED_MIGRATES_FROM: Option<u32> = None;/);
+    },
+  );
 
   NodeTest.it("records the oldest migration the pinned Ferrum migrates from", () => {
     const { root, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
@@ -141,13 +177,19 @@ NodeTest.describe("build-ferrum", () => {
     );
     const result = run();
     NodeAssert.equal(result.status, 0, result.stderr);
-    const ledger = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"), "utf8");
+    const ledger = NodeFS.readFileSync(
+      NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"),
+      "utf8",
+    );
     NodeAssert.match(ledger, /PINNED_MIGRATES_FROM: Option<u32> = Some\(1\);/);
   });
 
   NodeTest.it("builds nothing when the pinned Ferrum's migrator names no oldest migration", () => {
     const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
-    NodeFS.writeFileSync(NodePath.join(root, "ferrum-checkout", "src", "statev2", "migrate.rs"), "// moved\n");
+    NodeFS.writeFileSync(
+      NodePath.join(root, "ferrum-checkout", "src", "statev2", "migrate.rs"),
+      "// moved\n",
+    );
     const result = run();
     NodeAssert.notEqual(result.status, 0);
     NodeAssert.match(result.stderr, /OLDEST_MIGRATABLE/);
@@ -155,7 +197,7 @@ NodeTest.describe("build-ferrum", () => {
   });
 
   NodeTest.it("lists the later migrations the pinned Ferrum also opens", () => {
-    const { root, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+    const { root, run } = fixture({ pinMigration: 4, checkoutMigration: 4, referenceMigration: 2 });
     const checkout = NodePath.join(root, "ferrum-checkout");
     NodeFS.writeFileSync(
       NodePath.join(checkout, "src", "statev2.rs"),
@@ -163,20 +205,81 @@ NodeTest.describe("build-ferrum", () => {
     );
     const result = run();
     NodeAssert.equal(result.status, 0, result.stderr);
-    const ledger = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"), "utf8");
+    const ledger = NodeFS.readFileSync(
+      NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs"),
+      "utf8",
+    );
     const later = ledger.slice(ledger.indexOf("PINNED_LATER_MIGRATIONS"));
     NodeAssert.match(later, /\(3, "Third"\),\s*\(4, "Fourth"\)/);
   });
 
-  NodeTest.it("names both numbers and builds nothing when the checkout migration differs from the pin", () => {
-    const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 120 });
+  NodeTest.it("rejects a checkout with the right schema but the wrong server version", () => {
+    const { root, log, run } = fixture({ pinMigration: 185, checkoutMigration: 185 });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "ferrum.pin.toml"),
+      pinFile(185).replace("0.1.13", "0.1.18"),
+    );
     const result = run();
     NodeAssert.notEqual(result.status, 0);
-    NodeAssert.match(result.stderr, /119/);
-    NodeAssert.match(result.stderr, /120/);
-    NodeAssert.throws(() => NodeFS.readFileSync(log));
-    NodeAssert.throws(() => NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs")));
+    NodeAssert.match(result.stderr, /server version 0\.1\.13 .* contract 0\.1\.18/);
+    NodeAssert.ok(!NodeFS.existsSync(log));
+    NodeAssert.ok(
+      !NodeFS.existsSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs")),
+    );
   });
+
+  NodeTest.it("accepts a server version written inline in older descriptors", () => {
+    const { root, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "ferrum-checkout", "src", "environment.rs"),
+      'pub const DATABASE_MIGRATION: i64 = 119;\njson!({"serverVersion":"0.1.13"})\n',
+    );
+    const result = run();
+    NodeAssert.equal(result.status, 0, result.stderr);
+  });
+
+  NodeTest.it("refuses an incomplete ledger before replacing the desktop preflight data", () => {
+    const { root, log, run } = fixture({ pinMigration: 185, checkoutMigration: 185 });
+    const schema = NodePath.join(root, "ferrum-checkout", "src", "statev2", "reference_schema.sql");
+    NodeFS.writeFileSync(
+      schema,
+      NodeFS.readFileSync(schema, "utf8").replace("(134, 'Migration134')", "(135, 'Migration134')"),
+    );
+    const result = run();
+    NodeAssert.notEqual(result.status, 0);
+    NodeAssert.match(result.stderr, /complete migration ledger from 1 through 185/);
+    NodeAssert.ok(!NodeFS.existsSync(log));
+    NodeAssert.ok(
+      !NodeFS.existsSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs")),
+    );
+  });
+
+  NodeTest.it("refuses an oldest migratable level outside the reference ledger", () => {
+    const { root, log, run } = fixture({ pinMigration: 185, checkoutMigration: 185 });
+    NodeFS.writeFileSync(
+      NodePath.join(root, "ferrum-checkout", "src", "statev2", "migrate.rs"),
+      "pub const OLDEST_MIGRATABLE: i64 = 186;\n",
+    );
+    const result = run();
+    NodeAssert.notEqual(result.status, 0);
+    NodeAssert.match(result.stderr, /OLDEST_MIGRATABLE 186/);
+    NodeAssert.ok(!NodeFS.existsSync(log));
+  });
+
+  NodeTest.it(
+    "names both numbers and builds nothing when the checkout migration differs from the pin",
+    () => {
+      const { root, log, run } = fixture({ pinMigration: 119, checkoutMigration: 120 });
+      const result = run();
+      NodeAssert.notEqual(result.status, 0);
+      NodeAssert.match(result.stderr, /119/);
+      NodeAssert.match(result.stderr, /120/);
+      NodeAssert.throws(() => NodeFS.readFileSync(log));
+      NodeAssert.throws(() =>
+        NodeFS.readFileSync(NodePath.join(root, "src-tauri", "src", "home", "ledger_pin.rs")),
+      );
+    },
+  );
 
   NodeTest.it("hides T3CODE_BUILD_* variables from the cargo child", () => {
     const { log, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
@@ -195,7 +298,10 @@ NodeTest.describe("build-ferrum", () => {
     const call = JSON.parse(NodeFS.readFileSync(log, "utf8"));
     NodeAssert.deepEqual(call.args.slice(5, 7), ["--target-dir", targetDir]);
     NodeAssert.ok(NodeFS.existsSync(NodePath.join(targetDir, TRIPLE, "release", "t3code-server")));
-    const copied = NodeFS.readFileSync(NodePath.join(root, "src-tauri", "binaries", `ferrum-${TRIPLE}`), "utf8");
+    const copied = NodeFS.readFileSync(
+      NodePath.join(root, "src-tauri", "binaries", `ferrum-${TRIPLE}`),
+      "utf8",
+    );
     NodeAssert.equal(copied, BINARY_BYTES);
   });
 
@@ -223,29 +329,39 @@ NodeTest.describe("build-ferrum", () => {
       "--target",
       "x86_64-pc-windows-msvc",
     ]);
-    NodeAssert.ok(NodeFS.existsSync(NodePath.join(root, "src-tauri", "binaries", "ferrum-x86_64-pc-windows-msvc.exe")));
+    NodeAssert.ok(
+      NodeFS.existsSync(
+        NodePath.join(root, "src-tauri", "binaries", "ferrum-x86_64-pc-windows-msvc.exe"),
+      ),
+    );
   });
 
-  NodeTest.it("installs and builds with the toolchain Ferrum pins, overriding the one on PATH", () => {
-    const { log, rustupLog, run } = fixture({
-      pinMigration: 119,
-      checkoutMigration: 119,
-      toolchain: "1.100.1",
-      ourToolchain: "1.100.1",
-    });
-    const result = run({ RUSTUP_TOOLCHAIN: "stable" });
-    NodeAssert.equal(result.status, 0, result.stderr);
-    NodeAssert.deepEqual(JSON.parse(NodeFS.readFileSync(rustupLog, "utf8")), [
-      "toolchain",
-      "install",
-      "1.100.1",
-      "--profile",
-      "minimal",
-      "--target",
-      TRIPLE,
-    ]);
-    NodeAssert.equal(JSON.parse(NodeFS.readFileSync(log, "utf8")).env.RUSTUP_TOOLCHAIN, "1.100.1");
-  });
+  NodeTest.it(
+    "installs and builds with the toolchain Ferrum pins, overriding the one on PATH",
+    () => {
+      const { log, rustupLog, run } = fixture({
+        pinMigration: 119,
+        checkoutMigration: 119,
+        toolchain: "1.100.1",
+        ourToolchain: "1.100.1",
+      });
+      const result = run({ RUSTUP_TOOLCHAIN: "stable" });
+      NodeAssert.equal(result.status, 0, result.stderr);
+      NodeAssert.deepEqual(JSON.parse(NodeFS.readFileSync(rustupLog, "utf8")), [
+        "toolchain",
+        "install",
+        "1.100.1",
+        "--profile",
+        "minimal",
+        "--target",
+        TRIPLE,
+      ]);
+      NodeAssert.equal(
+        JSON.parse(NodeFS.readFileSync(log, "utf8")).env.RUSTUP_TOOLCHAIN,
+        "1.100.1",
+      );
+    },
+  );
 
   NodeTest.it("leaves the toolchain alone when Ferrum pins none", () => {
     const { log, rustupLog, run } = fixture({ pinMigration: 119, checkoutMigration: 119 });
@@ -255,17 +371,20 @@ NodeTest.describe("build-ferrum", () => {
     NodeAssert.equal(JSON.parse(NodeFS.readFileSync(log, "utf8")).env.RUSTUP_TOOLCHAIN, undefined);
   });
 
-  NodeTest.it("names both channels and builds nothing when Ferrum's toolchain differs from ours", () => {
-    const { log, run } = fixture({
-      pinMigration: 119,
-      checkoutMigration: 119,
-      toolchain: "1.95.0",
-      ourToolchain: "1.100.1",
-    });
-    const result = run();
-    NodeAssert.notEqual(result.status, 0);
-    NodeAssert.match(result.stderr, /1\.95\.0/);
-    NodeAssert.match(result.stderr, /1\.100\.1/);
-    NodeAssert.throws(() => NodeFS.readFileSync(log));
-  });
+  NodeTest.it(
+    "names both channels and builds nothing when Ferrum's toolchain differs from ours",
+    () => {
+      const { log, run } = fixture({
+        pinMigration: 119,
+        checkoutMigration: 119,
+        toolchain: "1.95.0",
+        ourToolchain: "1.100.1",
+      });
+      const result = run();
+      NodeAssert.notEqual(result.status, 0);
+      NodeAssert.match(result.stderr, /1\.95\.0/);
+      NodeAssert.match(result.stderr, /1\.100\.1/);
+      NodeAssert.throws(() => NodeFS.readFileSync(log));
+    },
+  );
 });

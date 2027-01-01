@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  ProjectId,
   ServerSelfUpdateError,
   ProviderInstanceId,
   UsageDay,
@@ -2274,6 +2275,44 @@ describe("derived server query triggers", () => {
         yield* Effect.addFinalizer(() => Effect.sync(remountAfterChange));
         yield* AtomRegistry.getResult(registry, gatewayAtom, { suspendOnWaiting: true });
         expect(gatewayCalls).toBe(3);
+
+        // A project edit refreshes only the affected project's list.
+        const projectId = ProjectId.make("repo");
+        const projectGateway = atoms.mcpGatewayServers({
+          environmentId: TARGET.environmentId,
+          input: { projectId },
+        });
+        const otherGateway = atoms.mcpGatewayServers({
+          environmentId: TARGET.environmentId,
+          input: { projectId: ProjectId.make("other") },
+        });
+        for (const atom of [projectGateway, otherGateway]) {
+          const unmount = registry.mount(atom);
+          yield* Effect.addFinalizer(() => Effect.sync(unmount));
+          yield* AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+        }
+        expect(gatewayCalls).toBe(5);
+        registry.set(configAtom, {
+          ...baseConfig,
+          settings: {
+            ...baseConfig.settings,
+            disabledSkills: ["skill-a"],
+            projectSettingsOverrides: {
+              [projectId]: {
+                mcpServers: {
+                  watcher: {
+                    enabled: true,
+                    transport: { type: "stdio", command: "watch", args: [], env: [] },
+                    eager: true,
+                  },
+                },
+              },
+            },
+          },
+        });
+        yield* AtomRegistry.getResult(registry, projectGateway, { suspendOnWaiting: true });
+        yield* Effect.yieldNow;
+        expect(gatewayCalls).toBe(6);
       }),
     ),
   );

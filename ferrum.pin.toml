@@ -1,6 +1,6 @@
-# Ferrum is pinned to our fork's `main` branch: upstream ttulttul/Ferrum (mirrored on the fork's
-# `upstream` branch, here at T3 Code v0.1.15 parity), Rust 1.100.1, which must match this repo's
-# rust-toolchain.toml, plus these fork changes:
+# Pin the merged commit on HernandoR/Ferrum main. This build integrates ttulttul/Ferrum
+# 84f56d2 (T3 Code v0.1.17) and the v0.1.18 contract and migrations in our fork.
+# Rust 1.100.1 must match this repo's rust-toolchain.toml. Fork changes include
 # - HernandoR/Ferrum#1: bundled triage playbook and model manifest only, nothing fetched from
 #   upstream;
 # - HernandoR/Ferrum#2: commit messages and pull request descriptions drafted with the provider
@@ -22,11 +22,8 @@
 # - HernandoR/Ferrum#14: Ferrum's private thread state moves from `events.jsonl` to
 #   `ferrum-private.sqlite` (an existing journal is imported once);
 # - HernandoR/Ferrum#16: the usage summary reads Claude and Codex transcripts.
-# - HernandoR/Ferrum#20: given --migrate-database, statev2 migrates a home whose ledger is an
-#   exact prefix of the reference's, from 119 to 133 (upstream's migrations 120-133, checked
-#   against upstream's own migrator), after a backup. Without the flag it opens only homes at the
-#   reference's migration (133 at v0.1.15). #11's acceptance of 120 and 121 above 119 is gone,
-#   because the reference now records them.
+# - HernandoR/Ferrum#20: introduced opt-in migration of verified earlier homes after a
+#   backup. The v0.1.15 build ended at 133. See #51 for the current migration range.
 # - HernandoR/Ferrum#21: one-click provider updates (server.updateProvider);
 # - HernandoR/Ferrum#22: a started run read back from the database after a restart is cut, not
 #   requeued;
@@ -81,11 +78,18 @@
 #   and read-only checks for user-managed desktop Serve routes.
 # - HernandoR/Ferrum#48: keep read-only RPCs responsive during durable writes.
 # - HernandoR/Ferrum#49: discover concrete Claude models behind rolling CLI aliases.
+# - HernandoR/Ferrum#50: calculate scheduled tasks in the server time zone across DST changes.
+# - HernandoR/Ferrum#51: T3 Code v0.1.18, scheduled delivery recovery, on-demand MCP,
+#   provider and file delivery, history-aware cursors and checkpoint recovery. For an exact
+#   ledger prefix at 119 through 184, --migrate-database upgrades to 185 after a verified
+#   backup. Without that flag, only an empty home or the current ledger opens.
+# - HernandoR/Ferrum#52: run all CI checks when GitHub truncates a large change list.
+# - HernandoR/Ferrum#53: read Antigravity OAuth quotas from the authorized instance profile.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "8c4972128e12cda10cd784e0aacdd2f427a3488c"
-contract = "0.1.15"
-database_migration = 133
+commit = "6b45026fbf9d379978fb2cdcafe9cc6b0b40afce"
+contract = "0.1.18"
+database_migration = 185
 
 # CI records the binary under <target> and its self-extractor under "<target>.sfx".
 [sha256]

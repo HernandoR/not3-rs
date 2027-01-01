@@ -1,9 +1,11 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { getFormattingLocale } from "~/i18n/runtime";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
+  type EnvironmentId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -36,7 +38,7 @@ import {
   rememberComposerImageSource,
 } from "./composerAttachmentFiles";
 import {
-  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
   formatAttachmentSize,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
@@ -54,6 +56,7 @@ import {
 import { requestConfirmDialog } from "~/confirmDialog";
 import { toastManager } from "../ui/toast";
 import { type RefObject, useRef } from "react";
+import { saveVoiceRecording } from "../../lib/voiceRecordingStore";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
   addPreparingComposerImages,
@@ -84,6 +87,7 @@ export function useComposerAttachmentIntake(input: {
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
   readonly fileStagingLimit: number | null;
+  readonly indirectUploadRoute: IndirectUploadRoute | null;
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
   readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
@@ -129,6 +133,7 @@ export function useComposerAttachmentIntake(input: {
     questionAttachmentTarget,
     attachmentTargetKey,
     fileStagingLimit,
+    indirectUploadRoute,
     promptRef,
     composerImagesRef,
     composerFilesRef,
@@ -156,6 +161,8 @@ export function useComposerAttachmentIntake(input: {
       readonly source?: ChatFileAttachment["source"];
       readonly selection?: { start: number; end: number };
       readonly skipImageInlineChip?: boolean;
+      /** In-app recordings have no source file to reattach if the upload expires. */
+      readonly voiceRecording?: EnvironmentId;
       readonly focus?: boolean;
     },
   ): Promise<{ readonly inserted: boolean; readonly staged: number }> => {
@@ -213,7 +220,12 @@ export function useComposerAttachmentIntake(input: {
         attachmentKind === "file" && fileStagingLimit === null
           ? m(msg("This server does not support file attachments."))
           : attachmentKind === "file" && fileStagingLimit !== null && file.size > fileStagingLimit
-            ? fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m)
+            ? uploadTooLargeMessage(
+                { name: file.name, sizeBytes: file.size },
+                fileStagingLimit,
+                indirectUploadRoute,
+                m,
+              )
             : attachmentKind === "unsupported-image"
               ? m(
                   msg`'${{ name: file.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
@@ -253,7 +265,7 @@ export function useComposerAttachmentIntake(input: {
         );
         continue;
       }
-      if (attachmentKind === "unsupported-image") {
+      if (attachmentKind !== "file" && unstageableError !== null) {
         error = unstageableError;
         continue;
       }
@@ -298,7 +310,10 @@ export function useComposerAttachmentIntake(input: {
       const storedIds = new Set(addedIds);
       const storedFiles = acceptedFiles.filter((file) => storedIds.has(file.id));
       stagedCount = committedIds.length;
-      if (storedFiles.length > 0) {
+      if (options?.voiceRecording) {
+        for (const recording of storedFiles)
+          void saveVoiceRecording(recording, options.voiceRecording);
+      } else if (storedFiles.length > 0) {
         insertedAny = insertAttachmentReferences(
           storedFiles.map(fileContextReference),
           options?.selection,

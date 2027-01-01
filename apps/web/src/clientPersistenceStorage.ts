@@ -29,6 +29,10 @@ export function subscribeBrowserClientSettingsWrites(onChange: () => void): () =
   if (!hasWindow()) {
     return () => undefined;
   }
+  const desktop = window.desktopBridge;
+  if (desktop?.getThreadWindow?.() && desktop.onClientSettingsChange) {
+    return desktop.onClientSettingsChange(onChange);
+  }
   const handleStorage = (event: StorageEvent) => {
     if (event.key === CLIENT_SETTINGS_STORAGE_KEY || event.key === null) {
       onChange();

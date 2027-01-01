@@ -77,6 +77,7 @@ import {
   chooseAudioDestination,
   chooseTranscriptCleanup,
   useCleanupGrant,
+  useRawAudioChoice,
 } from "../../speech/voiceConsent";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
@@ -1256,6 +1257,7 @@ function TranscriptionTest(props: {
 }
 
 export function VoiceSettingsPanel() {
+  const [rawAudio, setRawAudio] = useRawAudioChoice();
   const messages = useMessages();
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -1408,6 +1410,18 @@ export function VoiceSettingsPanel() {
           key={selectedMicrophone}
           microphoneId={selectedMicrophone}
           onMicrophoneAccess={() => void refreshMicrophones()}
+        />
+        <SettingsRow
+          {...setting("voice-raw-audio")}
+          title={gt`Raw audio`}
+          description={gt`Attach a recording instead of transcribing it when the model supports audio.`}
+          control={
+            <Switch
+              aria-label={gt`Raw audio`}
+              checked={rawAudio === true}
+              onCheckedChange={setRawAudio}
+            />
+          }
         />
         <SettingsRow
           {...setting("dictation-shortcut-mode")}

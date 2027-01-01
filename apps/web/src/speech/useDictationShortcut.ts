@@ -74,6 +74,9 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
   if (source) return source !== id;
   const target = event.target;
   if (!(target instanceof Node)) return false;
+  const element = target instanceof Element ? target : target.parentElement;
+  // The find bar handles Escape from its input and navigation buttons.
+  if (element?.closest('[role="search"]')) return true;
   const own = shortcutTargets.get(id)?.().targetRef?.current;
   const others = [...shortcutTargets]
     .filter(([other]) => other !== id)
@@ -83,9 +86,7 @@ function inOtherShortcutTarget(id: symbol, event: Event) {
     if (scope(own)?.contains(target)) return false;
     if (others.some((field) => scope(field)?.contains(target))) return true;
   }
-  const dialog = (target instanceof Element ? target : target.parentElement)?.closest(
-    '[role="dialog"]',
-  );
+  const dialog = element?.closest('[role="dialog"]');
   return !!dialog && !dialog.contains(own ?? null);
 }
 

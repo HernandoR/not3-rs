@@ -6,6 +6,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { SidebarFooter, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./ui/sidebar";
 import { __setClientSettingsForTests } from "../hooks/useSettings";
+import { dispatchMenuAction } from "../shortcuts/dispatcher";
 
 vi.mock(import("../state/server"), async (original) => {
   const actual = await original();
@@ -20,6 +21,19 @@ vi.mock(import("../state/server"), async (original) => {
 vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
+
+it("opens the local feedback preview from the Help menu", async () => {
+  using open = vi.spyOn(window, "open").mockReturnValue(null);
+  await using screen = await render(
+    <AppSidebarLayout>
+      <div />
+    </AppSidebarLayout>,
+  );
+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+  dispatchMenuAction("open-feedback");
+  expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: "/settings/about", hash: "feedback" });
+  expect(open).not.toHaveBeenCalled();
+});
 
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {

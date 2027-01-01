@@ -106,7 +106,9 @@ jobs:
         if: contains(matrix.target, 'windows')
         run: |
           sudo apt-get update
-          sudo apt-get install -y nsis lld llvm clang
+          # Tauri probes the Linux host for tray-icon support even when bundling Windows NSIS.
+          sudo apt-get install -y nsis lld llvm clang pkg-config libayatana-appindicator3-dev
+          pkg-config --exists ayatana-appindicator3-0.1
           cargo install --locked cargo-xwin
 
       - name: Install frontend dependencies

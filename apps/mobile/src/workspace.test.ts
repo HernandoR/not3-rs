@@ -1,5 +1,6 @@
 import * as NodeAssert from "node:assert/strict";
 import * as NodeTest from "node:test";
+import { createFeedbackLog } from "./feedback.ts";
 import type { Conversation, MobileClient } from "./types.ts";
 import { createWorkspace } from "./workspace.ts";
 
@@ -16,6 +17,41 @@ function mockClient(overrides: Partial<MobileClient>): MobileClient {
     ...overrides,
   };
 }
+
+NodeTest.test(
+  "feedback ignores stale refreshes and records only connection state changes",
+  async (t) => {
+    const log = createFeedbackLog();
+    const slow = Promise.withResolvers<[]>();
+    let attempt = 0;
+    const store = createWorkspace(
+      () =>
+        mockClient({
+          listThreads: async () => {
+            attempt++;
+            if (attempt === 1) return slow.promise;
+            if (attempt < 4) throw new Error("http://192.168.0.2:3773/pair#token=secret");
+            return [];
+          },
+        }),
+      log.connection,
+    );
+    t.after(store.pause);
+    const stale = store.resume();
+    store.pause();
+    slow.resolve([]);
+    await stale;
+    NodeAssert.deepEqual(log.snapshot(), []);
+    await store.resume();
+    await store.refresh();
+    await store.refresh();
+    await store.refresh();
+    NodeAssert.deepEqual(
+      log.snapshot().map((line) => line.slice(10)),
+      ["ERROR connection", "INFO connection ready"],
+    );
+  },
+);
 
 NodeTest.test("a slow response cannot replace a later selection", async (t) => {
   const slow = Promise.withResolvers<Conversation>();
