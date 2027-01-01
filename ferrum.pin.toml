@@ -84,9 +84,10 @@
 #   ledger prefix at 119 through 184, --migrate-database upgrades to 185 after a verified
 #   backup. Without that flag, only an empty home or the current ledger opens.
 # - HernandoR/Ferrum#52: run all CI checks when GitHub truncates a large change list.
+# - HernandoR/Ferrum#53: read Antigravity OAuth quotas from the authorized instance profile.
 # Move the pin by merging the fork's `upstream` branch into `main`, not by switching repos.
 repo = "https://github.com/HernandoR/Ferrum"
-commit = "d4211107d91253bce590ca6ca8b85ebd81665c6e"
+commit = "6b45026fbf9d379978fb2cdcafe9cc6b0b40afce"
 contract = "0.1.18"
 database_migration = 185
 
