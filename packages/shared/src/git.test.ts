@@ -171,6 +171,7 @@ describe("parseOriginUrlFromGitConfig", () => {
         "\turl = https://github.com/me/repo.git",
       ].join("\n");
       expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
+      expect(parseOriginUrlFromGitConfig(config, { requireOrigin: true })).toBeNull();
     },
   );
 });

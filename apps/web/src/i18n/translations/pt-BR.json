@@ -1,4 +1,8 @@
 {
+  "1cfad68b0b8920ef": ["Adicione ", {"i": 1, "v": "v"}, " a outra máquina."],
+  "aeeb85b19c6fd74f": ["Adicionar a ", ["machine"]],
+  "434c08df9085eb02": "Se o repositório tiver o mesmo origin, ele será reutilizado sem copiar arquivos. Uma pasta vazia receberá um novo clone.",
+  "f658374bdc5fc337": "O repositório de destino não tem um origin correspondente. Escolha outra pasta.",
   "04cbadc7c1a78ec8": [["brand"], " para desktop"],
   "9213892dc3839eed": "Contrato da API do Ferrum",
   "102ae31383640277": [["host"], " recusou o pareamento. Reinicie o servidor e tente novamente."],

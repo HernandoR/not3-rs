@@ -3,10 +3,11 @@ import type {
   OrchestrationProjectShell,
   OrchestrationV2ShellSnapshot,
   ProjectId,
+  RepositoryIdentity,
   ScopedProjectRef,
   ServerConfig,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import type { EnvironmentProject } from "./models.ts";
 import { scopeProject } from "./models.ts";
@@ -22,6 +23,10 @@ export function createEnvironmentProjectAtoms(input: {
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
+  readonly fallbackIdentityAtom?: (
+    environmentId: EnvironmentId,
+    cwd: string,
+  ) => Atom.Atom<AsyncResult.AsyncResult<RepositoryIdentity | null, unknown>>;
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
@@ -62,6 +67,7 @@ export function createEnvironmentProjectAtoms(input: {
     const ref = parseProjectKey(key);
     let previousSource: OrchestrationProjectShell | null = null;
     let previousIsScratch = false;
+    let previousFallback: RepositoryIdentity | null = null;
     let previousValue: EnvironmentProject | null = null;
     return Atom.make((get) => {
       const source = get(environmentProjectIndexAtom(ref.environmentId)).get(ref.projectId) ?? null;
@@ -73,9 +79,21 @@ export function createEnvironmentProjectAtoms(input: {
             ? get(input.serverConfigValueAtom(ref.environmentId))?.scratchWorkspaceRoot
             : null,
         );
-      if (source === previousSource && scratch === previousIsScratch) {
+      const fallback =
+        source && !scratch && !source.repositoryIdentity && input.fallbackIdentityAtom
+          ? AsyncResult.getOrElse(
+              get(input.fallbackIdentityAtom(ref.environmentId, source.workspaceRoot)),
+              () => null,
+            )
+          : null;
+      if (
+        source === previousSource &&
+        scratch === previousIsScratch &&
+        fallback === previousFallback
+      ) {
         return previousValue;
       }
+      previousFallback = fallback;
       previousSource = source;
       previousIsScratch = scratch;
       previousValue =
@@ -83,6 +101,7 @@ export function createEnvironmentProjectAtoms(input: {
           ? null
           : {
               ...scopeProject(ref.environmentId, source),
+              ...(fallback ? { repositoryIdentity: fallback } : {}),
               ...(scratch ? { isScratch: true as const } : {}),
             };
       return previousValue;

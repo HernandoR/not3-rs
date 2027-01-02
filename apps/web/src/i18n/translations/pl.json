@@ -1,4 +1,8 @@
 {
+  "1cfad68b0b8920ef": ["Dodaj ", {"i": 1, "v": "v"}, " do innego komputera."],
+  "aeeb85b19c6fd74f": ["Dodaj do ", ["machine"]],
+  "434c08df9085eb02": "Repozytorium z tym samym origin zostanie użyte bez kopiowania plików. W pustym folderze powstanie nowy klon.",
+  "f658374bdc5fc337": "Repozytorium docelowe nie ma zgodnego origin. Wybierz inny folder.",
   "04cbadc7c1a78ec8": [["brand"], " na komputer"],
   "9213892dc3839eed": "Kontrakt API Ferrum",
   "102ae31383640277": [["host"], " odrzucił parowanie. Uruchom ponownie jego serwer i spróbuj jeszcze raz."],

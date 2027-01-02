@@ -117,7 +117,7 @@ const PROJECT = {
 describe("AddProjectToMachineDialog", () => {
   it("keeps the move waiting in the clone dialog until project setup finishes", async () => {
     project.setup(PROJECT);
-    const ready = Promise.withResolvers<ProjectId>();
+    const ready = Promise.withResolvers<{ projectId: ProjectId; cloned: boolean }>();
     clone.mockImplementationOnce(() => ready.promise);
     const onReady = vi.fn();
     const targetEnvironmentId = EnvironmentId.make("environment-2");
@@ -129,7 +129,7 @@ describe("AddProjectToMachineDialog", () => {
     await expect.element(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(onReady).not.toHaveBeenCalled();
     const projectId = ProjectId.make("cloned-project");
-    await act(() => ready.resolve(projectId));
+    await act(() => ready.resolve({ projectId, cloned: false }));
     await expect.element(screen.getByRole("dialog")).not.toBeInTheDocument();
     expect(onReady).toHaveBeenCalledWith(scopeProjectRef(targetEnvironmentId, projectId));
   });

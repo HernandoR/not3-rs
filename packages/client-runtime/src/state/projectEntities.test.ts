@@ -1,5 +1,10 @@
-import { EnvironmentId, ProjectId, type ServerConfig } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import {
+  EnvironmentId,
+  ProjectId,
+  type RepositoryIdentity,
+  type ServerConfig,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -10,7 +15,12 @@ import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 const environmentId = EnvironmentId.make("local");
 const remoteEnvironmentId = EnvironmentId.make("remote");
 
-function makeHarness(withConfig = true) {
+function makeHarness(
+  withConfig = true,
+  fallbackIdentityAtom?: Parameters<
+    typeof createEnvironmentProjectAtoms
+  >[0]["fallbackIdentityAtom"],
+) {
   const snapshotAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make({
       ...v2ShellSnapshot,
@@ -49,6 +59,7 @@ function makeHarness(withConfig = true) {
   const projects = createEnvironmentProjectAtoms({
     catalogValueAtom,
     snapshotAtom,
+    ...(fallbackIdentityAtom ? { fallbackIdentityAtom } : {}),
     ...(withConfig ? { serverConfigValueAtom: configAtom } : {}),
   });
   return { registry: AtomRegistry.make(), projects, configAtom, snapshotAtom, catalogValueAtom };
@@ -92,4 +103,34 @@ describe("project scratch identity", () => {
       registry.dispose();
     }
   });
+});
+
+it("groups a standalone jj checkout once its identity arrives and prefers a server identity", () => {
+  const fallback = Atom.make<AsyncResult.AsyncResult<RepositoryIdentity | null>>(
+    AsyncResult.initial(),
+  );
+  const { registry, projects, snapshotAtom } = makeHarness(true, () => fallback);
+  const identity: RepositoryIdentity = {
+    canonicalKey: "github.com/team/demo",
+    locator: {
+      source: "git-remote",
+      remoteName: "origin",
+      remoteUrl: "git@github.com:team/demo.git",
+    },
+    rootPath: v2Project.workspaceRoot,
+  };
+  try {
+    const project = projects.projectAtom({ environmentId, projectId: v2Project.id });
+    expect(registry.get(project)?.repositoryIdentity).toBeNull();
+    registry.set(fallback, AsyncResult.success(identity));
+    expect(registry.get(project)?.repositoryIdentity).toBe(identity);
+    const serverIdentity = { ...identity, canonicalKey: "github.com/team/other" };
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      projects: [{ ...v2Project, repositoryIdentity: serverIdentity }],
+    });
+    expect(registry.get(project)?.repositoryIdentity).toBe(serverIdentity);
+  } finally {
+    registry.dispose();
+  }
 });
