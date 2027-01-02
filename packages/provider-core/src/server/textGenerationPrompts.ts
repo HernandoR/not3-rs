@@ -360,7 +360,9 @@ export function buildBranchNamePrompt(input: BranchNamePromptInput) {
           ]
         : [
             "Keep it short and specific (2-6 words), in lowercase with hyphen-separated words.",
-            ...(input.naming?.mode === "semantic"
+            ...(input.naming?.mode === "semantic" ||
+            input.naming?.mode === "prefixedSemantic" ||
+            input.naming?.mode === "prefixedSemanticDash"
               ? [
                   "Include a semantic prefix and a slash in the branch name, for example feat/add-search, fix/login-error, refactor/auth, docs/setup, or chore/update-deps. Choose the prefix that best describes the work.",
                 ]

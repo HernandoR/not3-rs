@@ -113,6 +113,23 @@ describe("database space reclamation", () => {
   });
 });
 
+it("defaults to the Not3 branch namespace and preserves explicit prefixes", () => {
+  expect(decodeServerSettings({}).branchNamePrefix).toBe("not3");
+  expect(decodeServerSettings({}).branchNamingMode).toBe("prefixedSemantic");
+  for (const branchNamingMode of [
+    "static",
+    "semantic",
+    "custom",
+    "prefixedSemantic",
+    "prefixedSemanticDash",
+  ]) {
+    expect(decodeServerSettings({ branchNamingMode }).branchNamingMode).toBe(branchNamingMode);
+  }
+  for (const branchNamePrefix of ["", "t3", "hernando"]) {
+    expect(decodeServerSettings({ branchNamePrefix }).branchNamePrefix).toBe(branchNamePrefix);
+  }
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

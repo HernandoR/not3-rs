@@ -10,14 +10,15 @@ import {
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
+import { CLI_BIN_NAME } from "./brand.ts";
 import { foldLatinDiacritics } from "./path.ts";
 
-export const WORKTREE_BRANCH_PREFIX = "t3";
+export const WORKTREE_BRANCH_PREFIX = CLI_BIN_NAME;
 const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
 const TEMP_WORKTREE_UUID_V4_TOKEN =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
-  `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
+  `^(?:(?:${WORKTREE_BRANCH_PREFIX}|t3)[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
 );
 
 export function sanitizeBranchFragment(raw: string): string {
@@ -40,8 +41,13 @@ export function sanitizeBranchFragment(raw: string): string {
 
 export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOptions): string {
   if (naming?.mode === "custom") return raw.trim();
-  const branch = sanitizeBranchFragment(raw);
-  if (naming?.mode !== "static") return branch;
+  let branch = sanitizeBranchFragment(raw);
+  if (naming?.mode === "prefixedSemantic" || naming?.mode === "prefixedSemanticDash") {
+    const separator = naming.mode === "prefixedSemanticDash" ? "-" : "/";
+    const slash = branch.indexOf("/");
+    const kind = slash < 0 ? "chore" : branch.slice(0, slash);
+    branch = kind + separator + branch.slice(slash + 1).replaceAll("/", "-");
+  } else if (naming?.mode !== "static") return branch;
   const prefix = naming.prefix
     .split("/")
     .map((part) =>
@@ -118,7 +124,7 @@ export function buildTemporaryWorktreeBranchName(
   return `${WORKTREE_BRANCH_PREFIX}/${token}`;
 }
 
-/** Flatten temporary t3/<hex> refs because an existing t3 branch blocks nested refs. */
+/** Flatten temporary refs when an existing branch blocks the namespace. */
 export function flattenTemporaryWorktreeBranchName(refName: string): string {
   const normalized = refName.trim().toLowerCase();
   const tokenStart = normalized.search(/[-/]/) + 1;
