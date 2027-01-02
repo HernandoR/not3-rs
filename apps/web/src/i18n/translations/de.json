@@ -1,4 +1,8 @@
 {
+  "1cfad68b0b8920ef": [{"i": 1, "v": "v"}, " einem anderen Rechner hinzufügen."],
+  "aeeb85b19c6fd74f": ["Zu ", ["machine"], " hinzufügen"],
+  "434c08df9085eb02": "Bei gleichem origin wird das vorhandene Repository ohne Kopieren von Dateien verwendet. In einem leeren Ordner wird ein neuer Klon erstellt.",
+  "f658374bdc5fc337": "Das Ziel-Repository hat keinen passenden origin. Wähle einen anderen Ordner.",
   "04cbadc7c1a78ec8": [["brand"], " Desktop"],
   "9213892dc3839eed": "Ferrum-API-Vertrag",
   "102ae31383640277": [["host"], " hat die Kopplung abgelehnt. Starte den Server neu und versuche es erneut."],

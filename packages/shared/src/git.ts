@@ -320,7 +320,10 @@ export function isBareGitConfig(configText: string): boolean {
   return bare;
 }
 
-export function parseOriginUrlFromGitConfig(configText: string): string | null {
+export function parseOriginUrlFromGitConfig(
+  configText: string,
+  options?: { requireOrigin: boolean },
+): string | null {
   let section: string | null = null;
   let originUrl: string | null = null;
   let firstRemoteUrl: string | null = null;
@@ -348,7 +351,7 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
       firstRemoteUrl ??= url;
     }
   }
-  return originUrl ?? firstRemoteUrl;
+  return originUrl ?? (options?.requireOrigin ? null : firstRemoteUrl);
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.

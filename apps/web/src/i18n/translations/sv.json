@@ -1,4 +1,8 @@
 {
+  "1cfad68b0b8920ef": ["Lägg till ", {"i": 1, "v": "v"}, " på en annan dator."],
+  "aeeb85b19c6fd74f": ["Lägg till på ", ["machine"]],
+  "434c08df9085eb02": "Ett befintligt arkiv med samma origin används utan att filer kopieras. En tom mapp får en ny klon.",
+  "f658374bdc5fc337": "Målarkivet saknar matchande origin. Välj en annan mapp.",
   "04cbadc7c1a78ec8": [["brand"], " för datorer"],
   "9213892dc3839eed": "Ferrums API-kontrakt",
   "102ae31383640277": [["host"], " nekade parkoppling. Starta om servern och försök igen."],

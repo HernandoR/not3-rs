@@ -4,6 +4,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type {
   EnvironmentId,
@@ -17,7 +18,8 @@ import { create } from "zustand";
 import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjectClonesAtom } from "../state/projectClones";
-import { projectEnvironment } from "../state/projects";
+import { filesystemEnvironment } from "../state/filesystem";
+import { checkoutOrigin, environmentProjects, projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 
 /** Matches the server's read cap: a larger file would arrive truncated. */
@@ -54,6 +56,7 @@ export interface AddProjectToMachineInput {
   readonly projectId: ProjectId;
   readonly title: string;
   readonly remoteUrl: string;
+  readonly originKey: string | null;
   readonly destinationPath: string;
   readonly files: ReadonlyArray<string>;
 }
@@ -124,14 +127,73 @@ export function dismissProjectFileCopy(ref: ScopedProjectRef) {
   setFileCopy(scopedProjectKey(ref), null);
 }
 
+/** Only attach a verified checkout root. A parent repository or a different fork must
+ * never qualify, even if its upstream happens to match the requested URL. */
+async function attachExistingCheckout(input: AddProjectToMachineInput): Promise<ProjectId | null> {
+  if (!input.originKey) return null;
+  const { environmentId } = input.target;
+  const probe = { label: "Check existing checkout", reportFailure: false, refresh: true };
+  const scan = await executeAtomQuery(
+    appAtomRegistry,
+    filesystemEnvironment.scanFolders({
+      environmentId,
+      input: { workspaceRoot: input.destinationPath },
+    }),
+    probe,
+  );
+  // Missing destinations and older servers still use the normal clone path, which
+  // independently refuses to overwrite a non-empty folder.
+  if (scan._tag === "Failure") return null;
+  const { workspaceRoot: cwd, isGitRepository } = scan.value;
+  const origin = await executeAtomQuery(
+    appAtomRegistry,
+    checkoutOrigin({ environmentId, input: { cwd, isGitRepository } }),
+    probe,
+  );
+  if (origin._tag === "Failure" || (!isGitRepository && !origin.value)) return null;
+  if (origin.value?.canonicalKey !== input.originKey) {
+    throw new Error(
+      m(msg("The destination repository has no matching origin. Choose another folder.")),
+    );
+  }
+
+  const existing = findProjectByPath(
+    appAtomRegistry
+      .get(environmentProjects.projectsAtom)
+      .filter((p) => p.environmentId === environmentId),
+    cwd,
+  );
+  if (existing) return existing.id;
+  const created = await runAtomCommand(
+    appAtomRegistry,
+    projectEnvironment.create,
+    {
+      environmentId,
+      input: {
+        projectId: input.projectId,
+        title: input.title,
+        workspaceRoot: cwd,
+        createWorkspaceRootIfMissing: false,
+        defaultModelSelection: null,
+      },
+    },
+    { label: "Add existing checkout", reportFailure: false },
+  );
+  if (created._tag === "Failure") throw new Error(failureMessage(created));
+  return input.projectId;
+}
+
 /**
- * Clones onto another machine and relays ignored files through this client.
+ * Reuses a matching checkout or clones onto another machine and relays ignored files.
  * A handoff waits for setup to finish before it uses the project.
  */
 export async function addProjectToMachine(
   input: AddProjectToMachineInput,
   options?: { readonly waitUntilReady: true },
-): Promise<ProjectId> {
+): Promise<{ projectId: ProjectId; cloned: boolean }> {
+  // Existing checkouts keep their own ignored files, including machine-specific secrets.
+  const existing = await attachExistingCheckout(input);
+  if (existing) return { projectId: existing, cloned: false };
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -181,7 +243,7 @@ export async function addProjectToMachine(
       setFileCopy(requestedKey, null);
     }
   }
-  if (reads.length === 0 && !options) return projectId;
+  if (reads.length === 0 && !options) return { projectId, cloned: true };
 
   const finish = async () => {
     const clone = await waitForClone(input.target.environmentId, projectId, options !== undefined);
@@ -234,5 +296,5 @@ export async function addProjectToMachine(
   };
   if (options) await finish();
   else void finish();
-  return projectId;
+  return { projectId, cloned: true };
 }

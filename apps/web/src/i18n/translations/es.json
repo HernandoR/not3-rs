@@ -1,4 +1,8 @@
 {
+  "1cfad68b0b8920ef": ["Añade ", {"i": 1, "v": "v"}, " a otra máquina."],
+  "aeeb85b19c6fd74f": ["Añadir a ", ["machine"]],
+  "434c08df9085eb02": "Si el repositorio tiene el mismo origin, se reutilizará sin copiar archivos. En una carpeta vacía se creará un clon.",
+  "f658374bdc5fc337": "El repositorio de destino no tiene un origin coincidente. Elige otra carpeta.",
   "04cbadc7c1a78ec8": [["brand"], " de escritorio"],
   "9213892dc3839eed": "Contrato de API de Ferrum",
   "102ae31383640277": [["host"], " rechazó el emparejamiento. Reinicia su servidor e inténtalo de nuevo."],

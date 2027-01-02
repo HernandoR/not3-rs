@@ -239,7 +239,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       scopeProjectRef(target.environmentId, requestedId),
     );
     try {
-      const projectId = await addProjectToMachine(
+      const { projectId, cloned } = await addProjectToMachine(
         {
           source: { environmentId: project.environmentId, cwd: project.workspaceRoot },
           subdirectory: projectSubdirectory(
@@ -250,6 +250,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
           projectId: requestedId,
           title: project.title,
           remoteUrl,
+          originKey:
+            project.repositoryIdentity?.origin?.canonicalKey ??
+            (project.repositoryIdentity?.locator.remoteName === "origin"
+              ? project.repositoryIdentity.canonicalKey
+              : null),
           destinationPath: destinationPath.trim(),
           files: [...selectedFiles.keys()],
         },
@@ -260,7 +265,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
         close();
         if (request.onReady) request.onReady(targetRef);
         else {
-          silenceProjectCloneToasts(targetRef);
+          if (cloned) silenceProjectCloneToasts(targetRef);
           openClonedProject(targetRef);
         }
       }
@@ -292,8 +297,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             </DialogTitle>
             <DialogDescription>
               <T>
-                Clone <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> and
-                bring the local files git does not track.
+                Add <Var>{project?.repositoryIdentity?.displayName ?? project?.title}</Var> to
+                another machine.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -312,8 +317,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 </span>
               </div>
               <div className="flex w-28 flex-col items-center gap-0.5 text-muted-foreground text-xs">
-                {/* oxlint-disable-next-line t3code/no-untranslated-copy -- git command name */}
-                <span>git clone</span>
+                <span>{gt`Add project`}</span>
                 <span className="flex w-full items-center">
                   <span className="h-px flex-1 bg-border" />
                   <ArrowRightIcon className="-ms-1 size-3.5" aria-hidden />
@@ -410,6 +414,9 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 spellCheck={false}
                 autoComplete="off"
               />
+              <p className="text-muted-foreground text-xs">
+                {gt`A checkout with the same origin will be reused without copying files. An empty folder will receive a new clone.`}
+              </p>
             </div>
 
             {canListFiles ? (
@@ -519,8 +526,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
               {submitting
                 ? gt`Starting…`
                 : target
-                  ? gt`Clone to ${{ machine: target.label }}`
-                  : gt`Clone to machine`}
+                  ? gt`Add to ${{ machine: target.label }}`
+                  : gt`Add project`}
             </Button>
           </DialogFooter>
         </form>
