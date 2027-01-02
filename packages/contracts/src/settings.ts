@@ -1157,7 +1157,13 @@ const SourceControlWritingStyleSetting = Schema.Union([
   LegacySourceControlWritingStyle,
 ]);
 
-export const BranchNamingMode = Schema.Literals(["static", "semantic", "custom"]);
+export const BranchNamingMode = Schema.Literals([
+  "static",
+  "semantic",
+  "prefixedSemantic",
+  "prefixedSemanticDash",
+  "custom",
+]);
 export type BranchNamingMode = typeof BranchNamingMode.Type;
 
 export interface BranchNamingOptions {
@@ -1687,9 +1693,9 @@ export const ServerSettings = Schema.Struct({
   ),
   threadTitleInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   branchNamingMode: BranchNamingMode.pipe(
-    Schema.withDecodingDefault(Effect.succeed("static" as const)),
+    Schema.withDecodingDefault(Effect.succeed("prefixedSemantic" as const)),
   ),
-  branchNamePrefix: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("t3"))),
+  branchNamePrefix: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed("not3"))),
   branchNameInstructions: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   removeAgentCreditsOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   sourceControlWritingStyle: SourceControlWritingStyleSetting.pipe(

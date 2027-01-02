@@ -4,6 +4,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyGitStatusStreamEvent,
+  buildTemporaryWorktreeBranchName,
+  flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isBareGitConfig,
   isTemporaryWorktreeBranch,
@@ -176,6 +178,16 @@ describe("parseOriginUrlFromGitConfig", () => {
 });
 
 describe("isTemporaryWorktreeBranch", () => {
+  it("generates branded refs and still recognizes existing worktrees", () => {
+    const branch = buildTemporaryWorktreeBranchName(() => "ABCDEF01");
+    expect(branch).toBe("not3/abcdef01");
+    expect(flattenTemporaryWorktreeBranchName(branch)).toBe("not3-abcdef01");
+    for (const prefix of ["not3", "t3", "t3code"]) {
+      expect(isTemporaryWorktreeBranch(`${prefix}/abcdef01`)).toBe(true);
+      expect(isTemporaryWorktreeBranch(`${prefix}-abcdef01`)).toBe(true);
+    }
+  });
+
   it("matches generated temporary worktree refs", () => {
     expect(isTemporaryWorktreeBranch(`${WORKTREE_BRANCH_PREFIX}/deadbeef`)).toBe(true);
     expect(isTemporaryWorktreeBranch(` ${WORKTREE_BRANCH_PREFIX}/deadbeef `)).toBe(true);
@@ -266,6 +278,14 @@ describe("resolveAutoFeatureBranchName", () => {
 });
 
 describe("formatGeneratedBranchName", () => {
+  it.each([
+    ["prefixedSemantic", "hernando/", "fix/Login Error", "hernando/fix/login-error"],
+    ["prefixedSemanticDash", "hernando", "fix/Login Error", "hernando/fix-login-error"],
+    ["prefixedSemantic", "not3", "Update Docs", "not3/chore/update-docs"],
+    ["prefixedSemanticDash", "", "feat/add/search", "feat-add-search"],
+  ] as const)("formats %s with prefix %s", (mode, prefix, raw, expected) => {
+    expect(formatGeneratedBranchName(raw, { mode, prefix, instructions: "" })).toBe(expected);
+  });
   it.each([[" Team / Jules.lock/", "Team/Jules-lock/add-search"]])(
     "normalizes invalid static prefix %s",
     (prefix, expected) => {

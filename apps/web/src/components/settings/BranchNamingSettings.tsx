@@ -2,6 +2,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { useRef } from "react";
 import { BranchNamingMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 
+import { formatGeneratedBranchName } from "@t3tools/shared/git";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
@@ -17,6 +18,8 @@ import {
 const MODES = {
   static: msg("Static prefix"),
   semantic: msg("Semantic prefix"),
+  prefixedSemantic: msg("Fixed + semantic (fix/name)"),
+  prefixedSemanticDash: msg("Fixed + semantic (fix-name)"),
   custom: msg("Custom instructions"),
 } satisfies Record<BranchNamingMode, string>;
 
@@ -33,6 +36,18 @@ export function BranchNamingSettings() {
   const modeMixed = useScopedSettingsMixed(["branchNamingMode"]);
   const prefixMixed = useScopedSettingsMixed(["branchNamePrefix"]);
   const instructionsMixed = useScopedSettingsMixed(["branchNameInstructions"]);
+
+  const mode = settings.branchNamingMode;
+  const usesPrefix =
+    mode === "static" || mode === "prefixedSemantic" || mode === "prefixedSemanticDash";
+  const example = formatGeneratedBranchName(
+    mode === "static" ? "add-search" : "fix/login-timeout",
+    {
+      mode,
+      prefix: settings.branchNamePrefix,
+      instructions: "",
+    },
+  );
 
   return (
     <>
@@ -84,12 +99,14 @@ export function BranchNamingSettings() {
           </Select>
         }
       />
-      {!modeMixed && settings.branchNamingMode === "static" ? (
+      {!modeMixed && usesPrefix ? (
         <SettingsRow
           serverScoped
           settingKeys={["branchNamePrefix"]}
           title={gt`Branch prefix`}
-          description={gt`For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.`}
+          description={
+            prefixMixed ? undefined : gt`Example: ${{ example }}. Leave empty for no fixed prefix.`
+          }
           resetAction={
             prefixMixed ||
             settings.branchNamePrefix !== DEFAULT_SERVER_SETTINGS.branchNamePrefix ? (
